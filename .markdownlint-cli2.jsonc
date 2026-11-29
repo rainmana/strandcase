@@ -1,0 +1,16 @@
+{
+  "config": {
+    "MD013": false,
+    "MD034": false,
+    "MD036": false,
+    "MD033": { "allowed_elements": ["details", "summary"] }
+  },
+  "ignores": [
+    "upstream/**",
+    "**/node_modules/**",
+    "**/target/**",
+    "**/dist/**",
+    "**/playwright-report/**",
+    "**/test-results/**"
+  ]
+}

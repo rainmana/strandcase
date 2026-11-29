@@ -2,6 +2,8 @@
 
 **The binary release is pending a license decision.** Both Helix source trees permit a derivative under Apache-2.0. Their current dependency sets include other licenses. The default for a Strandcase release is MIT or Apache-2.0. An `OR` expression can qualify through one of those licenses. An `AND` expression requires every applicable license to be satisfied. Anything else needs a documented exception or replacement, including a required component installed separately.
 
+The repository template policies, configuration and documentation retain Roberto Delgado’s MIT notice. [Template license](../templates/LICENSE)
+
 ## Source attribution
 
 | Component | Reviewed revision | Notices to preserve |
