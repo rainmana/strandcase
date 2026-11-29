@@ -50,7 +50,10 @@ async fn web(port: u16) -> Result<()> {
     println!("http://{}", listener.local_addr()?);
     axum::serve(listener, site)
         .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+            // A supervisor can start web mode without an attached Windows console.
+            if tokio::signal::ctrl_c().await.is_err() {
+                std::future::pending::<()>().await;
+            }
         })
         .await?;
     Ok(())
