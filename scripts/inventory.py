@@ -2,6 +2,7 @@
 """Report the selected target's normal Cargo dependencies and emitted UI packages."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "desktop"
+LICENSES = ROOT / "docs/licenses"
 APPROVED_EXPRESSIONS = {
     "MIT", "Apache-2.0", "MIT OR Apache-2.0", "Apache-2.0 OR MIT",
     "MIT/Apache-2.0", "Apache-2.0/MIT",
@@ -48,9 +50,39 @@ def npm_roots(package):
             yield path.parent
 
 
+def published_texts(pkg, directory, record):
+    """Supply license materials the locked crate omitted from its published archive."""
+    package = f"{pkg['name']}@{pkg['version']}"
+    metadata = directory / ".cargo_vcs_info.json"
+    if metadata.is_file():
+        revision = json.loads(metadata.read_text(encoding="utf-8"))["git"]["sha1"]
+        if revision != record["revision"]:
+            raise SystemExit(f"{package} has a different source revision than its supplemental notices")
+
+    upstream = f"{record['repository']}/blob/{record['revision']}/"
+    for original, local in record.get("files", {}).items():
+        yield upstream + original, (LICENSES / local).read_text(encoding="utf-8-sig")
+
+    if standard := record.get("standard"):
+        template = ROOT / "LICENSE" if standard == "Apache-2.0" else LICENSES / (standard + ".txt")
+        declaration = upstream + record["packages"][package]
+        authors = ", ".join(pkg["authors"]) or "unspecified"
+        yield (f"{standard} standard text; declaration: {declaration}; package authors: {authors}",
+               template.read_text(encoding="utf-8-sig"))
+
+    if archive := record.get("archive"):
+        library = archive["verified_library"]
+        if hashlib.sha256((directory / library["crate_path"]).read_bytes()).hexdigest() != library["sha256"]:
+            raise SystemExit(f"{package} contains a different library than the verified vendor archive")
+        for member, local in archive["files"].items():
+            yield f"{archive['url']} / {member}", (LICENSES / local).read_text(encoding="utf-8-sig")
+
+
 def write_notices(destination, target, crates, ui):
     by_text = {}
     gaps = set()
+    records = json.loads((LICENSES / "sources.json").read_text(encoding="utf-8"))
+    supplemental = {package: record for record in records for package in record["packages"]}
 
     def collect(label, root, paths, prefix=""):
         primary = False
@@ -96,7 +128,16 @@ def write_notices(destination, target, crates, ui):
                 primary |= collect(label, path.parent, [path], "declared/")
             else:
                 gaps.add(f"{label} (declared license file unavailable in source)")
-        if not primary:
+        key = f"{pkg['name']}@{pkg['version']}"
+        record = supplemental.get(key) if source == "registry+https://github.com/rust-lang/crates.io-index" else None
+        if record:
+            for origin, contents in published_texts(pkg, directory, record):
+                by_text.setdefault(contents.rstrip("\n"), set()).add(f"{label} / {origin}")
+            if review := record.get("review"):
+                gaps.add(f"{label} ({review})")
+            if not record.get("files"):
+                gaps.add(f"{label} (standard {record['standard']} text supplied from the declaration; verify per-file notices)")
+        elif not primary:
             gaps.add(f"{label} (no package-level license or notice text located)")
 
     for pkg in ui:
@@ -114,7 +155,7 @@ def write_notices(destination, target, crates, ui):
     collect("Helix Foundry", foundry, [foundry / "LICENSE", foundry / "NOTICE"])
     sections = [
         "Strandcase third-party notices", f"Build target: {target}",
-        "Collected license, copyright and NOTICE files from resolved Cargo packages and the npm packages that contributed UI bytes. Each text follows the packages and source-relative filenames that supplied it. Identical texts appear once.",
+        "Collected license, copyright and NOTICE files from resolved Cargo packages and the npm packages that contributed UI bytes. Supplements identify upstream files by revision, vendor source archives, or standard license texts paired with the actual declaration. Identical texts appear once.",
         "Review still required: generated and bundled native code, per-file copyright notices and exceptions, fonts, system libraries and webviews, installer dependencies and corresponding-source obligations. A resolved package can include development-only material. This collection does not authorize distribution.",
         "Package-level texts or files requiring manual review\n" + ("\n".join(sorted(gaps)) or "None identified by filename scan."),
     ]
