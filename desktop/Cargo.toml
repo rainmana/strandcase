@@ -1,0 +1,23 @@
+[package]
+name = "strandcase"
+version = "0.1.0-dev"
+edition = "2024"
+license = "Apache-2.0"
+description = "Local Foundry schema viewer and HelixDB engine"
+
+[features]
+default = ["desktop", "database"]
+desktop = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
+database = ["dep:strandcase-native"]
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "signal"] }
+strandcase-native = { path = "../native", optional = true }
+tauri = { version = "2.13", optional = true , features = [] }
+
+[build-dependencies]
+tauri-build = { version = "2.8", optional = true , features = [] }
+
+[profile.release]
+strip = "symbols"

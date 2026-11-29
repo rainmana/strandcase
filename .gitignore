@@ -1,0 +1,7 @@
+**/target/
+**/node_modules/
+desktop/dist/
+**/__pycache__/
+desktop/gen/
+/license-inventory.json
+/THIRD-PARTY-NOTICES.txt

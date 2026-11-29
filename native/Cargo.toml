@@ -1,0 +1,15 @@
+[package]
+name = "strandcase-native"
+version = "0.1.0-dev"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "strandcase"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+server = { path = "../upstream/helix-db/crates/server" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }

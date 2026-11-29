@@ -1,0 +1,61 @@
+# Strandcase
+
+Strandcase is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). The goal is one local installation for people investigating relationships between sources, people, systems, and documents. HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
+
+**Engineering preview.** The executable contains Foundry’s schema viewer and the native HelixDB server. The viewer opens Foundry Definition v1 and agent-bundle JSON files. It uses Foundry’s own parsers, graph layout and interactive canvas. The database stores a graph on disk. The viewer and database run as separate modes of the same executable. A second desktop mode opens the complete UI of a running local Foundry site. The official Go MCP server also runs natively using separately installed MySQL and SeaweedFS. Full Foundry workflows still require additional services. Published installers and binary downloads are pending license decisions. [Compatibility and implementation plan](docs/PARITY.md) · [License decisions](docs/LICENSING.md) · [MCP compatibility](docs/MCP.md)
+
+## Run the preview
+
+| Command | What opens |
+| --- | --- |
+| `strandcase` | Tauri desktop schema viewer. Select **Open ontology** to read a local export. The initial view uses Foundry’s Acme billing fixture. |
+| `strandcase foundry --port 3000` | A Tauri window on the full Foundry site at `http://localhost:3000`. Start the local site and backend first. |
+| `strandcase web --port 8787` | The same viewer at `http://127.0.0.1:8787`. Files stay in the browser. Port `0` chooses a free port and prints the address. |
+| `strandcase serve --data-dir ./case-data` | A persistent HelixDB instance. HTTP defaults to `127.0.0.1:6969` and gRPC to `127.0.0.1:6970`. Use `serve --help` for options. |
+
+Closing the desktop window ends the viewer. Ctrl-C stops either server. Processes and data directories belong to the current OS user. The browser listener serves only the compiled viewer assets. The separate database listener gives local OS processes direct read/write access to that instance. Use a private user account for sensitive work.
+
+## Build from source
+
+Use the Rust toolchain pinned in [rust-toolchain.toml](upstream/helix-db/rust-toolchain.toml), Node 24, pnpm 10.17.0 and a C/C++ toolchain with CMake. Desktop builds use the native webview on each OS. Linux needs GTK 3 and WebKitGTK 4.1 development packages. Windows needs the MSVC C++ tools, NASM and WebView2. macOS needs Xcode command line tools. The workflow contains the runner setup. [Three-platform build](.github/workflows/build.yml)
+
+```sh
+pnpm --dir upstream/foundry install --frozen-lockfile --ignore-scripts
+node desktop/build-ui.mjs
+cargo build --locked --release --manifest-path desktop/Cargo.toml
+```
+
+The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. It embeds its web assets. Running it requires no Node, pnpm, Docker, cloud account, or container registry. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web` and `serve`.
+
+### Native packages
+
+The build matrix assembles a Debian package on Linux, an app bundle on macOS and a per-user NSIS installer on Windows. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. Engineering CI retains these reports. Publication of binary artifacts awaits the license decision. To package a locally compiled release, generate the reports from the repository root, then run the same bundler used by CI. Replace `deb` with `app` or `nsis` on the matching OS.
+
+```sh
+python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt > license-inventory.json
+cd desktop
+npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
+  --ci --no-binary-patching --bundles deb \
+  --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt"}}}'
+```
+
+## Verification
+
+```sh
+python native/smoke.py desktop/target/release/strandcase
+python desktop/smoke_web.py desktop/target/release/strandcase
+python scripts/inventory.py > license-inventory.json
+```
+
+Use the executable’s `.exe` suffix on Windows. The graph test writes a node pair and edge, shuts down the engine, reopens the same directory and queries the edge. The web test checks the embedded resources and loopback binding. With Playwright Chromium installed, `node desktop/test-ui.mjs PATH_TO_BINARY` opens both upstream export formats, checks recovery from a bad file and records off-origin requests. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable. [MCP probe for a separately running Foundry owner endpoint](docs/MCP.md)
+
+## Provenance
+
+Both upstream histories are parents of the combined import. The source lives in [upstream/foundry](upstream/foundry) and [upstream/helix-db](upstream/helix-db). Nested upstream workflows, legacy installers and Dockerfiles are retained as source history and reference material. Strandcase builds from the top-level workflow and manifests described above.
+
+| Source | Import revision |
+| --- | --- |
+| Helix Foundry | [17144c453f39d2ad3bace1f499543dda01791dfa](https://github.com/HelixDB/helix-foundry/commit/17144c453f39d2ad3bace1f499543dda01791dfa) |
+| HelixDB | [76904050cc5d8ef925e182e518bc01c30208628f](https://github.com/HelixDB/helix-db/commit/76904050cc5d8ef925e182e518bc01c30208628f) |
+
+Original license and attribution files remain alongside their sources. Strandcase contributions use Apache-2.0. See the [license](LICENSE), [Foundry attribution](NOTICE), [modification record](CHANGES.md), and [third-party review](docs/LICENSING.md).
