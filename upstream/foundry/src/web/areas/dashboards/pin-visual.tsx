@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import "./dashboards.css";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -91,11 +92,7 @@ function PinDialog({
     };
     try {
       const d = making
-        ? await createDashboard(
-            ws,
-            { name: newName || "", clientToken: token },
-            "analyst",
-          )
+        ? await createDashboard(ws, { name: newName || "", clientToken: token })
         : editable.find((x) => x.id === target)!;
       const added = await addQuestionVisual(ws, d.id, {
         ...body,

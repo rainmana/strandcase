@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { type NextRequest, NextResponse } from "next/server";
 import { parseReturnPath } from "@/shared/return-path";
 import {
@@ -41,8 +43,8 @@ import {
 // the company's single sign-on when it requires it. forgot { email } answers
 // { sent } (WorkOS emails a link to /reset-password?token=, and says the same
 // for an address without an account). That link's GET keeps the token in a
-// cookie and opens /login/reset (resetLink), so no URL, history entry or
-// analytics beacon carries it; reset { password } sets the password with it
+// cookie and opens /login/reset (resetLink), keeping the token out of browser
+// history. The reset { password } action sets the password with it
 // and answers { reset }. Anything refused is { error } (PasswordAnswer).
 
 export type PasswordAction = "sign-in" | "sign-up" | "forgot" | "reset";

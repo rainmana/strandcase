@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -294,26 +296,6 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
     ).toMatchObject({ ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "" });
   });
 
-  // The star prompt's (src/server/github-star.ts), to the site alone.
-  it("passes the shell's GitHub token to the site, and no other service", () => {
-    const { services } = composed({}, undefined, {
-      GH_TOKEN: "gho_shell",
-      GITHUB_TOKEN: "ghp_shell",
-    });
-    expect(services.site.environment).toMatchObject({
-      GH_TOKEN: "gho_shell",
-      GITHUB_TOKEN: "ghp_shell",
-    });
-    for (const [name, service] of Object.entries(services))
-      if (name !== "site")
-        expect(
-          Object.keys(service.environment ?? {}).filter((k) =>
-            /^(GH|GITHUB)_TOKEN$/.test(k),
-          ),
-          name,
-        ).toEqual([]);
-  });
-
   // An .env written by hand from .env.example, as its comments say: no
   // task keeps another provider's model.
   it("runs every task on FOUNDRY_AI_MODEL in an .env filled in from .env.example", () => {
@@ -341,19 +323,17 @@ describe.skipIf(!compose)("local/compose.yaml's AI default", () => {
 // adopting an old .env's; every other service waits for it and reads its
 // own secret from the volume, read-only.
 describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
-  // HelixDB's telemetry follows the site's switch (local/README.md).
-  it("turns HelixDB's telemetry off with the site's", () => {
-    const helix = (vars: Record<string, string>) =>
-      composed(vars).services.helix.environment as Record<string, string>;
-    expect(helix({ FOUNDRY_TELEMETRY: "off" })).toMatchObject({
+  it("disables reporting in the upstream images even when an old .env enables it", () => {
+    const { services } = composed({
+      FOUNDRY_TELEMETRY: "basic",
+      DO_NOT_TRACK: "0",
+    });
+    expect(services.site.environment).toMatchObject({
+      FOUNDRY_TELEMETRY: "off",
+      DO_NOT_TRACK: "1",
+    });
+    expect(services.helix.environment).toMatchObject({
       HELIX_TELEMETRY_LEVEL: "off",
-      DO_NOT_TRACK: "",
-    });
-    expect(helix({ FOUNDRY_TELEMETRY: "" })).toMatchObject({
-      HELIX_TELEMETRY_LEVEL: "basic",
-    });
-    expect(helix({ DO_NOT_TRACK: "1" })).toMatchObject({
-      HELIX_TELEMETRY_LEVEL: "basic",
       DO_NOT_TRACK: "1",
     });
   });
@@ -442,21 +422,17 @@ describe.skipIf(!compose)("local/compose.yaml's secrets", () => {
         name,
       ).toBe(false);
     // No secret from the .env: an old one's values reach the volume alone.
-    // The .env may turn usage analytics off (local/README.md), and the
-    // shell's GitHub token stars the repository when asked.
     expect(services.site.environment).toEqual({
       HELIX_WFE_ORIGIN: "http://pod:8081",
       FOUNDRY_ORIGIN: "http://localhost:3000",
       FOUNDRY_LOCAL_TOKEN_FILE: "/secrets/site-token",
-      FOUNDRY_TELEMETRY: "",
-      DO_NOT_TRACK: "",
-      GH_TOKEN: "",
-      GITHUB_TOKEN: "",
+      FOUNDRY_TELEMETRY: "off",
+      DO_NOT_TRACK: "1",
     });
     expect(services.helix.environment).toEqual({
       HELIX_DATA_DIR: "/var/lib/helix",
-      HELIX_TELEMETRY_LEVEL: "basic",
-      DO_NOT_TRACK: "",
+      HELIX_TELEMETRY_LEVEL: "off",
+      DO_NOT_TRACK: "1",
     });
     expect(services.mysql.environment).toEqual({
       MYSQL_RANDOM_ROOT_PASSWORD: "yes",

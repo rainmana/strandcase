@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 use super::*;
 use crate::allocation_testing;
 use query::QueryValue as Q;
@@ -136,9 +137,7 @@ async fn service_reports_parameter_memory_and_rejects_before_opening_writes() {
     let source = HelixDbSource::InMemory {
         database: "cypher-parameter-admission".into(),
     };
-    let config = source
-        .embedded_default_config()
-        .with_query_telemetry(crate::config::QueryTelemetry::Disabled);
+    let config = source.embedded_default_config();
     let db = HelixDB::open_with_config(source, config).await.unwrap();
     let query = "RETURN 1 AS value";
     let baseline = db.cypher(cypher::Request::new(query)).await.unwrap();

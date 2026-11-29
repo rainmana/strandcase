@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! A writer a newer writer fenced stops taking traffic but stays live, over
 //! both transports, and its probes say why; a reader is unaffected.
 
@@ -22,7 +23,7 @@ use crate::{grpc, http, state};
 const DETECTION_BOUND: Duration = Duration::from_secs(10);
 
 fn serve(db: &Arc<HelixDB>) -> (Router, grpc::GrpcService) {
-    let state = state::ServerState::new(Arc::clone(db), None, crate::StorageConfig::Memory);
+    let state = state::ServerState::new(Arc::clone(db), crate::StorageConfig::Memory);
     (http::router(state.clone()), grpc::GrpcService::new(state))
 }
 

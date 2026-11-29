@@ -1,3 +1,5 @@
+<!-- Modified by the Strandcase project to remove product telemetry. -->
+
 # CLI Testing
 
 The CLI suite is layered so fast pull-request jobs cover behavior without live services, while scheduled Ubuntu jobs exercise the real container runtime.
@@ -11,7 +13,7 @@ The CLI suite is layered so fast pull-request jobs cover behavior without live s
 | Binary integration | `tests/*_commands.rs`, `tests/command_surface.rs`, `tests/e2e_cli.rs`, `tests/sync_reconciliation.rs`, `tests/typescript_runtime.rs` | The compiled `helix` executable, every command/subcommand help surface, flags, aliases, state files, subprocess arguments, and non-interactive errors. |
 | Runtime integration | `tests/e2e_runtime.rs` | Real Docker lifecycle, query write/read behavior, restart, logs, stop/prune, and disk persistence. These tests are ignored by default. |
 
-All tests isolate `HOME`, `USERPROFILE`, `HELIX_HOME`, `XDG_STATE_HOME`, the CLI cache, credentials, metrics, external skills state, runtime logs, and host actions. Network tests use loopback mock servers. The TypeScript runtime test packs the checkout SDK and installs that tarball offline; only the separately selected registry smoke contacts npm. Tests must not call Helix Cloud, GitHub, the metrics service, or a browser.
+All tests isolate `HOME`, `USERPROFILE`, `HELIX_HOME`, `XDG_STATE_HOME`, the CLI cache, credentials, external skills state, runtime logs, and host actions. Network tests use loopback mock servers. The TypeScript runtime test packs the checkout SDK and installs that tarball offline; only the separately selected registry smoke contacts npm. Tests must not call Helix Cloud, GitHub or a browser.
 
 ## Local commands
 
@@ -54,7 +56,7 @@ The integration fixture exposes process-scoped environment contracts:
 
 | Variable | Purpose |
 | --- | --- |
-| `HELIX_TEST_HTTP_BASE_URL` | Routes Cloud, release, skills, and metrics requests to one loopback server. |
+| `HELIX_TEST_HTTP_BASE_URL` | Routes Cloud, release, and skills requests to one loopback server. |
 | `HELIX_TEST_TOOL_DIR` | Resolves typed external tools to fixture scripts on Unix and Windows. |
 | `HELIX_TEST_TS_SDK_TARBALL` | Installs a checkout-built `npm pack` artifact instead of contacting the registry. |
 | `HELIX_TEST_CONTAINER_RUNTIME_BIN` | Resolves Docker/Podman operations to the fixture runtime. |

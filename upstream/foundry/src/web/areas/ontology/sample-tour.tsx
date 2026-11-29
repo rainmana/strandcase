@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -17,7 +18,7 @@ import {
   plural,
   useNow,
 } from "../../kit";
-import { trackEvent } from "../../analytics";
+
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import {
@@ -69,7 +70,6 @@ import {
   parseHeldQuestion,
   sampleDatabaseConfig,
   sampleLoadWait,
-  secondsBetween,
   tourFirstAsk,
   type HeldQuestion,
 } from "./sample";
@@ -317,16 +317,12 @@ export function SampleTour() {
             (c) => c.kind === "postgres" && c.name === SAMPLE.database.name,
           );
       setMade((m) => ({ ...m, connectorId: named?.id }));
-      // When the sample's database was connected: what its load's and first
-      // answer's events time the whole sample from.
-      let since = named?.createdAt ?? undefined;
 
       if (!versionId && !generation) {
         // 1. Acme Corp's database, connected and synced, and its documents
         // uploaded, side by side; and 3. the ontology on a new database,
         // which its gateway takes minutes to take on, so it starts first.
         setStage("data");
-        const began = Date.now();
         const [made, connector, { ids, setIds }] = await sideBySide(
           left,
           async () =>
@@ -341,9 +337,7 @@ export function SampleTour() {
                   config: await sampleDatabaseConfig(),
                 })
               ).connector;
-            if (!connector.lastSync)
-              await syncConnector(id, connector.id, "sample");
-            since = connector.createdAt ?? undefined;
+            if (!connector.lastSync) await syncConnector(id, connector.id);
             setMade((m) => ({ ...m, connectorId: connector.id }));
             await until(
               stop,
@@ -412,9 +406,6 @@ export function SampleTour() {
           },
           "Reading Acme Corp’s documents",
         );
-        trackEvent("sample_data_ready", {
-          seconds: Math.round((Date.now() - began) / 1000),
-        });
       }
       const o = ontology!.id;
       setMade((m) => ({ ...m, ontologyId: o }));
@@ -444,9 +435,6 @@ export function SampleTour() {
           versionId,
           expectedCurrentVersionId: "",
         });
-        trackEvent("sample_ontology_ready", {
-          seconds: secondsBetween(drafted.createdAt, drafted.finishedAt),
-        });
       }
       // 4. Its load: the records, their links, then the documents. Read before
       // the stage moves on, so a reopened page shows every step as it is at
@@ -459,12 +447,7 @@ export function SampleTour() {
       setMade((m) => ({ ...m, versionId }));
       setStage("load");
       if (!loads?.length)
-        await createLoad(
-          id,
-          o,
-          { versionId, clientToken: token.current },
-          { since },
-        );
+        await createLoad(id, o, { versionId, clientToken: token.current });
       await qc.invalidateQueries({ queryKey: [id, "ontology", o, "loads"] });
       // The workspace has an ontology now: the shell offers every page.
       await qc.invalidateQueries({ queryKey: [id, "ontologies"] });
@@ -586,20 +569,15 @@ export function SampleTour() {
     [tries, setTries] = useState(0);
   const firstAsked = useRef(false),
     firstToken = useRef(crypto.randomUUID());
-  const ask = async (
-    question: string,
-    clientToken: string,
-    sample?: { since?: string },
-  ) => {
+  const ask = async (question: string, clientToken: string) => {
     setAskError("");
     setAsking(true);
     try {
-      const { question: q } = await askQuestion(
-        id,
-        o,
-        { loadId: load!.id, question, clientToken },
-        sample,
-      );
+      const { question: q } = await askQuestion(id, o, {
+        loadId: load!.id,
+        question,
+        clientToken,
+      });
       await qc.invalidateQueries({
         queryKey: [id, "ontology", o, "questions"],
       });
@@ -625,11 +603,7 @@ export function SampleTour() {
   useEffect(() => {
     if (next.kind !== "ask" || firstAsked.current) return;
     firstAsked.current = true;
-    void ask(
-      next.question,
-      next.clientToken,
-      next.first ? { since: connector?.createdAt ?? undefined } : undefined,
-    ).then((asked) => {
+    void ask(next.question, next.clientToken).then((asked) => {
       if (!asked || !next.held) return;
       keepHeld(undefined);
       navigate(paths.ask(o, { thread: asked.threadId || asked.id }));
@@ -938,10 +912,7 @@ export function SampleTour() {
             </>
           )}
           <span className="on-card-actions">
-            <ButtonLink
-              to={paths.ask(o, { new: true })}
-              onClick={() => trackEvent("sample_ask_opened")}
-            >
+            <ButtonLink to={paths.ask(o, { new: true })}>
               Ask your own question
             </ButtonLink>
             <ButtonLink to={paths.explore(o)}>See the records</ButtonLink>
@@ -960,11 +931,7 @@ export function SampleTour() {
             it’s ready to ask, in a few minutes.
           </p>
           <span className="on-card-actions">
-            <ButtonLink
-              variant="primary"
-              to={paths.newOntology()}
-              onClick={() => trackEvent("sample_own_data_clicked")}
-            >
+            <ButtonLink variant="primary" to={paths.newOntology()}>
               Connect your own data
             </ButtonLink>
             <AgentSetup compact />

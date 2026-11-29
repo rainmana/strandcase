@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import "../data/data.css";
 import "../documents/documents.css";
 import {
@@ -320,7 +321,7 @@ export function ConnectorPicker({
   const sync = async (c: Connector) => {
     setSyncing(c.id);
     try {
-      await syncConnector(id, c.id, "setup");
+      await syncConnector(id, c.id);
       await qc.invalidateQueries({ queryKey: [id, "connectors"] });
     } catch (e) {
       notify((e as Error).message, true);

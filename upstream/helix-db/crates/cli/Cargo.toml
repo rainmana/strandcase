@@ -1,10 +1,10 @@
+# Modified by the Strandcase project to remove product telemetry.
 [package]
 name = "helix-cli"
 version = "3.8.0"
 edition = "2024"
 
 [dependencies]
-helix-metrics = { path = "../../crates/metrics" }
 clap = { version = "4.5.53", features = ["derive"] }
 serde = { version = "1.0.228", features = ["derive"] }
 tokio = { version = "1.47.1", features = ["full"] }

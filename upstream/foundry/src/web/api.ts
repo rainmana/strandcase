@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import {
   CSRF_HEADER_NAME,
   CSRF_REJECTED_CODE,
@@ -7,7 +8,6 @@ import {
 import { LOCAL } from "../shared/deployment";
 import { signInPath } from "../shared/return-path";
 import { SESSION_EXPIRES_HEADER } from "../shared/session-contract";
-import { signedOut, type Refusal } from "./analytics";
 
 // Every WFE call goes through the same-origin /papi BFF, which adds the
 // session's bearer token: `api("/v1/whoami")` reaches the WFE's /v1/whoami.
@@ -28,22 +28,6 @@ export class ApiError extends Error {
     super(message);
   }
 }
-
-/**
- * How a call failed, in a word for analytics: too many (429), refused as
- * asked (any other 4xx), or an error (5xx, the network).
- *
- * @example
- * refusalOf(new ApiError("slow down", 429)); // "rate_limit"
- * refusalOf(new ApiError("over budget", 400)); // "refused"
- * refusalOf(new TypeError("Failed to fetch")); // "error"
- */
-export const refusalOf = (e: unknown): Refusal =>
-  !(e instanceof ApiError) || e.status >= 500
-    ? "error"
-    : e.status === 429
-      ? "rate_limit"
-      : "refused";
 
 // When the session's access token is out, or nearly, or not known yet, calls
 // take turns under a Web Lock (shared by this origin's tabs) until one reports
@@ -245,7 +229,5 @@ export async function signOut() {
     // Without a session there is nothing to end: go to sign-in anyway.
   }
   clearCsrfToken();
-  // Its analytics never keep the page from leaving.
-  await signedOut().catch(() => undefined);
   window.location.assign(target);
 }

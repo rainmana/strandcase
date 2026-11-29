@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { LOCAL } from "../../../shared/deployment";
@@ -7,17 +8,13 @@ import type {
   S3ConnectorSetup,
   SlackConnectorSetup,
 } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { sentence } from "../../api";
 import { Button, Segmented, Select, Tag, connectorLabel } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { ProGate, isProRequired } from "../workspace/pro-gate";
-import {
-  installFailed,
-  installFailure,
-  startSlackInstall,
-} from "../workspace/slack-api";
+import { startSlackInstall } from "../workspace/slack-api";
 import { ConnectionGuide, SignInGuide } from "./connection-guides";
 import { FileTableDetails, S3Fields, fileSummary } from "./connection-s3";
 import {
@@ -232,13 +229,11 @@ export function ConnectionForm({
         ),
       );
     } catch (e) {
-      installFailed(installFailure(e));
       setInstallError(sentence((e as Error).message));
       setInstalling(false);
     }
   };
   const chooseCredential = (credential: SlackCredential) => {
-    trackEvent("slack_connector_mode_chosen", { mode: credential });
     change({
       credential,
       // The app keeps at most 90 days.
@@ -317,7 +312,6 @@ export function ConnectionForm({
       const result = await testConnector(id, toConfig(form, [])).catch(
         (e: unknown) => {
           if (edits.current !== at) return;
-          trackEvent("connector_test_failed", { kind: form.kind });
           throw e;
         },
       );
@@ -375,7 +369,6 @@ export function ConnectionForm({
         name: name.trim() || suggestedName(form),
         config,
       });
-      trackEvent("connector_created", { kind: form.kind });
       // Through the app, Slack sends its messages and the app reads the
       // history: there is no first sync to start.
       if (slackApp) {
@@ -387,7 +380,7 @@ export function ConnectionForm({
       }
       // The first sync starts with the connection; a refusal is reported but
       // the connection is kept.
-      await syncConnector(id, created.connector.id, "created").catch((e) =>
+      await syncConnector(id, created.connector.id).catch((e) =>
         notify((e as Error).message, true),
       );
       await onDone(created.connector, "Connected. The first sync is queued");

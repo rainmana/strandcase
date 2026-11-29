@@ -4,13 +4,15 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+patchedDependencies:
+  next@16.3.8:
+    hash: c2c5f621cc3bf836681f4b9a1593396d69a664a0c4ac8e4a9ef0861df52bbce8
+    path: patches/next@16.3.8.patch
+
 importers:
 
   .:
     dependencies:
-      '@databuddy/sdk':
-        specifier: 3.4.5
-        version: 3.4.5(react@19.3.0)
       '@dnd-kit/core':
         specifier: 6.3.1
         version: 6.3.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -25,7 +27,7 @@ importers:
         version: 5.103.2(react@19.3.0)
       '@workos-inc/authkit-nextjs':
         specifier: 4.3.1
-        version: 4.3.1(@workos-inc/node@10.14.0)(next@16.3.8(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(typescript@5.9.3)
+        version: 4.3.1(@workos-inc/node@10.14.0)(next@16.3.8(patch_hash=c2c5f621cc3bf836681f4b9a1593396d69a664a0c4ac8e4a9ef0861df52bbce8)(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(typescript@5.9.3)
       '@xyflow/react':
         specifier: 12.12.0
         version: 12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(immer@11.2.7)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -43,7 +45,7 @@ importers:
         version: 0.544.0(react@19.3.0)
       next:
         specifier: 16.3.8
-        version: 16.3.8(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+        version: 16.3.8(patch_hash=c2c5f621cc3bf836681f4b9a1593396d69a664a0c4ac8e4a9ef0861df52bbce8)(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       papaparse:
         specifier: 5.7.0
         version: 5.7.0
@@ -189,17 +191,6 @@ packages:
   '@bcoe/v8-coverage@1.0.2':
     resolution: {integrity: sha512-6zABk/ECA/QYSCQ1NGiVwwbQerUCZ+TQbp64Q3AgmfNvurHH0j8TtXa1qbShXA6qqkpAj4V5W8pP6mLe1mcMqA==}
     engines: {node: '>=18'}
-
-  '@databuddy/sdk@3.4.5':
-    resolution: {integrity: sha512-CpfOBWlrJebSd7rCbr0VwrJwtoP32CGJvweOitl09lLU23zyZ6kdDMiUh0pxTiS6n6eVV0GFSuTFJB9SrABzqA==}
-    peerDependencies:
-      react: '>=18'
-      vue: '>=3'
-    peerDependenciesMeta:
-      react:
-        optional: true
-      vue:
-        optional: true
 
   '@dnd-kit/accessibility@3.1.1':
     resolution: {integrity: sha512-2P+YgaXF+gRsIihwwY1gCsQSYnu9Zyj2py8kY5fFvUM1qm2WA2u639R6YNVfU4GWr+ZM5mqEsfHZZLoRONbemw==}
@@ -2731,10 +2722,6 @@ snapshots:
 
   '@bcoe/v8-coverage@1.0.2': {}
 
-  '@databuddy/sdk@3.4.5(react@19.3.0)':
-    optionalDependencies:
-      react: 19.3.0
-
   '@dnd-kit/accessibility@3.1.1(react@19.3.0)':
     dependencies:
       react: 19.3.0
@@ -3546,13 +3533,13 @@ snapshots:
       convert-source-map: 2.0.0
       tinyrainbow: 3.2.0
 
-  '@workos-inc/authkit-nextjs@4.3.1(@workos-inc/node@10.14.0)(next@16.3.8(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(typescript@5.9.3)':
+  '@workos-inc/authkit-nextjs@4.3.1(@workos-inc/node@10.14.0)(next@16.3.8(patch_hash=c2c5f621cc3bf836681f4b9a1593396d69a664a0c4ac8e4a9ef0861df52bbce8)(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(typescript@5.9.3)':
     dependencies:
       '@sindresorhus/fnv1a': 3.1.0
       '@workos-inc/node': 10.14.0
       iron-session: 8.0.4
       jose: 5.10.0
-      next: 16.3.8(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      next: 16.3.8(patch_hash=c2c5f621cc3bf836681f4b9a1593396d69a664a0c4ac8e4a9ef0861df52bbce8)(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       path-to-regexp: 6.3.0
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
@@ -4661,7 +4648,7 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  next@16.3.8(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
+  next@16.3.8(patch_hash=c2c5f621cc3bf836681f4b9a1593396d69a664a0c4ac8e4a9ef0861df52bbce8)(@playwright/test@1.62.0)(@types/node@24.19.2)(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
     dependencies:
       '@next/env': 16.3.8
       '@swc/helpers': 0.5.23

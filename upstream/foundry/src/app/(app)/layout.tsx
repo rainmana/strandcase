@@ -1,9 +1,10 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { THEME_BACKGROUNDS, THEME_BOOT } from "@/shared/theme";
 import { helixMono } from "@/web/fonts";
 import { SLACK_RETURN_BOOT } from "@/web/areas/workspace/slack-return";
-import { Telemetry } from "@/web/telemetry";
 // Global styles, in helix-foundry's order (apps/web/src/main.tsx).
 import "@/web/style.css";
 import "@/web/minimal.css";
@@ -40,14 +41,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
     <html lang="en" className={helixMono.variable} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT }} />
-        {/* Slack's and Helix's returns leave the URL before the tracker or
-            the app reads it. */}
+        {/* Remove callback credentials before rendering the application. */}
         <script dangerouslySetInnerHTML={{ __html: SLACK_RETURN_BOOT }} />
       </head>
-      <body>
-        {children}
-        <Telemetry />
-      </body>
+      <body>{children}</body>
     </html>
   );
 }

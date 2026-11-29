@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 use super::*;
 use crate::encoding::v2::keys::scope;
 use crate::execution_control::ExecutionControl;
@@ -10,9 +11,7 @@ async fn compiled_execution_preserves_parameters_limits_cancellation_and_rollbac
     let source = crate::HelixDbSource::InMemory {
         database: "compiled-request-boundaries".into(),
     };
-    let config = source
-        .embedded_default_config()
-        .with_query_telemetry(crate::config::QueryTelemetry::Disabled);
+    let config = source.embedded_default_config();
     let db = Arc::new(
         crate::HelixDB::open_with_config(source, config)
             .await
@@ -35,7 +34,6 @@ async fn compiled_execution_preserves_parameters_limits_cancellation_and_rollbac
             scope::DataScope::LegacyUnscoped,
             ExecutionControl::unlimited(),
             Limits::default(),
-            Default::default(),
         )
         .await
         .unwrap();
@@ -121,7 +119,6 @@ async fn compiled_execution_preserves_parameters_limits_cancellation_and_rollbac
                 scope::DataScope::LegacyUnscoped,
                 control,
                 limits,
-                Default::default(),
             )
             .await
             .unwrap_err();
@@ -153,9 +150,7 @@ async fn compiled_requests_obtain_the_execution_catalog_and_tenant_scope() {
     let source = crate::HelixDbSource::InMemory {
         database: "compiled-request-authority".into(),
     };
-    let config = source
-        .embedded_default_config()
-        .with_query_telemetry(crate::config::QueryTelemetry::Disabled);
+    let config = source.embedded_default_config();
     let db = Arc::new(
         crate::HelixDB::open_with_config(source, config)
             .await
@@ -183,7 +178,6 @@ async fn compiled_requests_obtain_the_execution_catalog_and_tenant_scope() {
             scope::DataScope::LegacyUnscoped,
             ExecutionControl::unlimited(),
             Limits::default(),
-            Default::default(),
         )
         .await
         .unwrap();
@@ -209,7 +203,6 @@ async fn compiled_requests_obtain_the_execution_catalog_and_tenant_scope() {
                 scope,
                 ExecutionControl::unlimited(),
                 Limits::default(),
-                Default::default(),
             )
             .await
             .unwrap();
@@ -220,7 +213,6 @@ async fn compiled_requests_obtain_the_execution_catalog_and_tenant_scope() {
                 scope,
                 ExecutionControl::unlimited(),
                 Limits::default(),
-                Default::default(),
             )
             .await
             .unwrap();

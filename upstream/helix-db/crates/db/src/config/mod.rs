@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Configuration for Helix database
 
 pub(crate) mod cache;
@@ -21,9 +22,7 @@ pub use cache::{
     SstCompression, VectorMemoryBudget, VectorMemoryHydrationMode, VectorMemorySettings,
     VectorPartWarm, DEFAULT_VECTOR_MEMORY_BUDGET_BYTES,
 };
-pub use db::{
-    DbConfig, EdgeEncoding, EdgeUpdatePolicy, HelixConfig, OpenAttribution, QueryTelemetry,
-};
+pub use db::{DbConfig, EdgeEncoding, EdgeUpdatePolicy, HelixConfig, OpenAttribution};
 pub use definition_differences::{DefinitionDifference, NonEmptyDefinitionDifferences};
 pub use host_memory::{memory_ceiling_bytes, resident_anonymous_bytes};
 pub use index_lifecycle_throughput::{

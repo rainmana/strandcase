@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -7,7 +8,7 @@ import {
   Network,
   Workflow,
 } from "lucide-react";
-import { trackEvent } from "../../analytics";
+
 import { readStorage, Skeleton, TabPanel, Tabs, writeStorage } from "../../kit";
 import { useWorkspace } from "../../ui";
 import { automationRefusal } from "../automations/model";
@@ -121,10 +122,6 @@ export function FounderSuggestions({
               }
               onBlur={() => onPreview("")}
               onClick={() => {
-                trackEvent("agent_suggestion_picked", {
-                  kind: x.kind,
-                  source: x.source,
-                });
                 onPick(x.prompt);
               }}
             >

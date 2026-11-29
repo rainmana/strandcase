@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import {
   createContext,
   useCallback,
@@ -11,11 +12,10 @@ import { KeyRound, PlugZap, TriangleAlert } from "lucide-react";
 import type {
   Connector,
   ConnectorConfig,
-  ConnectorKindName,
   ConnectorSignIn,
 } from "../../../shared/wfe";
-import { trackBeforeLeavingAt, trackEvent } from "../../analytics";
-import { refusalOf, sentence } from "../../api";
+
+import { sentence } from "../../api";
 import { Button, ButtonAnchor, KeyValue, formatDate, plural } from "../../kit";
 import { paths } from "../../paths";
 import { Loading, canManage, useWorkspace } from "../../ui";
@@ -154,16 +154,8 @@ export function useSignInStart() {
         ...(picks ? { picks } : {}),
         ...(r.connectorId ? { connectorId: r.connectorId } : {}),
       });
-      // Under a fixed path: the button runs on pages whose paths name ids.
-      await trackBeforeLeavingAt("/data", "connector_sign_in_started", {
-        kind: r.kind as ConnectorKindName,
-      });
       location.assign(url);
     } catch (e) {
-      trackEvent("connector_sign_in_refused", {
-        kind: r.kind as ConnectorKindName,
-        reason: refusalOf(e),
-      });
       setError(e as Error);
       setPending(false);
     }

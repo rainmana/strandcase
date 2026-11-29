@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -559,10 +560,7 @@ function ConnectorItem({
               variant="ghost"
               disabled={action.pending || live || needsSignIn(c)}
               onClick={() =>
-                void action.run(
-                  () => syncConnector(id, c.id, "tree"),
-                  "Sync queued",
-                )
+                void action.run(() => syncConnector(id, c.id), "Sync queued")
               }
             />
           </span>

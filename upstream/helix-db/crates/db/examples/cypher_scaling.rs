@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Local correctness-checked scaling measurements. Run in release mode and
 //! redirect stdout to a file under target; no wall-clock dates are recorded.
 use db::{cypher, HelixDB, HelixDbSource};
@@ -44,9 +45,7 @@ async fn run() -> Result<()> {
             root: directory.path().to_owned(),
             database: "cypher-scaling".into(),
         };
-        let config = source
-            .embedded_default_config()
-            .with_query_telemetry(db::config::QueryTelemetry::Disabled);
+        let config = source.embedded_default_config();
         let db = HelixDB::open_with_config(source.clone(), config.clone()).await?;
         let setup = fixture(&db, size).await;
         db.flush_writer().await?;
@@ -196,9 +195,7 @@ async fn measure_duplicate_join(size: usize) -> Result<Vec<serde_json::Value>> {
         root: directory.path().to_owned(),
         database: "cypher-duplicate-join-scaling".into(),
     };
-    let config = source
-        .embedded_default_config()
-        .with_query_telemetry(db::config::QueryTelemetry::Disabled);
+    let config = source.embedded_default_config();
     let db = HelixDB::open_with_config(source.clone(), config.clone()).await?;
     let setup = db.cypher(cypher::Request::new(format!(
         "UNWIND range(0,{}) AS i CREATE (:L {{key:toInteger(i/64)}}),(:R {{key:toInteger(i/64)}})",size-1,
@@ -229,9 +226,7 @@ async fn measure_product(size: usize) -> Result<Vec<serde_json::Value>> {
         root: directory.path().to_owned(),
         database: "cypher-product-scaling".into(),
     };
-    let config = source
-        .embedded_default_config()
-        .with_query_telemetry(db::config::QueryTelemetry::Disabled);
+    let config = source.embedded_default_config();
     let db = HelixDB::open_with_config(source.clone(), config.clone()).await?;
     let inner = size.min(64);
     let setup = db.cypher(cypher::Request::new(format!(

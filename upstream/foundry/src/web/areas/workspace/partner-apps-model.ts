@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type {
   ApprovePartnerAppAuthorizationRequest,
   FoundrySourceTarget,
@@ -52,21 +53,6 @@ export function allowedScopes(scopes: readonly string[]): AllowedScopes | null {
   const [first, ...rest] = scopesShown(scopes);
   return first ? [first, ...rest] : null;
 }
-
-/**
- * What an approval allows, in a word for analytics.
- *
- * @example
- * scopesEvent(["foundry.read", "foundry.ask"]); // "read_ask"
- */
-export const scopesEvent = (
-  scopes: AllowedScopes,
-): "read" | "ask" | "read_ask" =>
-  scopes.includes("foundry.read")
-    ? scopes.includes("foundry.ask")
-      ? "read_ask"
-      : "read"
-    : "ask";
 
 /** A kept /oauth/authorize request the page may act on. */
 export type PartnerRequest = Omit<

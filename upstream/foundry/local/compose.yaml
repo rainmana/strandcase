@@ -1,3 +1,5 @@
+# Modified by Strandcase contributors to remove product analytics and disable upstream reporting.
+
 # Helix Foundry on one machine, with nothing to set up first:
 #   docker compose up -d --wait
 # from the repository's root (its compose.yaml includes this file) or from
@@ -79,13 +81,9 @@ services:
       HELIX_WFE_ORIGIN: http://pod:8081
       FOUNDRY_ORIGIN: http://localhost:3000
       FOUNDRY_LOCAL_TOKEN_FILE: /secrets/site-token
-      # Anonymous usage analytics, on unless turned off (local/README.md).
-      FOUNDRY_TELEMETRY: ${FOUNDRY_TELEMETRY:-}
-      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
-      # The shell's GitHub token, if it has one, which the star prompt alone
-      # uses to star helixdb/helix-foundry when asked (src/server/github-star.ts).
-      GH_TOKEN: ${GH_TOKEN:-}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # These switches disable reporting in the legacy upstream site image.
+      FOUNDRY_TELEMETRY: "off"
+      DO_NOT_TRACK: "1"
     volumes: ["secrets:/secrets:ro"]
     ports: ["127.0.0.1:3000:3000"]
     depends_on:
@@ -286,12 +284,9 @@ services:
     image: *helix-image
     environment:
       HELIX_DATA_DIR: /var/lib/helix
-      # HelixDB tells Helix, anonymously, how its queries run: their shape
-      # with every value taken out, how long they took and whether they
-      # failed, marked as Foundry's by foundry's user agent. The site's
-      # switch turns it off too: FOUNDRY_TELEMETRY=off or DO_NOT_TRACK=1.
-      HELIX_TELEMETRY_LEVEL: ${FOUNDRY_TELEMETRY:-basic}
-      DO_NOT_TRACK: ${DO_NOT_TRACK:-}
+      # This legacy stack downloads the upstream database image.
+      HELIX_TELEMETRY_LEVEL: "off"
+      DO_NOT_TRACK: "1"
     volumes: ["helix:/var/lib/helix"]
     depends_on: *secrets-first
     restart: unless-stopped

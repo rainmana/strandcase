@@ -5,6 +5,8 @@ sidebarTitle: "Local server"
 pageType: "Guide"
 ---
 
+{/* Modified by Strandcase to remove upstream usage reporting. */}
+
 <div className="flex flex-wrap gap-2"><Badge color="blue" size="sm">Guide</Badge></div>
 
 The `ghcr.io/helixdb/helixdb:v0.0.19` image runs the standalone HelixDB server.
@@ -344,7 +346,6 @@ SeaweedFS 4.09 or later enforce both.
 | `HELIX_HTTP_ADDR` | HTTP listen address inside the container; defaults to `0.0.0.0:8080` |
 | `HELIX_GRPC_ADDR` | gRPC listen address; the image sets `127.0.0.1:8081`, reachable only inside the container |
 | `RUST_LOG` | Log filter; the image sets `server=info,db=info,slatedb=info` |
-| `HELIX_TELEMETRY_LEVEL`, `DO_NOT_TRACK` | Telemetry level and opt-out. See [Telemetry](#telemetry) |
 
 The endpoint must be reachable from inside the container; container `localhost` is not
 the host machine. `DB_PATH` is a logical prefix, not the storage directory. To use
@@ -460,18 +461,7 @@ is set.
 
 ## Telemetry
 
-The server sends `basic` usage telemetry by default: each query's shape with every
-value redacted, its latency and outcome, the first word of the caller's `User-Agent`,
-and pseudonymous installation, project and deployment IDs. It stores no parameters, results,
-IP addresses, or repository or bucket names.
-
-To turn it off:
-
-- With `helix start`, run [`helix metrics off`](/cli/command-reference/metrics);
-  containers use the CLI's level.
-- Running the image directly, add `-e HELIX_TELEMETRY_LEVEL=off`.
-- Set `DO_NOT_TRACK` to anything but empty, `0`, `false` or `no` (image v0.0.16 and
-  CLI 3.7.0 and later). It overrides the level.
+Strandcase removes HelixDB’s usage reporting implementation from the CLI, server and embedded engine. Local query diagnostics remain available to the caller. The published upstream images and SDK packages described in this guide follow upstream’s own telemetry policy.
 
 ## Stop or inspect
 

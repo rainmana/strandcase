@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import {
   Suspense,
   lazy,
@@ -386,7 +387,7 @@ export function Sidebar({
             title={`Founder (${assistantShortcut})`}
             onClick={() => {
               onClose?.();
-              shell.assistant.toggle("button");
+              shell.assistant.toggle();
             }}
           >
             <Bot size={17} aria-hidden />

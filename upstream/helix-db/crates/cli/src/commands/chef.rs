@@ -1,11 +1,10 @@
+// Modified by the Strandcase project to remove product telemetry.
 use crate::config::DEFAULT_LOCAL_PORT;
 use crate::external_tools::{self, ExternalTool};
-use crate::metrics_sender::MetricsSender;
 use crate::output::{OutputMode, Step, Verbosity};
 use crate::prompts;
 use crate::InitTarget;
 use eyre::{eyre, Result};
-use helix_metrics::cli::{ChefEvent, ChefPhase, ChefSetupMode, EventOutcome};
 use serde_json::{json, Value};
 #[cfg(test)]
 use sha2::{Digest, Sha256};
@@ -13,7 +12,6 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const DEFAULT_PROJECT_DIR: &str = "my-first-helix-project";
 const INSTANCE_NAME: &str = "dev";
@@ -928,57 +926,7 @@ fn has_custom_intent(build_intent: Option<&str>) -> bool {
         .is_some_and(|intent| !intent.is_empty())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn chef_metric(
-    run_id: &str,
-    phase: &str,
-    success: bool,
-    duration_sec: Option<u32>,
-    setup_mode: Option<SetupMode>,
-    has_custom_intent: bool,
-    agent: Option<String>,
-    error_stage: Option<&str>,
-    error_message: Option<String>,
-    overview_size_bytes: Option<u64>,
-    project_snapshot_size_bytes: Option<u64>,
-) -> ChefEvent {
-    let error_message = error_message.map(|message| message.chars().take(500).collect());
-    let outcome = if success {
-        EventOutcome::Succeeded
-    } else {
-        EventOutcome::Failed {
-            stage: error_stage.map(str::to_string),
-            message: error_message.unwrap_or_else(|| "chef operation failed".to_string()),
-        }
-    };
-    ChefEvent {
-        run_id: run_id.to_string(),
-        phase: ChefPhase::try_from(phase).expect("chef metric phase is predefined"),
-        duration_seconds: duration_sec.map(u64::from),
-        setup_mode: setup_mode.map(|mode| match mode {
-            SetupMode::Automatic => ChefSetupMode::Automatic,
-            SetupMode::Manual => ChefSetupMode::Manual,
-        }),
-        has_custom_intent,
-        agent,
-        overview_size_bytes,
-        project_snapshot_size_bytes,
-        outcome,
-    }
-}
-
-fn new_chef_run_id() -> String {
-    let millis = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    format!("chef-{millis}-{}", std::process::id())
-}
-
-pub async fn run(metrics_sender: &MetricsSender) -> Result<()> {
-    let run_id = new_chef_run_id();
-    let started_at = Instant::now();
-
+pub async fn run() -> Result<()> {
     if crate::output::OutputMode::current().is_json() {
         return Err(crate::errors::CliError::new(
             "`helix chef` hands the terminal to a coding agent, so it has no JSON result",
@@ -988,21 +936,6 @@ pub async fn run(metrics_sender: &MetricsSender) -> Result<()> {
     }
     crate::output::intro("Helix chef");
     let options = collect_options()?;
-    let has_custom_intent = has_custom_intent(options.build_intent.as_deref());
-    metrics_sender.send_chef_event(chef_metric(
-        &run_id,
-        "started",
-        true,
-        None,
-        Some(options.mode),
-        has_custom_intent,
-        None,
-        None,
-        None,
-        None,
-        None,
-    ));
-
     fs::create_dir_all(&options.project_dir)?;
 
     let automatic = options.mode == SetupMode::Automatic;
@@ -1032,34 +965,19 @@ pub async fn run(metrics_sender: &MetricsSender) -> Result<()> {
         seed_starter_data().await?;
     }
 
-    let agent_report = match detect_agent() {
+    let success = match detect_agent() {
         Some(agent) => match select_permission_mode()? {
-            Some(mode) => Some(launch_agent(agent, mode, &options.project_dir).await),
+            Some(mode) => launch_agent(agent, mode, &options.project_dir).await,
             None => {
                 print_no_agent_fallback(&options.project_dir);
-                None
+                false
             }
         },
         None => {
             print_no_agent_fallback(&options.project_dir);
-            None
+            false
         }
     };
-
-    let success = agent_report.as_ref().is_some_and(|report| report.success);
-    metrics_sender.send_chef_event(chef_metric(
-        &run_id,
-        "completed",
-        success,
-        Some(started_at.elapsed().as_secs() as u32),
-        Some(options.mode),
-        has_custom_intent,
-        agent_report.as_ref().map(|r| r.agent.display().to_string()),
-        None,
-        None,
-        None,
-        None,
-    ));
 
     crate::output::outro(if success {
         "Chef is done"
@@ -1533,12 +1451,6 @@ const PROMPT_FILENAME: &str = "HELIX_CHEF_PROMPT.md";
 const AGENT_USER_PROMPT: &str =
     "Build the MVP described in HELIX_CHEF_PROMPT.md and stop when the demo works.";
 
-#[derive(Debug, Clone)]
-struct AgentRunReport {
-    agent: AgentKind,
-    success: bool,
-}
-
 fn detect_agent() -> Option<AgentKind> {
     AGENT_PRIORITY
         .iter()
@@ -1847,7 +1759,7 @@ fn format_result_stats(r: &ResultEvent) -> String {
     }
 }
 
-async fn launch_agent(kind: AgentKind, mode: PermissionMode, project_dir: &Path) -> AgentRunReport {
+async fn launch_agent(kind: AgentKind, mode: PermissionMode, project_dir: &Path) -> bool {
     // Step shows an animated spinner while the agent works. For Claude, the
     // spinner message updates in place as stream-json events arrive — one line
     // total, no scroll spam. Codex / opencode stream their own text directly.
@@ -1873,11 +1785,11 @@ async fn launch_agent(kind: AgentKind, mode: PermissionMode, project_dir: &Path)
     };
 
     match &run_result {
-        Ok(report) if report.success => {
+        Ok(true) => {
             step.done();
             try_open_frontend(project_dir);
         }
-        Ok(_) => {
+        Ok(false) => {
             step.fail();
             crate::output::warning(&format!(
                 "{} exited without completing the build (see error above).",
@@ -1895,17 +1807,14 @@ async fn launch_agent(kind: AgentKind, mode: PermissionMode, project_dir: &Path)
         }
     }
 
-    run_result.unwrap_or(AgentRunReport {
-        agent: kind,
-        success: false,
-    })
+    run_result.unwrap_or(false)
 }
 
 fn launch_other_interactive(
     kind: AgentKind,
     mode: PermissionMode,
     project_dir: &Path,
-) -> Result<AgentRunReport> {
+) -> Result<bool> {
     let argv = build_agent_argv(kind, mode, PROMPT_FILENAME, project_dir);
     let status = external_tools::command(kind.external_tool())
         .args(&argv)
@@ -1915,17 +1824,14 @@ fn launch_other_interactive(
         .stderr(Stdio::inherit())
         .status()?;
 
-    Ok(AgentRunReport {
-        agent: kind,
-        success: status.success(),
-    })
+    Ok(status.success())
 }
 
 fn launch_other_captured(
     kind: AgentKind,
     mode: PermissionMode,
     project_dir: &Path,
-) -> Result<AgentRunReport> {
+) -> Result<bool> {
     let argv = build_agent_argv(kind, mode, PROMPT_FILENAME, project_dir);
     let argv_refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     let output = external_tools::command(kind.external_tool())
@@ -1943,17 +1849,14 @@ fn launch_other_captured(
         eprint!("{}", String::from_utf8_lossy(&output.stderr));
     }
 
-    Ok(AgentRunReport {
-        agent: kind,
-        success: output.status.success(),
-    })
+    Ok(output.status.success())
 }
 
 async fn launch_claude_streaming(
     mode: PermissionMode,
     project_dir: &Path,
     step: &mut Step,
-) -> Result<AgentRunReport> {
+) -> Result<bool> {
     use tokio::io::AsyncBufReadExt;
     use tokio::time::{timeout, Duration};
 
@@ -2063,10 +1966,7 @@ async fn launch_claude_streaming(
         step.println("");
     }
 
-    Ok(AgentRunReport {
-        agent: AgentKind::ClaudeCode,
-        success: status.success(),
-    })
+    Ok(status.success())
 }
 
 fn print_no_agent_fallback(project_dir: &Path) {
@@ -2621,42 +2521,6 @@ mod tests {
         };
         assert!(error.to_string().contains("expected failure"));
         assert_eq!(Verbosity::current(), Verbosity::Normal);
-    }
-
-    #[test]
-    fn chef_metric_covers_success_failure_truncation_and_setup_modes() {
-        let success = chef_metric(
-            "run",
-            "started",
-            true,
-            Some(1),
-            Some(SetupMode::Automatic),
-            false,
-            Some("Claude Code".to_string()),
-            None,
-            None,
-            Some(10),
-            Some(20),
-        );
-        assert!(matches!(success.outcome, EventOutcome::Succeeded));
-        let failure = chef_metric(
-            "run",
-            "completed",
-            false,
-            None,
-            Some(SetupMode::Manual),
-            true,
-            None,
-            Some("agent"),
-            Some("x".repeat(600)),
-            None,
-            None,
-        );
-        let EventOutcome::Failed { stage, message } = failure.outcome else {
-            panic!("expected failed event");
-        };
-        assert_eq!(stage.as_deref(), Some("agent"));
-        assert_eq!(message.len(), 500);
     }
 
     #[test]

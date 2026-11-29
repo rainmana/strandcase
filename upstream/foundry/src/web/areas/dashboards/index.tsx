@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 // Dashboards area: the workspace's dashboards, each tiles of typed queries
 // over ontologies' loads drawn as the Analyst draws an answer's visuals,
 // lazy-loaded by main.tsx's route table under /dashboards. Every member
@@ -73,8 +74,7 @@ function DashboardsPage() {
     [dashboards, user.id],
   );
   const canCreate = !!list.data?.canCreate && shell.assistant.available;
-  const build = () =>
-    shell.assistant.compose(NEW_DASHBOARD_PROMPT, "new_dashboard");
+  const build = () => shell.assistant.compose(NEW_DASHBOARD_PROMPT);
   const header = (
     <PageHeader
       title="Dashboards"

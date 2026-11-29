@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { Link } from "react-router-dom";
 import { Database } from "lucide-react";
 import type {
@@ -5,7 +6,7 @@ import type {
   FoundryAutomationOntology,
   FoundryAutomationRun,
 } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { Tag, formatRelative } from "../../kit";
 import { paths } from "../../paths";
 import {
@@ -69,11 +70,6 @@ export function OntologyImpact({
                 {o.workflowId ? (
                   <Link
                     to={paths.workflow(o.ontologyId, o.workflowId)}
-                    onClick={() =>
-                      trackEvent("automation_ontology_opened", {
-                        from: "automation",
-                      })
-                    }
                     aria-label={`${o.ontologyName || "Ontology"}: its use case`}
                   >
                     {o.ontologyName || "An ontology"}
@@ -147,9 +143,6 @@ export function RunOntologies({ run }: { run: FoundryAutomationRun }) {
                   o.workflowId,
                   o.workflowRunId,
                 )}
-                onClick={() =>
-                  trackEvent("automation_ontology_opened", { from: "run" })
-                }
                 aria-label={`${o.ontologyName || "Ontology"}: its run`}
               >
                 <Database size={13} aria-hidden />

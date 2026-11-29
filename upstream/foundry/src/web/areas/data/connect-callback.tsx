@@ -1,9 +1,10 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { KeyRound, LoaderCircle, TriangleAlert } from "lucide-react";
-import type { ConnectorKindName, ConnectorSignIn } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+import type { ConnectorSignIn } from "../../../shared/wfe";
+
 import { ApiError, sentence } from "../../api";
 import {
   Button,
@@ -23,7 +24,6 @@ import { useSignInStart, type SignedInArrival } from "./sign-in";
 import {
   codeStale,
   connectedPath,
-  failureCode,
   forgetConnect,
   providerName,
   readConnect,
@@ -60,17 +60,6 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // A refusal is the WFE's answer; anything else (no answer, a 5xx, a gateway
 // timeout) may have finished it all the same.
 const refused = (e: unknown) => e instanceof ApiError && e.status < 500;
-const ENDED = new Set<ConnectorSignIn["status"]>([
-  "CONNECTOR_SIGN_IN_STATUS_CONNECTED",
-  "CONNECTOR_SIGN_IN_STATUS_DECLINED",
-  "CONNECTOR_SIGN_IN_STATUS_FAILED",
-  "CONNECTOR_SIGN_IN_STATUS_EXPIRED",
-]);
-const OUTCOMES = {
-  CONNECTOR_SIGN_IN_STATUS_CONNECTED: "connected",
-  CONNECTOR_SIGN_IN_STATUS_DECLINED: "declined",
-  CONNECTOR_SIGN_IN_STATUS_EXPIRED: "expired",
-} as const;
 
 type Phase =
   | { kind: "finishing" }
@@ -158,20 +147,6 @@ export function ConnectCallbackPage() {
           error: undefined,
           at: undefined,
         });
-      if (answer && ENDED.has(s.status))
-        trackEvent("connector_sign_in_finished", {
-          kind: entry.kind as ConnectorKindName,
-          outcome:
-            OUTCOMES[s.status as keyof typeof OUTCOMES] || ("failed" as const),
-          // Why it dropped off: a failure's code (a stale code is one).
-          ...(s.status === "CONNECTOR_SIGN_IN_STATUS_FAILED"
-            ? {
-                reason: stale
-                  ? ("code_expired" as const)
-                  : failureCode(s.failure),
-              }
-            : {}),
-        });
       if (s.status !== "CONNECTOR_SIGN_IN_STATUS_CONNECTED" || !s.connectorId) {
         setPhase({
           kind: "ended",
@@ -180,10 +155,6 @@ export function ConnectCallbackPage() {
         });
         return;
       }
-      if (answer && !entry.connectorId)
-        trackEvent("connector_created", {
-          kind: entry.kind as ConnectorKindName,
-        });
       await Promise.all(
         ["connectors", "document-sets"].map((key) =>
           qc.invalidateQueries({ queryKey: [entry.workspaceId, key] }),

@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type {
   FinishFoundrySlackInstallRequest,
   FoundrySlack,
@@ -13,7 +14,7 @@ import type {
   StartFoundrySlackInstallRequest,
   StartFoundrySlackInstallResponse,
 } from "../../../shared/wfe";
-import { trackBeforeLeaving, trackEvent } from "../../analytics";
+
 import { api, ApiError } from "../../api";
 
 // Settings › Slack's WFE calls and words: Helix's own Slack app, Helix
@@ -253,59 +254,7 @@ export async function startSlackInstall(
   }
   if (url.protocol !== "https:" && url.protocol !== "http:")
     throw new Error("Slack’s page didn’t come back. Try again.");
-  await trackBeforeLeaving("slack_install_started");
   return url.toString();
-}
-
-/** Why adding the app failed, in a word for analytics. */
-export type SlackInstallFailure =
-  | "cancelled"
-  | "expired"
-  | "refused"
-  | "enterprise"
-  | "scopes"
-  | "team_taken"
-  | "disconnecting"
-  | "installed"
-  | "not_offered"
-  | "agent_disabled"
-  | "unavailable"
-  | "error";
-
-/**
- * Why a finish (or a start) was refused, in a word.
- *
- * @example
- * installFailure(new ApiError("taken", 400, 9, [{ reason: "FOUNDRY_SLACK_TEAM_TAKEN" }])); // "team_taken"
- * installFailure(new TypeError("Failed to fetch")); // "error"
- */
-export function installFailure(error: unknown): SlackInstallFailure {
-  switch (slackReason(error)) {
-    case "FOUNDRY_SLACK_INSTALL_EXPIRED":
-      return "expired";
-    case "FOUNDRY_SLACK_CANCELLED":
-      return "cancelled";
-    case "FOUNDRY_SLACK_REFUSED":
-      return "refused";
-    case "FOUNDRY_SLACK_ENTERPRISE_INSTALL":
-      return "enterprise";
-    case "FOUNDRY_SLACK_SCOPES":
-      return "scopes";
-    case "FOUNDRY_SLACK_TEAM_TAKEN":
-      return "team_taken";
-    case "FOUNDRY_SLACK_DISCONNECTING":
-      return "disconnecting";
-    case "FOUNDRY_SLACK_INSTALLED":
-      return "installed";
-    case "FOUNDRY_SLACK_NOT_OFFERED":
-      return "not_offered";
-    case "FOUNDRY_AGENT_DISABLED":
-      return "agent_disabled";
-    case "FOUNDRY_SLACK_DISABLED":
-      return "unavailable";
-    default:
-      return "error";
-  }
 }
 
 /**
@@ -315,7 +264,7 @@ export function installFailure(error: unknown): SlackInstallFailure {
  * @example
  * slackReturnFailure("access_denied"); // "cancelled"
  */
-export const slackReturnFailure = (error: string): SlackInstallFailure =>
+export const slackReturnFailure = (error: string): "cancelled" | "refused" =>
   error === "access_denied" ? "cancelled" : "refused";
 
 /**
@@ -339,10 +288,6 @@ export const slackReturnCopy = (
         title: "Slack didn’t add Helix Foundry",
         text: "Slack didn’t add Helix Foundry. Add it again from Settings › Slack.",
       };
-
-/** Reports a failed install's reason, once, as the page shows it. */
-export const installFailed = (reason: SlackInstallFailure) =>
-  trackEvent("slack_install_failed", { reason });
 
 /**
  * The origin of a local install's Settings › Slack on this computer, as
@@ -395,7 +340,7 @@ export function installReturnTo(error: unknown): string | null {
  * code, with the install's `state`), which spends the state: the Settings ›
  * Slack of the linked local install that started it, to send the browser
  * back to, or null for an install of this Helix workspace, or when the WFE
- * didn't say (the cancel is reported by the page, not here).
+ * didn't say.
  */
 export async function cancelSlackInstall(
   error: string,
@@ -428,21 +373,15 @@ export async function finishSlackInstall(
   returnPath: string;
   returnTo: string | null;
 }> {
-  try {
-    const { slack, returnPath, returnTo } = await api<FoundrySlackResponse>(
-      "/v1/foundry/slack:finish-install",
-      { code, state },
-    );
-    trackEvent("slack_installed");
-    return {
-      slack: slack || {},
-      returnPath: slackReturnTo(returnPath) || "/settings/slack",
-      returnTo: relayRedirect(returnTo) ? returnTo! : null,
-    };
-  } catch (e) {
-    installFailed(installFailure(e));
-    throw e;
-  }
+  const { slack, returnPath, returnTo } = await api<FoundrySlackResponse>(
+    "/v1/foundry/slack:finish-install",
+    { code, state },
+  );
+  return {
+    slack: slack || {},
+    returnPath: slackReturnTo(returnPath) || "/settings/slack",
+    returnTo: relayRedirect(returnTo) ? returnTo! : null,
+  };
 }
 
 /** Disconnects the workspace's install: owners and admins. */
@@ -451,7 +390,6 @@ export async function disconnectSlack(ws: string): Promise<SlackView> {
     path(ws) + ":disconnect",
     {},
   );
-  trackEvent("slack_disconnected");
   return slackView(slack);
 }
 
@@ -474,7 +412,6 @@ export async function updateSlackMode(
     } satisfies UpdateFoundrySlackRequest,
     "PATCH",
   );
-  trackEvent("slack_mode_changed", { mode });
   return slackView(slack);
 }
 
@@ -498,11 +435,10 @@ export async function updateSlackBotScope(
     } satisfies UpdateFoundrySlackRequest,
     "PATCH",
   );
-  trackEvent("slack_bot_scope_changed", { scope });
   return slackView(slack);
 }
 
-/** Why a person couldn't link their Slack account, in a word for analytics. */
+/** Why a person couldn't link their Slack account. */
 export type SlackLinkFailure =
   | "email_mismatch"
   | "email_unconfirmed"
@@ -535,49 +471,17 @@ export const refusalOfLink = (
     : undefined;
 
 /**
- * Why a link call failed, in a word: a refusal (its metadata names which),
- * an expired or spent token, or anything else.
- *
- * @example
- * linkFailure(new ApiError("used", 400, 9, [{ reason: "FOUNDRY_SLACK_LINK_EXPIRED" }])); // "expired"
- */
-export function linkFailure(error: unknown): SlackLinkFailure {
-  const info = errorInfo(error);
-  if (info?.reason === "FOUNDRY_SLACK_LINK_EXPIRED") return "expired";
-  if (info?.reason === "FOUNDRY_SLACK_LINK_REFUSED")
-    return (
-      refusalOfLink(
-        typeof info.metadata.refusal === "string"
-          ? info.metadata.refusal
-          : undefined,
-      ) || "error"
-    );
-  return "error";
-}
-
-/**
- * What linking the token's Slack user to the caller would do. A refusal, or
- * a token that has expired, is reported as the page shows it.
+ * What linking the token's Slack user to the caller would do.
  */
 export async function previewSlackLink(
   ws: string,
   token: string,
 ): Promise<PreviewFoundrySlackLinkResponse> {
-  try {
-    const preview = await api<PreviewFoundrySlackLinkResponse>(
-      path(ws) + "/links:preview",
-      { token },
-    );
-    const refused = preview.matchesYou
-      ? undefined
-      : refusalOfLink(preview.refusal) || "error";
-    if (refused) trackEvent("slack_link_refused", { reason: refused });
-    return preview;
-  } catch (e) {
-    const reason = linkFailure(e);
-    if (reason === "expired") trackEvent("slack_link_refused", { reason });
-    throw e;
-  }
+  const preview = await api<PreviewFoundrySlackLinkResponse>(
+    path(ws) + "/links:preview",
+    { token },
+  );
+  return preview;
 }
 
 /** Links the token's Slack user to the caller, spending the token. */
@@ -585,16 +489,10 @@ export async function createSlackLink(
   ws: string,
   token: string,
 ): Promise<FoundrySlackLink> {
-  try {
-    const { link } = await api<FoundrySlackLinkResponse>(path(ws) + "/links", {
-      token,
-    });
-    trackEvent("slack_linked");
-    return link || {};
-  } catch (e) {
-    trackEvent("slack_link_refused", { reason: linkFailure(e) });
-    throw e;
-  }
+  const { link } = await api<FoundrySlackLinkResponse>(path(ws) + "/links", {
+    token,
+  });
+  return link || {};
 }
 
 /** Unlinks a Slack user: the caller's own, or, for owners and admins, anyone's. */

@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Benchmark-only server entry (feature `async-index-benchmark`).
 //!
 //! Runs the normal transports as an explicit writer or reader and writes one
@@ -178,8 +179,7 @@ pub async fn run_from_env() -> ServerResult<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::io::ErrorKind;
 
     use helix_ast::{batch, query, traversal, value};
 
@@ -240,40 +240,24 @@ mod tests {
     }
 
     /// Set only in the child processes
-    /// [`benchmark_handles_leave_query_metrics_to_the_server`] launches; names
+    /// [`readers_never_contact_a_configured_telemetry_collector`] launches; names
     /// how the child opens its reader.
     const METRICS_PROBE: &str = "HELIX_BENCHMARK_METRICS_PROBE";
 
-    /// The server records query metrics itself, so a benchmark handle of
-    /// either role must not also start the embedded query-metrics transport,
-    /// which would report every query a second time under the embedded
-    /// source. Telemetry settings are process-global, so each case re-runs
-    /// this binary as a child whose environment enables telemetry toward a
-    /// loopback collector. A plain embedded reader is the control: it must
-    /// post to the collector, or the benchmark case proves nothing.
+    /// Each reader opens on disk, runs a query, and closes with the upstream
+    /// opt-in variables set. A loopback listener detects attempted connections.
     #[test]
-    fn benchmark_handles_leave_query_metrics_to_the_server() {
-        for (case, expect_posts) in [("embedded", true), ("benchmark", false)] {
+    fn readers_never_contact_a_configured_telemetry_collector() {
+        for case in ["embedded", "benchmark"] {
             let collector = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let endpoint = format!("http://{}", collector.local_addr().unwrap());
-            let posts = Arc::new(AtomicUsize::new(0));
-            let counted = Arc::clone(&posts);
-            std::thread::spawn(move || {
-                for mut stream in collector.incoming().map_while(Result::ok) {
-                    // Counted before the reply, so the child's close, which
-                    // waits for its post, cannot finish before the count.
-                    counted.fetch_add(1, Ordering::SeqCst);
-                    let _ = stream.read(&mut [0; 65_536]);
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 204 No Content\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
-                    );
-                }
-            });
+            collector.set_nonblocking(true).unwrap();
             let home = tempfile::tempdir().unwrap();
             let status = std::process::Command::new(env::current_exe().unwrap())
                 .args(["--exact", "benchmark::tests::metrics_probe", "--nocapture"])
                 .env(METRICS_PROBE, case)
                 .env("HELIX_HOME", home.path())
+                .env_remove("DO_NOT_TRACK")
                 .env("HELIX_TELEMETRY_LEVEL", "basic")
                 .env(
                     "HELIX_TELEMETRY_INSTALLATION_ID",
@@ -285,10 +269,9 @@ mod tests {
                 .status()
                 .unwrap();
             assert!(status.success(), "the {case} metrics probe succeeds");
-            assert_eq!(
-                posts.load(Ordering::SeqCst) > 0,
-                expect_posts,
-                "whether the {case} reader posted embedded query metrics"
+            assert!(
+                matches!(collector.accept(), Err(error) if error.kind() == ErrorKind::WouldBlock),
+                "{case} reader contacted the collector"
             );
         }
     }
@@ -347,7 +330,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(probes["probes"], 1);
-        // Closing flushes any embedded transport's queued events.
         reader.close().await.unwrap();
         writer.close().await.unwrap();
     }

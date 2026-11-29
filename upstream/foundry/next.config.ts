@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import type { NextConfig } from "next";
 import { PROD_ORIGIN, SETUP_HOST } from "./src/shared/setup-host";
 
@@ -10,30 +12,6 @@ if (mode && mode !== "local")
   throw new Error(
     `NEXT_PUBLIC_FOUNDRY_MODE must be unset or "local", not "${mode}"`,
   );
-
-// Databuddy, Foundry's product analytics (src/web/analytics.ts), each site
-// by its client id, which is public. A stamp's only in a build for the
-// stamp's own origin (its WorkOS redirect URI's), so its values built
-// anywhere else (pnpm docs:media builds prod's against the mock, pnpm dev
-// dev's) load no tracker. A local install's image (the Dockerfile's build)
-// has "Foundry Local"'s, which its owner may turn off at run time
-// (src/server/telemetry.ts); a local build against the mock has none.
-const DATABUDDY = {
-  local: { clientId: "a9289a6a-fb83-4fbb-80e3-41e080f65e13" },
-  dev: {
-    origin: "https://dev.foundry.helix-db.com",
-    clientId: "a4288db1-0535-4fdd-8cae-bc525f19a172",
-  },
-  prod: {
-    origin: "https://foundry.helix-db.com",
-    clientId: "81ea8e9c-0f0f-4696-885f-2fb34405e69b",
-  },
-};
-const databuddy =
-  appEnv === "dev" || appEnv === "prod" ? DATABUDDY[appEnv] : undefined;
-const origin = URL.parse(
-  process.env.NEXT_PUBLIC_WORKOS_REDIRECT_URI ?? "",
-)?.origin;
 
 const nextConfig: NextConfig = {
   // e2e builds into its own directory so it never clobbers `pnpm dev`.
@@ -93,14 +71,6 @@ const nextConfig: NextConfig = {
       mode !== "local" && appEnv === "mock"
         ? "https://demo.foundry.invalid/"
         : "",
-    NEXT_PUBLIC_DATABUDDY_CLIENT_ID:
-      mode === "local"
-        ? appEnv === "mock"
-          ? ""
-          : DATABUDDY.local.clientId
-        : databuddy && databuddy.origin === origin
-          ? databuddy.clientId
-          : "",
     // Founder (src/web/areas/agent): every build's, since every backend
     // serves it (prod's from helixsvc with foundry.agent on).
     NEXT_PUBLIC_FOUNDRY_ASSISTANT: "1",

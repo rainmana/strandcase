@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import {
   StrictMode,
   Suspense,
@@ -26,13 +27,7 @@ import { LOCAL } from "../shared/deployment";
 import { partnerApps } from "./areas/workspace/partner-apps";
 import type { WhoamiResponse } from "../shared/wfe";
 import { signInPath } from "../shared/return-path";
-import {
-  identifyUser,
-  pageViewed,
-  signedIn,
-  trackEvent,
-  workspaceOpened,
-} from "./analytics";
+
 import { ApiError } from "./api";
 import { Button, SkeletonText } from "./kit";
 import { paths } from "./paths";
@@ -42,7 +37,7 @@ import {
   NotFound,
   RouteErrorBoundary,
 } from "./shell/ErrorBoundary";
-import { StarPrompt } from "./shell/star-prompt";
+
 import { applyTheme, readTheme } from "./shell/theme";
 import { SignInPage, SignedInAs, VerifyEmailPage } from "./sign-in";
 import { ForgotPasswordPage, ResetPasswordPage, SignUpPage } from "./password";
@@ -273,15 +268,6 @@ function WorkspaceApp({
     // A grantee reads use cases only with its Usage permission.
     workflows = !grantee || !!access.data?.workflows,
     onboarding = !grantee && !!list.data && !list.data.ontologies?.length;
-  useEffect(
-    () => workspaceOpened(current),
-    [current.id, current.slug, current.name, current.role],
-  );
-  // After workspaceOpened, so the first carries the workspace.
-  useEffect(() => pageViewed(), [location.pathname]);
-  useEffect(() => {
-    if (onboarding) trackEvent("onboarding_shown");
-  }, [onboarding, current.id]);
   if (list.isPending || (!LOCAL && access.isPending))
     return (
       <div className="hf-center">
@@ -351,20 +337,6 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
   // connector links do). One the user belongs to opens and is remembered;
   // the parameter then leaves the URL either way.
   const linked = new URLSearchParams(location.search).get("workspace");
-  // A sign-in this tab started ends here, once the workspaces are read.
-  const signedInTo =
-    list.data && (list.data.workspaces?.length ? "workspace" : "onboarding");
-  useEffect(() => {
-    if (signedInTo) signedIn(signedInTo);
-  }, [signedInTo]);
-  useEffect(
-    () =>
-      identifyUser(me.user.id, {
-        email: me.user.email,
-        name: me.user.displayName,
-      }),
-    [me.user.id, me.user.email, me.user.displayName],
-  );
   useEffect(() => {
     if (!linked || !list.data) return;
     if (
@@ -449,7 +421,6 @@ function SignedIn({ me }: { me: WhoamiResponse }) {
           </button>
         </div>
       )}
-      <StarPrompt />
     </div>
   );
 }

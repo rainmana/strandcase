@@ -1,3 +1,4 @@
+# Modified by Strandcase to remove upstream usage reporting.
 [workspace]
 members = [
     "bindings/uniffi",
@@ -11,7 +12,6 @@ members = [
     "sdks/rust",
     "crates/cli",
     "crates/db",
-    "crates/metrics",
     "crates/db-testkit",
     "crates/value-semantics",
     "tools/opencypher-tck",

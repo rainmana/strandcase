@@ -1,7 +1,8 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FoundrySlackLink } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { sentence } from "../../api";
 import {
   Button,
@@ -60,7 +61,6 @@ export function RelayPanel() {
     if (!kept) return;
     clearSlackReturn(tabStorage());
     if (kept.kind === "relay_error") {
-      trackEvent("relay_link_failed", { reason: "cancelled" });
       setError("Linking to Helix was cancelled.");
       return;
     }

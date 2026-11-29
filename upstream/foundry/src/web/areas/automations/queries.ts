@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useQuery, type QueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
 import type {
@@ -12,8 +13,8 @@ import type {
   RunAutomationRequest,
   UpdateAutomationRequest,
 } from "../../../shared/wfe";
-import { api, refusalOf } from "../../api";
-import { trackEvent, type AutomationCall } from "../../analytics";
+import { api } from "../../api";
+
 import { connectorsQuery } from "../data/data-api";
 import { documentSetQueries } from "../documents/documents-api";
 import { setLabel } from "../documents/model";
@@ -29,12 +30,9 @@ import {
   placeNodes,
   type Names,
   type Places,
-  type TemplateId,
 } from "./model";
 
-// The automations' WFE calls (src/shared/wfe.ts "Automations"), and the
-// analytics each reports once the WFE accepts it, or why it refused: never
-// a name, an instruction or a target.
+// The automations' WFE calls.
 
 const enc = encodeURIComponent;
 const at = (ws: string) => `/v1/workspaces/${enc(ws)}/foundry/automations`;
@@ -133,27 +131,12 @@ export function keepAutomation(
   void qc.invalidateQueries({ queryKey: [ws, "automations"] });
 }
 
-/** A call that reports its action once accepted, and why it was refused. */
-async function reported<T>(
-  action: AutomationCall,
-  call: () => Promise<T>,
-): Promise<T> {
-  return call().catch((e: unknown) => {
-    trackEvent("automation_refused", { action, reason: refusalOf(e) });
-    throw e;
-  });
-}
-
 /** Makes an automation, waiting for its owner's approval; the same client token returns the one made. */
 export async function createAutomation(
   ws: string,
   body: CreateAutomationRequest,
-  template: TemplateId,
 ): Promise<FoundryAutomation> {
-  const { automation } = await reported("create", () =>
-    api<AutomationResponse>(at(ws), body),
-  );
-  trackEvent("automation_created", { template });
+  const { automation } = await api<AutomationResponse>(at(ws), body);
   return automation;
 }
 
@@ -163,10 +146,11 @@ export async function updateAutomation(
   id: string,
   body: UpdateAutomationRequest,
 ): Promise<FoundryAutomation> {
-  const { automation } = await reported("edit", () =>
-    api<AutomationResponse>(`${at(ws)}/${enc(id)}`, body, "PATCH"),
+  const { automation } = await api<AutomationResponse>(
+    `${at(ws)}/${enc(id)}`,
+    body,
+    "PATCH",
   );
-  trackEvent("automation_edited", { steps: body.specJson !== undefined });
   return automation;
 }
 
@@ -178,8 +162,7 @@ export async function updateAutomation(
  * for Review and save. Changed elsewhere meanwhile, it reads it again and
  * puts the places onto that, once. Resolves to the automation saved and the
  * revision the places went onto, or undefined when they are its places
- * already (or its steps can't be read). Reports no analytics: a drag is no
- * edit.
+ * already (or its steps can't be read).
  */
 export async function saveLayout(
   qc: QueryClient,
@@ -225,12 +208,12 @@ export async function approveAutomation(
   id: string,
   expectedRevision: string,
 ): Promise<FoundryAutomation> {
-  const { automation } = await reported("approve", () =>
-    api<AutomationResponse>(`${at(ws)}/${enc(id)}:approve`, {
+  const { automation } = await api<AutomationResponse>(
+    `${at(ws)}/${enc(id)}:approve`,
+    {
       expectedRevision,
-    } satisfies ApproveAutomationRequest),
+    } satisfies ApproveAutomationRequest,
   );
-  trackEvent("automation_approved");
   return automation;
 }
 
@@ -240,13 +223,10 @@ export async function pauseAutomation(
   id: string,
   pause: boolean,
 ): Promise<FoundryAutomation> {
-  const { automation } = await reported(pause ? "pause" : "resume", () =>
-    api<AutomationResponse>(
-      `${at(ws)}/${enc(id)}:${pause ? "pause" : "resume"}`,
-      {},
-    ),
+  const { automation } = await api<AutomationResponse>(
+    `${at(ws)}/${enc(id)}:${pause ? "pause" : "resume"}`,
+    {},
   );
-  trackEvent(pause ? "automation_paused" : "automation_resumed");
   return automation;
 }
 
@@ -256,21 +236,15 @@ export async function runAutomation(
   id: string,
   clientToken: string,
 ) {
-  const { run } = await reported("run", () =>
-    api<AutomationRunResponse>(`${at(ws)}/${enc(id)}:run`, {
-      clientToken,
-    } satisfies RunAutomationRequest),
-  );
-  trackEvent("automation_run_started");
+  const { run } = await api<AutomationRunResponse>(`${at(ws)}/${enc(id)}:run`, {
+    clientToken,
+  } satisfies RunAutomationRequest);
   return run;
 }
 
 /** Deletes an automation, its runs and their steps. */
 export async function deleteAutomation(ws: string, id: string) {
-  await reported("delete", () =>
-    api(`${at(ws)}/${enc(id)}`, undefined, "DELETE"),
-  );
-  trackEvent("automation_deleted");
+  await api(`${at(ws)}/${enc(id)}`, undefined, "DELETE");
 }
 
 /** Cancels a live run, with the step it was on. */
@@ -279,13 +253,10 @@ export async function cancelAutomationRun(
   id: string,
   runId: string,
 ) {
-  const { run } = await reported("cancel", () =>
-    api<AutomationRunResponse>(
-      `${at(ws)}/${enc(id)}/runs/${enc(runId)}:cancel`,
-      {},
-    ),
+  const { run } = await api<AutomationRunResponse>(
+    `${at(ws)}/${enc(id)}/runs/${enc(runId)}:cancel`,
+    {},
   );
-  trackEvent("automation_run_cancelled");
   return run;
 }
 

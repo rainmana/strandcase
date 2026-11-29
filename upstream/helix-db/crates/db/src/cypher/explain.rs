@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Planning-only diagnostics. This path never opens an execution transaction,
 //! mutates graph data, flushes durability, or returns query-result rows.
 use super::*;
@@ -115,9 +116,7 @@ mod tests {
         let source = crate::HelixDbSource::InMemory {
             database: "cypher-explanation".into(),
         };
-        let config = source
-            .embedded_default_config()
-            .with_query_telemetry(crate::config::QueryTelemetry::Disabled);
+        let config = source.embedded_default_config();
         let db = HelixDB::open_with_config(source, config).await.unwrap();
         db.install_index_for_tests(
             crate::config::SecondaryIndexDefinition::node_equality("N", "key")
@@ -219,9 +218,7 @@ mod tests {
         let source = crate::HelixDbSource::InMemory {
             database: "cypher-explanation-limits".into(),
         };
-        let config = source
-            .embedded_default_config()
-            .with_query_telemetry(crate::config::QueryTelemetry::Disabled);
+        let config = source.embedded_default_config();
         let db = HelixDB::open_with_config(source, config).await.unwrap();
         let error = db
             .explain_cypher(Request::new("RETURN $missing"))

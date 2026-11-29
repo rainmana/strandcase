@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState } from "react";
 import type { AutomationSpec, FoundryAutomation } from "../../../shared/wfe";
 import { sentence as asSentence } from "../../api";
@@ -70,7 +71,6 @@ export function ReviewDialog({
   base,
   token,
   onBase,
-  template,
   lists,
   email,
   onClose,
@@ -98,16 +98,12 @@ export function ReviewDialog({
     try {
       const changes = base && changesOf(base, draft);
       let a = !base
-        ? await createAutomation(
-            ws,
-            {
-              name: draft.name.trim(),
-              description: draft.description.trim(),
-              specJson: canonicalJson(draft.spec),
-              clientToken: token,
-            },
-            template,
-          )
+        ? await createAutomation(ws, {
+            name: draft.name.trim(),
+            description: draft.description.trim(),
+            specJson: canonicalJson(draft.spec),
+            clientToken: token,
+          })
         : changes
           ? await updateAutomation(ws, base.id, {
               expectedRevision: base.revision || "",

@@ -1,3 +1,4 @@
+// Modified by the Strandcase project to remove product telemetry.
 use assert_cmd::Command;
 use std::fs;
 use std::net::TcpListener;
@@ -44,11 +45,6 @@ impl CliFixture {
         fs::create_dir_all(&helix_home).expect("create isolated helix home");
         fs::create_dir_all(&cache).expect("create isolated cache");
         fs::create_dir_all(&skills_state).expect("create isolated agent state");
-        fs::write(
-            helix_home.join("metrics.toml"),
-            "level = \"off\"\nlast_updated = 0\ninstall_event_sent = true\n",
-        )
-        .expect("disable metrics for isolated CLI tests");
         let test_runtime_bin = fake_runtime.then(|| install_fake_docker(&root_path.join("bin")));
         let host_action_log = root_path.join("host-actions.jsonl");
         let tool_log = root_path.join("tools.log");

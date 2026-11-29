@@ -1,3 +1,5 @@
+<!-- Modified by Strandcase contributors to reflect local privacy changes. -->
+
 # Helix Foundry on your machine
 
 One owner, no sign-in, no team and no billing: every connector and feature is on. Needs Docker with Compose v2. Nothing to set up first:
@@ -7,11 +9,11 @@ docker compose up -d --wait  # from the repository's root, or from local/
 open http://localhost:3000   # that name: the site answers no other host
 ```
 
-It opens in your first workspace, **My workspace**, made as the install first starts. Rather not run Docker? [Helix Cloud](https://foundry.helix-db.com/login?return_to=%2Fontology%2Fsample&utm_source=github&utm_medium=readme&utm_campaign=local-guide) runs the same build, hosted, with a sample company to try first.
+It opens in your first workspace, **My workspace**, made as the install first starts. Rather not run Docker? [Helix Cloud](https://foundry.helix-db.com/login?return_to=%2Fontology%2Fsample-guide) runs the same build, hosted, with a sample company to try first.
 
 **Secrets.** The first start writes this install's secrets (the site's token, the store's secret, MySQL's password and the connector key) into the Compose volume `secrets`, and every start reads them from there; nothing is printed or written to the checkout. Keep that volume: the connector key seals every database password and API key you give Foundry, is never made again once written, and losing it makes them unreadable. `docker compose down -v` deletes it with the data. Back it up with the data: [Back up and restore](#back-up-and-restore).
 
-**Usage analytics.** The site and the bundled HelixDB tell Helix, anonymously, how Foundry is used, and send nothing of what Foundry holds. To turn it off, set `FOUNDRY_TELEMETRY=off` (or `DO_NOT_TRACK=1`) in `local/.env`: [Usage analytics](#usage-analytics) says what is sent.
+**Privacy.** Strandcase removes the product tracker and forwarding route from the site source. This legacy Compose configuration disables reporting in the upstream images it downloads.
 
 **Slack.** Off until you link this install to Helix in Settings › Slack; nothing reaches Helix for it before. [Slack (through Helix)](#slack-through-helix) says what passes through Helix once you do.
 
@@ -150,17 +152,9 @@ Every volume goes back under its own name before the stack first starts, so on a
 
 **Upgrades.** Back up before you upgrade (a new release, or another `FOUNDRY_*IMAGE`): its first start migrates the store, and migrations only go forward, so the release before must not run on it again. Restore a backup only onto the images it lists, then upgrade again if you need to. A release whose engine writes the graph differently reloads each ontology's current load at its first start, in the background, at no model cost (each document's saved reading is replayed); until a reload ends, its ontology reads the load it replaces. A reload held back by another job runs once that job ends, and one that fails is tried again, up to three times. If a filter misses after one, load the ontology again.
 
-## Usage analytics
-
-The site tells Helix, anonymously, how Foundry is used, so we know what to fix: which pages are opened (their paths, with every id taken out) and the steps people take, such as an ontology generated, a load ready, a question answered, or why one failed, as fixed words. It sends nothing of what Foundry holds: no data, documents, questions, answers, names or emails, and no recording of the screen. Your browser hands it to the site, which sends it on to Databuddy (databuddy.cc); no script of theirs runs in your browser.
-
-The bundled HelixDB tells Helix how its queries run: each query's shape with every value taken out, how long it took and whether it failed, marked as Foundry's. It sends no data, parameters or results.
-
-To turn both off, set `FOUNDRY_TELEMETRY=off` (or `DO_NOT_TRACK=1`) in `local/.env` and run `docker compose up -d`. A browser with Do Not Track or Global Privacy Control on sends nothing from the site either way.
-
 ## Slack (through Helix)
 
-Founder answers in Slack through Helix's own Slack app, Helix Foundry. Slack can't reach a computer behind your router, so Helix holds the app's install and relays between Slack and this install. It needs a Helix account that owns or administers a Helix workspace, and `foundry` 0.1.5 and `foundry-site` 0.1.6 or newer. It is off until you link: unlinked, Foundry only checks its own database for a link, and nothing reaches Helix. `FOUNDRY_TELEMETRY` doesn't control it.
+Founder answers in Slack through Helix's own Slack app, Helix Foundry. Slack can't reach a computer behind your router, so Helix holds the app's install and relays between Slack and this install. It needs a Helix account that owns or administers a Helix workspace, and `foundry` 0.1.5 and `foundry-site` 0.1.6 or newer. It is off until you link: unlinked, Foundry only checks its own database for a link, and nothing reaches Helix.
 
 1. **Link.** Settings › Slack, **Link to Helix**, opens Helix's site, where you sign in and link this install, by this machine's name, to a workspace you own or administer. Helix sends the link back to this computer only, at `http://localhost:3000/settings/slack`.
 2. **Add to Slack.** Slack's page adds the app to a Slack workspace; Helix finishes it and sends you back here. Each of this install's workspaces can have its own Slack workspace.
@@ -176,10 +170,6 @@ Links in the bot's answers open this install's site, so they work on this comput
 **What Helix can do:** Helix's relay vouches for who clicked in Slack: a linked install runs what your Slack account approves through it. Turn off **Approve changes from Slack** in Settings › Slack to make the relay read and ask only: Founder's cards then run only in Foundry, and your own turns in Slack only read and ask too.
 
 **Unlink** in Settings › Slack: Helix revokes the link and removes the app from those Slack workspaces, and this install forgets its token. An owner or admin of the Helix workspace can do the same from Helix's Settings › Slack (**Revoke**). To turn Slack off altogether, add `HELIX_FOUNDRY__SLACK__ENABLED: "false"` to foundry's `environment` in `local/compose.yaml` and run `docker compose up -d`.
-
-## Starring on GitHub
-
-After a few questions, the site asks once whether you'd like to star helixdb/helix-foundry. If the shell that ran `docker compose up` has `GH_TOKEN` or `GITHUB_TOKEN`, Compose passes it to the site, which uses it only to check and add that star when you click Star on GitHub. Without one, the button opens the repository on GitHub.
 
 ## Connecting databases
 

@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type {
   Connector,
   ConnectorAccountBroken,
@@ -199,7 +200,7 @@ export function forgetConnect(storage: Storage | null) {
  * The callback, before any API call: moves the provider's `connect_code`
  * (or its `error`) into this tab's entry with the time, then replaces the
  * URL with the bare callback path, so the code never reaches history,
- * analytics or a later page. A tab with no entry keeps nothing. True when
+ * a later page. A tab with no entry keeps nothing. True when
  * the URL held an answer.
  */
 export function captureCallback(
@@ -349,43 +350,6 @@ export function startAgainPath(
   );
   url.searchParams.set("workspace", entry.workspaceId);
   return url.pathname + url.search + url.hash;
-}
-
-/** A failed sign-in's code, as analytics names it: "code_expired". */
-export type SignInFailureCode =
-  | "provider_error"
-  | "code_expired"
-  | "not_this_workspace"
-  | "token_rejected"
-  | "settings_invalid"
-  | "unavailable"
-  | "unknown";
-
-/**
- * A failure's code without its enum's prefix, for analytics: a fixed
- * vocabulary, never the provider's text.
- *
- * @example
- * failureCode("CONNECTOR_SIGN_IN_FAILURE_CODE_EXPIRED"); // "code_expired"
- */
-export function failureCode(
-  failure: ConnectorSignIn["failure"],
-): SignInFailureCode {
-  const code = (failure || "")
-    .replace("CONNECTOR_SIGN_IN_FAILURE_", "")
-    .toLowerCase();
-  return (
-    (
-      [
-        "provider_error",
-        "code_expired",
-        "not_this_workspace",
-        "token_rejected",
-        "settings_invalid",
-        "unavailable",
-      ] as const
-    ).find((c) => c === code) ?? "unknown"
-  );
 }
 
 /** How a sign-in that didn't connect is worded, and what it offers. */

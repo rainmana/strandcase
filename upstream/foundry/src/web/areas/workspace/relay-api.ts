@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type {
   AuthorizeFoundryRelayLinkRequest,
   AuthorizeFoundryRelayLinkResponse,
@@ -12,7 +13,7 @@ import type {
   StartFoundryRelayLinkResponse,
   UpdateFoundryRelayRequest,
 } from "../../../shared/wfe";
-import { trackBeforeLeaving, trackEvent } from "../../analytics";
+
 import { api } from "../../api";
 import { relayRedirect, slackKey, slackReason } from "./slack-api";
 import type { SlackReturn } from "./slack-return";
@@ -87,57 +88,32 @@ export const relayCancelUrl = (
 ) =>
   `${r.redirectUri}?${new URLSearchParams({ error: "access_denied", state: r.state })}`;
 
-/** Why authorizing a link failed, in a word for analytics. */
-export type RelayLinkRefusal =
-  | "not_offered"
-  | "unavailable"
-  | "invalid"
-  | "error";
-
 /**
  * Authorizes linking the install to workspace `ws`, for an owner or admin:
  * where to send the browser, which must be the install's own Settings ›
- * Slack with the code and its state (anything else is refused here). The
- * event goes before the page leaves.
+ * Slack with the code and its state (anything else is refused here).
  */
 export async function authorizeRelayLink(
   ws: string,
   r: RelayLinkRequest,
 ): Promise<string> {
-  let redirectUrl: string | undefined;
-  try {
-    ({ redirectUrl } = await api<AuthorizeFoundryRelayLinkResponse>(
-      linksPath(ws) + ":authorize",
-      {
-        state: r.state,
-        codeChallenge: r.codeChallenge,
-        redirectUri: r.redirectUri,
-        name: r.name,
-      } satisfies AuthorizeFoundryRelayLinkRequest,
-    ));
-  } catch (e) {
-    const reason = slackReason(e);
-    trackEvent("relay_link_refused", {
-      reason:
-        reason === "FOUNDRY_SLACK_NOT_OFFERED"
-          ? "not_offered"
-          : reason === "FOUNDRY_RELAY_DISABLED" ||
-              reason === "FOUNDRY_SLACK_DISABLED"
-            ? "unavailable"
-            : "error",
-    });
-    throw e;
-  }
+  const { redirectUrl } = await api<AuthorizeFoundryRelayLinkResponse>(
+    linksPath(ws) + ":authorize",
+    {
+      state: r.state,
+      codeChallenge: r.codeChallenge,
+      redirectUri: r.redirectUri,
+      name: r.name,
+    } satisfies AuthorizeFoundryRelayLinkRequest,
+  );
   const back = redirectUrl?.startsWith(r.redirectUri + "?")
     ? new URLSearchParams(redirectUrl.slice(r.redirectUri.length + 1))
     : null;
   if (!back?.get("code") || back.get("state") !== r.state) {
-    trackEvent("relay_link_refused", { reason: "invalid" });
     throw new Error(
       "Helix’s answer didn’t go back to that Foundry. Try again.",
     );
   }
-  await trackBeforeLeaving("relay_link_authorized");
   return redirectUrl!;
 }
 
@@ -169,7 +145,6 @@ export const relayLinksQuery = (ws: string) => ({
 /** Revokes a linked install: its token stops working, and its Slack installs leave Slack. */
 export async function revokeRelayLink(ws: string, linkId: string) {
   await api<void>(`${linksPath(ws)}/${encodeURIComponent(linkId)}:revoke`, {});
-  trackEvent("relay_link_revoked");
 }
 
 /**
@@ -253,12 +228,8 @@ export async function startRelayLink(ws: string): Promise<string> {
   }
   if (url.protocol !== "https:" && url.protocol !== "http:")
     throw new Error("Helix’s page didn’t come back. Try again.");
-  trackEvent("relay_link_started");
   return url.toString();
 }
-
-/** Why linking to Helix failed, in a word for analytics. */
-export type RelayLinkFailure = "cancelled" | "expired" | "error";
 
 /** Finishes linking with what Helix handed back. */
 export async function completeRelayLink(
@@ -266,20 +237,11 @@ export async function completeRelayLink(
   code: string,
   state: string,
 ): Promise<RelayView> {
-  try {
-    const { relay } = await api<FoundryRelayResponse>(
-      relayPath(ws) + ":complete-link",
-      { code, state } satisfies CompleteFoundryRelayLinkRequest,
-    );
-    trackEvent("relay_linked");
-    return relayView(relay);
-  } catch (e) {
-    trackEvent("relay_link_failed", {
-      reason:
-        slackReason(e) === "FOUNDRY_RELAY_LINK_EXPIRED" ? "expired" : "error",
-    });
-    throw e;
-  }
+  const { relay } = await api<FoundryRelayResponse>(
+    relayPath(ws) + ":complete-link",
+    { code, state } satisfies CompleteFoundryRelayLinkRequest,
+  );
+  return relayView(relay);
 }
 
 /** Turns approving changes from Slack on or off; off, Slack only reads and asks. */
@@ -292,7 +254,6 @@ export async function setSlackApprovals(
     { slackApprovals: on } satisfies UpdateFoundryRelayRequest,
     "PATCH",
   );
-  trackEvent("slack_approvals_changed", { approvals: on ? "on" : "off" });
   return relayView(relay);
 }
 
@@ -302,7 +263,6 @@ export async function unlinkRelay(ws: string): Promise<RelayView> {
     relayPath(ws) + ":unlink",
     {},
   );
-  trackEvent("relay_unlinked");
   return relayView(relay);
 }
 
@@ -325,6 +285,5 @@ export async function setSlackAccess(
     } satisfies SetFoundrySlackAccessRequest,
     "PUT",
   );
-  trackEvent("slack_access_changed", { access });
   return link || null;
 }

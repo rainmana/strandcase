@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Background conversion of RFC3339 strings into stored datetimes.
 //!
 //! Before typed `date_time` parameters kept their type, every value written
@@ -622,7 +623,7 @@ async fn execute(
     scope: DataScope,
     request: QueryRequest,
 ) -> Result<serde_json::Value> {
-    crate::query_service::execute_query_on_scoped_observed::<serde_json::Value>(
+    crate::query_service::execute_query_on_scoped_controlled::<serde_json::Value>(
         db,
         request,
         // Conversions and progress rows share one ordered WAL, so a progress
@@ -630,8 +631,6 @@ async fn execute(
         // lost tail only replays batches whose guards no longer match.
         crate::query_service::QueryMode::ExecuteWithoutDurableWait,
         scope,
-        Default::default(),
-        None,
         crate::execution_control::ExecutionControl::unlimited(),
     )
     .await

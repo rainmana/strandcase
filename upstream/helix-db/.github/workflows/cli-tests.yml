@@ -1,3 +1,4 @@
+# Modified by Strandcase to remove upstream usage reporting.
 name: CLI tests
 
 on:
@@ -7,7 +8,6 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/cli/**"
-      - "crates/metrics/**"
       - "sdks/typescript/**"
       - "docs/database/helix-db/start-here/quickstart.mdx"
   push:
@@ -17,7 +17,6 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "crates/cli/**"
-      - "crates/metrics/**"
       - "sdks/typescript/**"
       - "docs/database/helix-db/start-here/quickstart.mdx"
   schedule:
@@ -32,8 +31,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # Labels OSS telemetry from this workflow's Helix processes as internal.
-  HELIX_DEPLOYMENT_ID: helix-internal-ci
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
 
@@ -62,7 +59,7 @@ jobs:
       - name: Validate locked workspace metadata
         run: cargo metadata --locked --format-version 1 --no-deps
       - name: Unit and binary integration tests
-        run: cargo test --locked -p helix-metrics -p helix-cli --all-targets
+        run: cargo test --locked -p helix-cli --all-targets
 
   registry-smoke:
     name: Published TypeScript SDK registry smoke

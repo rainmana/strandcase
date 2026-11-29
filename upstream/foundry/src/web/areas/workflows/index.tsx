@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 // Workflows area (shown as Usage): an ontology's use cases (an agent's task)
 // and what their runs recorded, lazy-loaded by the Ontology area's route
 // table under /ontology/:ontologyId/usage. Owners and admins create and
@@ -35,7 +36,7 @@ import type {
   FoundryWorkflowAutomation,
   FoundryWorkflowRun,
 } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { ApiError } from "../../api";
 import {
   Button,
@@ -508,7 +509,6 @@ function NewWorkflowDialog({
               description,
               clientToken: token,
             });
-            trackEvent("workflow_created");
             await qc.invalidateQueries({
               queryKey: workflowQueries.list(ws, o).queryKey,
             });
@@ -645,7 +645,6 @@ export function WorkflowPage() {
       size="sm"
       icon={Copy}
       onClick={() => {
-        trackEvent("workflow_prompt_copied");
         void copy(prompt, "prompt");
       }}
     >
@@ -751,7 +750,6 @@ export function WorkflowPage() {
             setDeleteError("");
             try {
               await deleteWorkflow(ws, o, w.id);
-              trackEvent("workflow_deleted");
               qc.removeQueries({
                 queryKey: workflowQueries.workflow(ws, o, w.id).queryKey,
               });

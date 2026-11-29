@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type { Page } from "@playwright/test";
 import {
   APP_ORIGIN,
@@ -55,11 +56,7 @@ test("says what Foundry is beside every sign-in", async ({ page }) => {
   expect(demo.origin + demo.pathname + demo.hash).toBe(
     "https://www.helix-db.com/#foundry-ask",
   );
-  expect(Object.fromEntries(demo.searchParams)).toEqual({
-    utm_source: "foundry",
-    utm_medium: "login",
-    utm_campaign: "pitch",
-  });
+  expect(demo.search).toBe("");
   // On a phone it sits under the sign-in, beside it on a wide screen.
   const google = page.getByRole("button", { name: "Continue with Google" });
   const boxes = async () => ({

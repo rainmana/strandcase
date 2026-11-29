@@ -1,8 +1,9 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, Plug } from "lucide-react";
 import type { PartnerAppInstall } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { sentence } from "../../api";
 import {
   Button,
@@ -24,7 +25,6 @@ import {
 import { accessQuery, keysQuery, setGrants, sourcesQuery } from "./access-api";
 import {
   grantsOf,
-  holdsEverything,
   setOwners,
   sourceTree,
   targetsOf,
@@ -73,7 +73,6 @@ function Installs() {
     setPending(true);
     try {
       await revokeInstall(id, i.id);
-      trackEvent("partner_app_revoked");
       await Promise.all(
         [installsQuery(id), accessQuery(id), keysQuery(id)].map((q) =>
           qc.invalidateQueries({ queryKey: q.queryKey }),
@@ -241,9 +240,6 @@ function AppSourcesDialog({
     setError("");
     try {
       await setGrants(id, principal, targetsOf(chosen, owners));
-      trackEvent("partner_app_sources_saved", {
-        sources: holdsEverything(chosen) ? "everything" : "chosen",
-      });
       await qc.invalidateQueries({ queryKey: accessQuery(id).queryKey });
       notify(`Saved what ${title} can read.`);
       onClose();

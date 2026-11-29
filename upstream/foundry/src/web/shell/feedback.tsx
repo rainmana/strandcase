@@ -1,8 +1,9 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { MessageSquareText } from "lucide-react";
 import { LOCAL } from "../../shared/deployment";
-import { trackEvent } from "../analytics";
+
 import {
   FEEDBACK_KINDS,
   MAX_FEEDBACK_BYTES,
@@ -81,7 +82,6 @@ function FeedbackDialog({ onClose }: { onClose: () => void }) {
               },
               `${chosen.label}: ${firstLine(message)}`,
             );
-            trackEvent("feedback_sent", { kind });
             if (how === "sent")
               notify("Thanks. Your feedback is with the Helix team");
             onClose();

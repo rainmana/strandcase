@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The browser's API client: CSRF on unsafe methods (renewed once when the BFF
@@ -6,16 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type Call = { url: string; init: RequestInit };
 let calls: Call[], replies: Response[], assigned: string[];
 
-// Sign-out's event, in the order the page leaves after it; `analyticsFail`
-// makes it throw.
-let analyticsFail = false;
-vi.mock("@/web/analytics", () => ({
-  signedOut: async () => {
-    if (analyticsFail) throw new Error("tracker failed");
-    assigned.push("signed out");
-  },
-}));
-
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), {
     status,
@@ -23,7 +15,6 @@ const json = (status: number, body: unknown) =>
   });
 
 beforeEach(() => {
-  analyticsFail = false;
   calls = [];
   replies = [];
   assigned = [];
@@ -305,19 +296,18 @@ describe("signOut()", () => {
     await signOut();
     expect(calls[1]!.url).toBe("/auth/logout");
     expect(header(calls[1]!, "x-helix-csrf")).toBe("t");
-    expect(assigned).toEqual(["signed out", "https://api.workos.test/logout"]);
+    expect(assigned).toEqual(["https://api.workos.test/logout"]);
   });
 
   it("still lands on sign-in without a session", async () => {
     const { signOut } = await load();
     replies.push(json(401, { code: "UNAUTHENTICATED" }));
     await signOut();
-    expect(assigned).toEqual(["signed out", "/login"]);
+    expect(assigned).toEqual(["/login"]);
   });
 
-  it("leaves for sign-in though its analytics fail", async () => {
+  it("returns to sign-in when logout provides no redirect", async () => {
     const { signOut } = await load();
-    analyticsFail = true;
     replies.push(
       json(200, { token: "t", expiresInSeconds: 3600 }),
       json(200, {}),
@@ -344,14 +334,10 @@ describe("signOut()", () => {
     replies.push(json(401, { code: "UNAUTHENTICATED" }));
     await signOut();
     goToSignIn();
-    expect(assigned).toEqual(["signed out", "/login"]);
+    expect(assigned).toEqual(["/login"]);
     shown.forEach((f) => f({ persisted: true }));
     goToSignIn();
-    expect(assigned).toEqual([
-      "signed out",
-      "/login",
-      "/login?return_to=%2Fdata",
-    ]);
+    expect(assigned).toEqual(["/login", "/login?return_to=%2Fdata"]);
   });
 
   it("isn't raced to sign-in by a call refused while it signs out", async () => {
@@ -370,18 +356,7 @@ describe("signOut()", () => {
     const out = signOut();
     await expect(api("/v1/workspaces")).rejects.toMatchObject({ status: 401 });
     await out;
-    expect(assigned).toEqual(["signed out", "/login"]);
-  });
-});
-
-describe("refusalOf()", () => {
-  it("says how a call failed in a word", async () => {
-    const { ApiError, refusalOf } = await load();
-    expect(refusalOf(new ApiError("slow down", 429))).toBe("rate_limit");
-    expect(refusalOf(new ApiError("over budget", 400, 9))).toBe("refused");
-    expect(refusalOf(new ApiError("gone", 404))).toBe("refused");
-    expect(refusalOf(new ApiError("unavailable", 503))).toBe("error");
-    expect(refusalOf(new TypeError("Failed to fetch"))).toBe("error");
+    expect(assigned).toEqual(["/login"]);
   });
 });
 

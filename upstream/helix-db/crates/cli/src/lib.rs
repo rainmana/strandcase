@@ -1,3 +1,4 @@
+// Modified by the Strandcase project to remove product telemetry.
 use clap::{Args, Subcommand, ValueEnum};
 
 pub mod cloud;
@@ -8,7 +9,6 @@ pub(crate) mod external_tools;
 pub(crate) mod host_actions;
 pub mod image;
 pub mod local_runtime;
-pub use helix_metrics::cli as metrics_sender;
 pub mod output;
 pub(crate) mod paths;
 pub mod port;
@@ -233,18 +233,6 @@ pub enum SkillsAction {
         #[arg(long)]
         project: bool,
     },
-}
-
-#[derive(Subcommand)]
-pub enum MetricsAction {
-    /// Enable full metrics collection
-    Full,
-    /// Enable basic metrics collection
-    Basic,
-    /// Disable metrics collection
-    Off,
-    /// Show metrics status
-    Status,
 }
 
 #[derive(Subcommand)]

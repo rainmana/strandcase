@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -14,7 +15,7 @@ import type {
   DashboardLinkExpiry,
   FoundryDashboard,
 } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { sentence } from "../../api";
 import {
   Button,
@@ -71,12 +72,11 @@ const day = (iso: string) => formatDate(iso, false);
 /** Copies a dashboard's in-app link, saying who opens it. */
 export function useCopyLink() {
   const { id: ws, name, notify } = useWorkspace();
-  return (d: FoundryDashboard, from: "page" | "card") =>
+  return (d: FoundryDashboard) =>
     void navigator.clipboard
       .writeText(workspaceLink(window.location.origin, ws, d.id))
       .then(
         () => {
-          trackEvent("dashboard_workspace_link_copied", { from });
           notify(
             `Link copied. Anyone in ${name} who can read its data can open it.`,
           );
@@ -144,7 +144,7 @@ export function ShareMenu({
         title={`Share in ${name}`}
         subtitle={`Anyone in ${name} who can read its data`}
       />
-      <MenuItem icon={Link2} onSelect={() => copy(d, "page")}>
+      <MenuItem icon={Link2} onSelect={() => copy(d)}>
         Copy link
       </MenuItem>
       {publicLinks && (manage || blocked) && (
@@ -229,7 +229,6 @@ export function ShareDialog({
           ws,
           d.id,
           d.revision || "",
-          !keeps,
           expiry === "FOUNDRY_DASHBOARD_LINK_EXPIRY_UNSPECIFIED"
             ? undefined
             : expiry,
@@ -350,7 +349,6 @@ export function ShareDialog({
                 onClick={() =>
                   void navigator.clipboard.writeText(url).then(
                     () => {
-                      trackEvent("dashboard_link_copied");
                       notify("Public link copied.");
                     },
                     () => notify("Couldn’t copy the link.", true),

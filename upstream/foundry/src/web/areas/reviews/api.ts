@@ -1,8 +1,8 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type {
   BatchSettleReviewsRequest,
   BatchSettleReviewsResponse,
   DeleteReviewDecisionResponse,
-  FoundryReviewChoice,
   FoundryReviewSettleRefusal,
   FoundryReviewSettleResult,
   ReviewSettleRefusalReason,
@@ -14,7 +14,7 @@ import type {
   SettleReviewRequest,
 } from "../../../shared/wfe";
 import type { QueryClient } from "@tanstack/react-query";
-import { trackEvent } from "../../analytics";
+
 import { api } from "../../api";
 import { applyPollMs, waiting } from "./model";
 const enc = encodeURIComponent;
@@ -90,8 +90,6 @@ export const settleLabel = async (
 ) => {
   return api<ReviewLabelResponse>(`${base(ws, o)}/review-labels`, body);
 };
-const kindOf = (d: FoundryReviewChoice) =>
-  d.prop ? "prop" : d.release ? "release" : d.reject ? "reject" : "resolve";
 /**
  * Settles up to 100 reviews of the current load `loadId` in one call, each
  * as settleReview settles one; with `expectOpen`, one another person decided
@@ -111,10 +109,7 @@ export const settleReviews = async (
   const results = r.results ?? [];
   if (results.length !== body.items.length)
     throw new Error("The settle answered for other reviews than it was sent.");
-  results.forEach((x, i) => {
-    if (x.decision)
-      trackEvent("review_settled", { kind: kindOf(body.items[i]!.decision) });
-  });
+
   return results;
 };
 /**
@@ -149,7 +144,6 @@ export const settleReview = async (
     `${base(ws, o)}/reviews/${enc(reviewId)}:settle`,
     body,
   );
-  trackEvent("review_settled", { kind: kindOf(body.decision) });
   return r;
 };
 export const deleteReviewDecision = async (
@@ -162,6 +156,5 @@ export const deleteReviewDecision = async (
     undefined,
     "DELETE",
   );
-  trackEvent("review_decision_removed");
   return r;
 };

@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import "./ask.css";
 import "./ontology.css";
 import { Suspense, lazy, useState } from "react";
@@ -5,11 +6,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CornerDownRight, LoaderCircle } from "lucide-react";
 import type { FoundryLoad } from "../../../shared/wfe";
 import { sentence } from "../../api";
-import { trackEvent } from "../../analytics";
+
 import { ButtonLink, SkeletonText } from "../../kit";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
-import { recordQuestionAsked } from "../../shell/star-prompt";
+
 import { useReadAccess } from "../explore/graph-reader";
 import {
   AiRefusal,
@@ -73,8 +74,6 @@ export function AskStart({
         question,
         clientToken: crypto.randomUUID(),
       });
-      trackEvent("start_question_asked", { where, source: start.source });
-      void recordQuestionAsked();
       void qc.invalidateQueries({ queryKey: [ws, "ontology", o, "questions"] });
       setAsking({ kind: "idle" });
       onAsked(r.question.id);

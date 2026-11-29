@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1500,7 +1501,7 @@ async fn memory_storage_reports_its_checks_and_recent_missing_indexes() {
         .await
         .unwrap(),
     );
-    let state = ServerState::new(Arc::clone(&db), None, StorageConfig::Memory);
+    let state = ServerState::new(Arc::clone(&db), StorageConfig::Memory);
     let router = crate::http::router(state.clone());
 
     let report = get_report(router.clone()).await;
@@ -1566,7 +1567,7 @@ async fn the_label_bitmap_audit_runs_only_when_asked_for() {
         .await
         .unwrap(),
     );
-    let state = ServerState::new(Arc::clone(&db), None, StorageConfig::Memory);
+    let state = ServerState::new(Arc::clone(&db), StorageConfig::Memory);
     let router = crate::http::router(state.clone());
     state
         .query_service()
@@ -1684,7 +1685,6 @@ async fn s3_storage_reports_cache_checks_without_contacting_aws() {
     };
     let report = get_report(crate::http::router(ServerState::new(
         Arc::clone(&db),
-        None,
         storage,
     )))
     .await;
@@ -1738,7 +1738,6 @@ async fn gcs_and_azure_storage_report_cache_checks_without_s3_checks() {
         };
         let report = get_report(crate::http::router(ServerState::new(
             Arc::clone(&db),
-            None,
             storage,
         )))
         .await;
@@ -1780,7 +1779,6 @@ async fn disk_storage_classifies_its_data_directory_and_readers_skip_publication
     };
     let report = get_report(crate::http::router(ServerState::new(
         Arc::clone(&reader),
-        None,
         storage,
     )))
     .await;

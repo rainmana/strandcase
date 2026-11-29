@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+// Modified by Strandcase contributors to remove product analytics.
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { CloudOff, History, RefreshCw, TriangleAlert } from "lucide-react";
@@ -8,17 +9,13 @@ import type {
   SlackConnectorConfig,
   SlackConnectorSetup,
 } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { sentence } from "../../api";
 import { Button, formatDate, plural } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
-import {
-  installFailed,
-  installFailure,
-  startSlackInstall,
-} from "../workspace/slack-api";
+import { startSlackInstall } from "../workspace/slack-api";
 import { updateConnector } from "./data-api";
 import { slackStatusLine } from "./model";
 
@@ -31,11 +28,6 @@ import { slackStatusLine } from "./model";
 
 /** The connection's Slack line, for its header: how it reads now. */
 export function SlackStatusLine({ connector: c }: { connector: Connector }) {
-  const backfill = !!c.slackStatus?.backfill;
-  // Once a page shows a backfill, it says so.
-  useEffect(() => {
-    if (backfill) trackEvent("slack_backfill_shown");
-  }, [backfill]);
   return c.slackStatus ? <span>{slackStatusLine(c.slackStatus)}</span> : null;
 }
 
@@ -66,7 +58,6 @@ export function SlackNotices({
         await startSlackInstall(id, paths.connection(c.id)),
       );
     } catch (e) {
-      installFailed(installFailure(e));
       setError(sentence((e as Error).message));
       setPending(null);
     }
@@ -90,7 +81,6 @@ export function SlackNotices({
           },
         },
       });
-      trackEvent("slack_switch_now");
       await qc.invalidateQueries({ queryKey: [id, "connectors"] });
       notify("Switched to Helix Foundry’s Slack app");
     } catch (e) {

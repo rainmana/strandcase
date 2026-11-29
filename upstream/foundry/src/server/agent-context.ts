@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import {
   WHAT_FOUNDRY_IS,
   addHelixMcp,
@@ -90,7 +92,7 @@ export function agentGuide({ origin, mcpUrl, eventsUrl }: Site): string {
 
 > ${SUMMARY}
 
-- Sign in: ${origin}/login?utm_source=llms_txt&utm_medium=agent&utm_campaign=guide (Foundry Free is $0; open it exactly as written)
+- Sign in: ${origin}/login (Foundry Free is $0)
 - Helix MCP: ${mcpUrl}
 - Docs: ${DOCS}/foundry/start-here/introduction
 - Source, to run it on your own machine: ${SOURCE}
@@ -233,7 +235,7 @@ export function llmsFullTxt(
 What “Set up with your agent” copies: from no account to an ontology an agent can ask, through the Helix MCP. Follow it with your user, step by step.
 
 \`\`\`\`markdown
-${setupPrompt(site, "llms_txt")}
+${setupPrompt(site)}
 \`\`\`\`
 
 ${pages ? `## Docs\n\n${pages}` : docsSection(index)}
@@ -241,14 +243,10 @@ ${pages ? `## Docs\n\n${pages}` : docsSection(index)}
 }
 
 /**
- * The setup prompt for someone without a workspace yet, its sign-up link
- * tagged with where it is read (`via`).
+ * The setup prompt for someone without a workspace yet.
  */
-export const setupPrompt = (
-  { origin, mcpUrl, eventsUrl }: Site,
-  via: "foundry_new" | "llms_txt",
-): string =>
-  onboardingPrompt({ origin, mcpUrl, eventsUrl, via, workspace: null }).trim();
+export const setupPrompt = ({ origin, mcpUrl, eventsUrl }: Site): string =>
+  onboardingPrompt({ origin, mcpUrl, eventsUrl, workspace: null }).trim();
 
 /**
  * /setup.md, what https://foundry.new serves: the setup prompt, under a line
@@ -257,7 +255,7 @@ export const setupPrompt = (
 export const setupMd = (site: Site): string =>
   `> Helix Foundry’s setup, for an agent whose user asked it to set up Foundry (“setup https://${SETUP_HOST}”). It is written in your user’s voice: follow it with them, step by step.
 
-${setupPrompt(site, "foundry_new")}
+${setupPrompt(site)}
 `;
 
 /**

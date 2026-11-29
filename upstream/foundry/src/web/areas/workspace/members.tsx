@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState } from "react";
 import { infiniteQueryOptions, useInfiniteQuery } from "@tanstack/react-query";
 import { UserPlus, Users } from "lucide-react";
@@ -7,7 +8,7 @@ import type {
   WorkspaceMember,
   WorkspaceRole as WfeRole,
 } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { api } from "../../api";
 import {
   Button,
@@ -92,9 +93,6 @@ function InviteDialog({ onClose }: { onClose: () => void }) {
                 role,
               } satisfies InviteWorkspaceMemberRequest,
             );
-            trackEvent("workspace_member_invited", {
-              role: role === "WORKSPACE_ROLE_ADMIN" ? "admin" : "member",
-            });
             notify(`Invitation sent to ${to}`);
             onClose();
           } catch (err) {

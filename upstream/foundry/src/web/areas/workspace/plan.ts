@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import {
   FOUNDRY_PRO_REQUIRED,
   type CreateFoundryProCheckoutRequest,
@@ -7,7 +8,7 @@ import {
   type FoundryPlanResponse,
   type OpenBillingPortalResponse,
 } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { ApiError, api } from "../../api";
 
 // Foundry Free, Pro and Max.
@@ -194,14 +195,12 @@ export const cancelPlan = async (workspaceId: string) => {
   const { plan } = await api<FoundryPlanResponse>("/v1/foundry/plan:cancel", {
     workspaceId,
   });
-  trackEvent("plan_cancelled");
   return plan || {};
 };
 export const resumePlan = async (workspaceId: string) => {
   const { plan } = await api<FoundryPlanResponse>("/v1/foundry/plan:resume", {
     workspaceId,
   });
-  trackEvent("plan_resumed");
   return plan || {};
 };
 

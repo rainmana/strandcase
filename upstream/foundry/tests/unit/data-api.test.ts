@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // The Data area's WFE calls: the paths they reach through /papi, their
@@ -54,7 +56,7 @@ describe("data api", () => {
     await d.testConnector("ws_1", config);
     await d.createConnector("ws_1", { name: "S", config });
     await d.updateConnector("ws_1", "c1", { name: "T" });
-    await d.syncConnector("ws_1", "c1", "connection");
+    await d.syncConnector("ws_1", "c1");
     await d.deleteConnector("ws_1", "c1");
     expect(calls).toEqual([
       { method: "POST", url: `${F}/connectors:test`, body: { config } },

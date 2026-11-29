@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 use super::*;
 use crate::execution::interpreter::Interpreter;
 
@@ -6,9 +7,7 @@ async fn planner_to_execution_transfers_both_parameter_encodings_without_allocat
     let source = crate::HelixDbSource::InMemory {
         database: "cypher-parameter-handoff".into(),
     };
-    let config = source
-        .embedded_default_config()
-        .with_query_telemetry(crate::config::QueryTelemetry::Disabled);
+    let config = source.embedded_default_config();
     let db = HelixDB::open_with_config(source, config).await.unwrap();
     db.install_index_for_tests(
         crate::config::SecondaryIndexDefinition::node_equality("N", "key")

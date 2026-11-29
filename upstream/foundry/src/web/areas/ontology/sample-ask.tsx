@@ -1,7 +1,8 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useRef, useState } from "react";
 import { ArrowUp, CornerDownRight, Hourglass } from "lucide-react";
 import { Button, Panel, cx } from "../../kit";
-import { trackEvent } from "../../analytics";
+
 import { PromptInput } from "../agent/dock";
 import { MAX_QUESTION } from "./ask-model";
 import { SAMPLE_LOAD_MINUTES, type SampleLoadWait } from "./sample";
@@ -49,7 +50,6 @@ export function SampleAskWhileLoading({
   const question = text.trim(),
     tooLong = [...question].length > MAX_QUESTION;
   const hold = (q: string) => {
-    trackEvent("sample_question_held");
     onHold(q);
     setText("");
   };

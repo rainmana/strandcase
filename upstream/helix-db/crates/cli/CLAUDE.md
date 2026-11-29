@@ -1,3 +1,5 @@
+<!-- Modified by the Strandcase project to remove product telemetry. -->
+
 # helix-cli
 
 The Helix CLI — binary `helix`, crate `helix-cli` (v3.0.1). It is a **runtime orchestrator**, not a compiler.
@@ -14,7 +16,7 @@ The Rust DSL builder lives in `sdks/rust/` (a client library), not in this CLI.
 
 ## Entry point & dispatch
 
-`src/main.rs` defines the clap `Cli` struct with three **global flags** — `--json` (machine output, never prompts), `--quiet` (errors + final result, plus `output::essential` lines a user needs in order to carry on), and `-v/--verbose` (timing detail) — mapped onto `output::OutputMode` (`Human(Verbosity)` | `Json`; `--json` conflicts with the other two). The `Commands` enum lists every subcommand; `main()` matches each to `commands::<name>::run(...)`. With no subcommand it prints the welcome banner (`display_welcome`). A failed command goes through `output::report_error` (cliclack-styled block, or `{"error":{…}}` under `--json`) before `exit(1)`; clap usage errors under `--json` become the same JSON with exit 2. Metrics are bootstrapped (`MetricsSender::new`) and an update check runs on every non-JSON invocation.
+`src/main.rs` defines the clap `Cli` struct with three **global flags** — `--json` (machine output, never prompts), `--quiet` (errors + final result, plus `output::essential` lines a user needs in order to carry on), and `-v/--verbose` (timing detail) — mapped onto `output::OutputMode` (`Human(Verbosity)` | `Json`; `--json` conflicts with the other two). The `Commands` enum lists every subcommand; `main()` matches each to `commands::<name>::run(...)`. With no subcommand it prints the welcome banner (`display_welcome`). A failed command goes through `output::report_error` (cliclack-styled block, or `{"error":{…}}` under `--json`) before `exit(1)`; clap usage errors under `--json` become the same JSON with exit 2.
 
 ## Output contract
 
@@ -26,13 +28,12 @@ The Rust DSL builder lives in `sdks/rust/` (a client library), not in this CLI.
 ## Module map (`src/`)
 
 - `commands/` — one module per subcommand (the handlers below).
-- `lib.rs` — the public crate root; defines the subcommand enums (`InitTarget`, `AddTarget`, `AuthAction`, `MetricsAction`, `WorkspaceAction`, `ProjectAction`, `ClusterAction`, `DatabaseAction`, `ServiceCredentialAction`, `CloudApiAction`), the shared `ScopeArgs` (`--workspace`/`--project`), and re-exports modules.
+- `lib.rs` — the public crate root; defines the subcommand enums (`InitTarget`, `AddTarget`, `AuthAction`, `WorkspaceAction`, `ProjectAction`, `ClusterAction`, `DatabaseAction`, `ServiceCredentialAction`, `CloudApiAction`), the shared `ScopeArgs` (`--workspace`/`--project`), and re-exports modules.
 - `cloud/` — `client.rs` (strict WorkOS session loading, locked refresh rotation, WFE requests, typed `fetch`, paginated `list`), `model.rs` (typed `Workspace`/`Project`/`Cluster`/`Tenant`/`Database`/`DatabaseKey`/`ServiceCredential`, unknown fields kept in `extra`), and `resolve.rs` (`Scope`: resolves optional ID/slug/name arguments via explicit arg → helix.toml `Link` → sole candidate → cliclack picker → error listing candidates).
 - `config.rs` — `helix.toml` (`HelixConfig`) load/save/validation; stable project and typed database linkage only.
 - `project.rs` — `ProjectContext::find_and_load()` walks up the tree to find `helix.toml`; resolves `.helix/<instance>` state dirs; `resolve_local_instance` picks the instance for start/stop/restart. `get_helix_cache_dir()` honors `HELIX_CACHE_DIR`.
 - `local_runtime.rs` — `LocalRuntime`: Docker/Podman container lifecycle (`check_available`, `container_name` = `helix-<project>-<instance>`, pull/run/stop/restart/status/prune). Disk mode also spins up a SeaweedFS S3 container + volume + network (and removes MinIO sidecars left by older releases); memory mode is the Helix container alone. Health-checks via TCP probe.
 - `service_endpoints.rs` — resolves the WFE base URL from `CLOUD_AUTHORITY` or the production default.
-- `metrics_sender.rs` — `MetricsSender` + `MetricsConfig` (level Full/Basic/Off, user_id, email). Async event sender to the logs endpoint; created in `main`, `shutdown()` on exit.
 - `port.rs` — `is_port_available`, `find_available_port`, `ensure_port_available` (scans up to 100 ports).
 - `update.rs` — `check_for_updates` (cached 24h in `~/.helix/`), `current_version`; `commands::update` does the actual `self_update` binary swap.
 - `output/` — the output contract above: `OutputMode`/`Verbosity` (global atomic), `emit`, chrome helpers, `Operation` (an intro/outro session), `Step` (live spinner on a TTY, plain lines off one, hidden when quiet/JSON; `println`/`set_message`/`set_completion`), `report_error`/`print_error`, `table` (tables, key/values, state colouring), `json::pretty`, and `HelixTheme`.
@@ -73,7 +74,6 @@ Instance args default to `dev`, else the only instance, else a prompt (TTY), els
 - `push`, `sync`, `config`, `workspace switch`, `project switch`, and `auth create-key` do not exist; nor do `--format`, `--compact`, `--workspace-id`, `--project-id`, or `--cluster-id`.
 
 **Misc**
-- `metrics (full|basic|off|status)` — manage telemetry level (`~/.helix/metrics.toml`); `full` prompts for email.
 - `update [--force] [--v1]` — self-update to latest release; `--v1` pins the last v1-compatible CLI.
 - `feedback [message]` — opens a pre-filled GitHub issue in the browser.
 
@@ -122,10 +122,6 @@ stdout is piped and parsed line-by-line as NDJSON into `ClaudeEvent` (System / A
 
 **Robustness:** stdin is `Stdio::null()`; the read loop races `tokio::signal::ctrl_c()` (Ctrl-C kills the child + prints the paste hint); `child.wait()` is wrapped in a 5s `timeout` then force-kill so chef never hangs.
 
-### Chef metrics
-
-`chef` emits `started` and `completed` metrics with run metadata, setup mode, agent, duration, and outcome. It does not require Cloud authentication or upload prompts, transcripts, source code, or project snapshots.
-
 ### Output helpers (`src/output/`)
 
 Chef is framed as one `intro`/`outro` session. `Step` provides `println` (print above the spinner), `set_message` (rewrite the spinner line in place), and `set_completion` (override the completion line after the fact). Chef wraps `init`/`start`/`query` in `OutputMode::Human(Verbosity::Silent)` so only its own steps show.
@@ -140,7 +136,7 @@ Chef is framed as one `intro`/`outro` session. `Step` provides `println` (print 
 
 `HelixConfig::validate` requires a non-empty project name, at least one instance, non-empty instance names, and a valid typed database for each Cloud instance. `default_config()` seeds a single in-memory `local.dev`.
 
-**User-level state — `~/.helix/`:** `credentials` contains only the rotating WorkOS session, and `metrics.toml` contains telemetry preferences. There is no global workspace/project selection file and no Cloud query key.
+**User-level state — `~/.helix/`:** `credentials` contains the rotating WorkOS session. There is no global workspace/project selection file and no Cloud query key.
 
 ## Testing
 

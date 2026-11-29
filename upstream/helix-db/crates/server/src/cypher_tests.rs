@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Production transport boundaries share one Cypher service and database.
 use crate::{grpc, http, state};
 use axum::{
@@ -18,7 +19,7 @@ async fn cypher_http_and_grpc_preserve_values_errors_and_atomic_writes() {
         .await
         .unwrap(),
     );
-    let state = state::ServerState::new(Arc::clone(&db), None, crate::StorageConfig::Memory);
+    let state = state::ServerState::new(Arc::clone(&db), crate::StorageConfig::Memory);
     let router = http::router(state.clone());
     let grpc = grpc::GrpcService::new(state);
     let response = router.clone().oneshot(Request::post("/v2/cypher").header("content-type","application/json")
@@ -100,13 +101,10 @@ async fn cypher_explain_has_a_separate_read_only_http_contract() {
     let source = db::HelixDbSource::InMemory {
         database: "cypher-explain-transport".into(),
     };
-    let config = source
-        .embedded_default_config()
-        .with_query_telemetry(db::config::QueryTelemetry::Disabled);
+    let config = source.embedded_default_config();
     let db = Arc::new(db::HelixDB::open_with_config(source, config).await.unwrap());
     let router = http::router(state::ServerState::new(
         Arc::clone(&db),
-        None,
         crate::StorageConfig::Memory,
     ));
     let create = json!({"query":"CREATE (:N {key:7})"}).to_string();
@@ -161,11 +159,9 @@ async fn cypher_routing_checks_effects_before_parameter_validation() {
     let source = db::HelixDbSource::InMemory {
         database: "cypher-routing-precedence".into(),
     };
-    let config = source
-        .embedded_default_config()
-        .with_query_telemetry(db::config::QueryTelemetry::Disabled);
+    let config = source.embedded_default_config();
     let db = Arc::new(db::HelixDB::open_with_config(source, config).await.unwrap());
-    let state = state::ServerState::new(Arc::clone(&db), None, crate::StorageConfig::Memory);
+    let state = state::ServerState::new(Arc::clone(&db), crate::StorageConfig::Memory);
     let router = http::router(state.clone());
     let grpc = grpc::GrpcService::new(state);
     for (text, warm, durable, detail) in [
@@ -242,7 +238,7 @@ async fn native_and_cypher_share_one_state() {
         .await
         .unwrap(),
     );
-    let state = state::ServerState::new(Arc::clone(&db), None, crate::StorageConfig::Memory);
+    let state = state::ServerState::new(Arc::clone(&db), crate::StorageConfig::Memory);
     let router = http::router(state.clone());
     let grpc = grpc::GrpcService::new(state);
     let post = |path: &'static str, body: Vec<u8>| {
@@ -367,7 +363,6 @@ async fn grpc_cypher_rejections_use_native_codes_and_read_explain_options() {
     );
     let grpc = grpc::GrpcService::new(state::ServerState::new(
         Arc::clone(&writer),
-        None,
         crate::StorageConfig::Memory,
     ));
     let request = |body: Vec<u8>, require_writer: bool, await_durable: bool| {
@@ -440,7 +435,6 @@ async fn grpc_cypher_rejections_use_native_codes_and_read_explain_options() {
     );
     let read_grpc = grpc::GrpcService::new(state::ServerState::new(
         Arc::clone(&reader),
-        None,
         crate::StorageConfig::Memory,
     ));
     let require_writer = read_grpc
@@ -477,7 +471,7 @@ async fn cypher_rejects_malformed_bodies_and_options_before_executing() {
         .await
         .unwrap(),
     );
-    let state = state::ServerState::new(Arc::clone(&db), None, crate::StorageConfig::Memory);
+    let state = state::ServerState::new(Arc::clone(&db), crate::StorageConfig::Memory);
     let router = http::router(state.clone());
     let malformed = router
         .clone()
@@ -523,75 +517,6 @@ async fn cypher_rejects_malformed_bodies_and_options_before_executing() {
     db.close().await.unwrap();
 }
 
-#[tokio::test]
-async fn cypher_executions_emit_anonymous_query_telemetry() {
-    let db = Arc::new(
-        db::HelixDB::open(db::HelixDbSource::InMemory {
-            database: "cypher-telemetry".into(),
-        })
-        .await
-        .unwrap(),
-    );
-    let identity =
-        helix_metrics::query::OssIdentity::new(helix_metrics::query::InstallationId::now(), None);
-    // An unroutable endpoint: events are counted when queued, never delivered.
-    let started = helix_metrics::query::transport::start(
-        helix_metrics::telemetry::Source::Server,
-        "test",
-        &identity,
-        "http://127.0.0.1:9",
-    )
-    .unwrap();
-    let state = state::ServerState::new(
-        Arc::clone(&db),
-        Some(started.recorder.clone()),
-        crate::StorageConfig::Memory,
-    );
-    let router = http::router(state.clone());
-    let grpc = grpc::GrpcService::new(state);
-
-    let response = router
-        .clone()
-        .oneshot(
-            Request::post("/v2/cypher")
-                .header(crate::TENANT_ID_HEADER_NAME, "tenant-1")
-                .body(Body::from(
-                    json!({"query":"CREATE (:Logged {secret:'value'})","query_name":"log"})
-                        .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let mut failing = tonic::Request::new(grpc::pb::QueryJsonRequest {
-        body: json!({"query":"WITH 1 AS x RETURN 1 / (x - x)"})
-            .to_string()
-            .into_bytes()
-            .into(),
-        ..Default::default()
-    });
-    failing.metadata_mut().insert(
-        crate::TENANT_ID_HEADER_NAME,
-        "tenant-1".parse().expect("valid metadata"),
-    );
-    let error = grpc.execute_cypher(failing).await.unwrap_err();
-    assert_eq!(error.code(), tonic::Code::InvalidArgument);
-    // A statement that fails to compile never reaches execution or telemetry.
-    grpc.execute_cypher(tonic::Request::new(grpc::pb::QueryJsonRequest {
-        body: json!({"query":"RETURN ("}).to_string().into_bytes().into(),
-        ..Default::default()
-    }))
-    .await
-    .unwrap_err();
-
-    assert_eq!(started.recorder.counters().emitted_events, 2);
-    drop(router);
-    drop(grpc);
-    started.runtime.shutdown().await;
-    db.close().await.unwrap();
-}
-
 /// `POST /v2/sql` translates, routes and reports exactly like `/v2/cypher`.
 #[tokio::test]
 async fn sql_http_translates_routes_and_reports_like_cypher() {
@@ -602,20 +527,7 @@ async fn sql_http_translates_routes_and_reports_like_cypher() {
         .await
         .unwrap(),
     );
-    let identity =
-        helix_metrics::query::OssIdentity::new(helix_metrics::query::InstallationId::now(), None);
-    let started = helix_metrics::query::transport::start(
-        helix_metrics::telemetry::Source::Server,
-        "test",
-        &identity,
-        "http://127.0.0.1:9",
-    )
-    .unwrap();
-    let state = state::ServerState::new(
-        Arc::clone(&db),
-        Some(started.recorder.clone()),
-        crate::StorageConfig::Memory,
-    );
+    let state = state::ServerState::new(Arc::clone(&db), crate::StorageConfig::Memory);
     let router = http::router(state);
     let post = |body: String, headers: &[(&str, &str)]| {
         let mut request = Request::post(helix_cypher::api::HTTP_SQL_PATH)
@@ -748,11 +660,7 @@ async fn sql_http_translates_routes_and_reports_like_cypher() {
             .rows,
         vec![vec![json!(2)]]
     );
-    // Executed SQL is recorded like Cypher, including the DELETE that failed
-    // for its missing parameter; requests rejected before execution are not.
-    assert_eq!(started.recorder.counters().emitted_events, 3);
     drop(router);
-    started.runtime.shutdown().await;
     db.close().await.unwrap();
 }
 
@@ -765,7 +673,7 @@ async fn sql_explain_and_grpc_share_the_cypher_paths() {
         .await
         .unwrap(),
     );
-    let state = state::ServerState::new(Arc::clone(&db), None, crate::StorageConfig::Memory);
+    let state = state::ServerState::new(Arc::clone(&db), crate::StorageConfig::Memory);
     let router = http::router(state.clone());
     let grpc = grpc::GrpcService::new(state);
     let explain = |body: serde_json::Value, headers: &[(&str, &str)]| {
@@ -981,7 +889,7 @@ async fn only_an_explicit_false_skips_the_durable_wait() {
             .await
             .unwrap(),
     );
-    let state = state::ServerState::new(Arc::clone(&db), None, crate::StorageConfig::Memory);
+    let state = state::ServerState::new(Arc::clone(&db), crate::StorageConfig::Memory);
     let router = http::router(state.clone());
     let service = grpc::GrpcService::new(state);
     let native = serde_json::to_vec(&helix_ast::query::QueryRequest::write(

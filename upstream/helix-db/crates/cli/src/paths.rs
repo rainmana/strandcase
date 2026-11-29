@@ -1,7 +1,8 @@
+// Modified by the Strandcase project to remove product telemetry.
 //! Cross-platform locations for persistent Helix CLI state.
 //!
 //! `HELIX_HOME` is the exact directory for Helix-owned state such as
-//! credentials, configuration, update caches, and metrics. When it is unset or
+//! credentials, configuration and update caches. When it is unset or
 //! empty, the CLI uses the platform home directory's `.helix` child.
 //!
 //! `HELIX_CACHE_DIR` independently overrides disposable CLI cache data. Its

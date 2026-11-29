@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -218,10 +219,7 @@ export function EventSourcePage({ source: c }: { source: Connector }) {
               size="sm"
               pending={action.pending}
               onClick={() =>
-                void action.run(
-                  () => syncConnector(id, c.id, "api_source"),
-                  "Sync queued",
-                )
+                void action.run(() => syncConnector(id, c.id), "Sync queued")
               }
             >
               Resume

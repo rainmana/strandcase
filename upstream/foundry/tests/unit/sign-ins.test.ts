@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { describe, expect, it } from "vitest";
 import type { Connector, ConnectorAccount } from "@/shared/wfe";
 import { ApiError } from "@/web/api";
@@ -14,7 +16,6 @@ import {
   captureCallback,
   codeStale,
   connectedPath,
-  failureCode,
   isProviderUrl,
   needsSignIn,
   readConnect,
@@ -598,21 +599,6 @@ describe("widening a signed-in connector", () => {
     ).toBe(
       "Only Ada Lovelace, whose PostHog access it reads with, can change its project.",
     );
-  });
-});
-
-describe("a failure's code", () => {
-  it("is the failure without its prefix, for analytics", () => {
-    expect(failureCode("CONNECTOR_SIGN_IN_FAILURE_CODE_EXPIRED")).toBe(
-      "code_expired",
-    );
-    expect(failureCode("CONNECTOR_SIGN_IN_FAILURE_SETTINGS_INVALID")).toBe(
-      "settings_invalid",
-    );
-    expect(failureCode("CONNECTOR_SIGN_IN_FAILURE_UNSPECIFIED")).toBe(
-      "unknown",
-    );
-    expect(failureCode(undefined)).toBe("unknown");
   });
 });
 

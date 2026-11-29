@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -36,8 +37,6 @@ import {
   SLACK_NOTICE,
   deleteSlackLink,
   disconnectSlack,
-  installFailed,
-  installFailure,
   slackKey,
   slackLinksQuery,
   slackQuery,
@@ -243,7 +242,6 @@ function NotInstalled({
     try {
       window.location.assign(await startSlackInstall(id));
     } catch (e) {
-      installFailed(installFailure(e));
       setError(sentence((e as Error).message));
       setPending(false);
     }
@@ -317,7 +315,6 @@ function Installed({
     try {
       window.location.assign(await startSlackInstall(id));
     } catch (e) {
-      installFailed(installFailure(e));
       setError(sentence((e as Error).message));
       setReinstalling(false);
     }

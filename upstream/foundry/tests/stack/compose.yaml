@@ -1,12 +1,10 @@
+# Modified by Strandcase contributors to remove product analytics and disable upstream reporting.
+
 # Added to local/compose.yaml for pnpm e2e:stack: a PostgreSQL database for
 # Foundry to connect to, on the stack's network as sample-db. Test-only.
 # Paths are relative to local/, the first file's directory:
 #   docker compose -f local/compose.yaml -f tests/stack/compose.yaml up -d
 services:
-  # The stack is Helix's own test: it reports no usage.
-  site:
-    environment:
-      FOUNDRY_TELEMETRY: "off"
   sample-db:
     image: postgres:16
     environment:

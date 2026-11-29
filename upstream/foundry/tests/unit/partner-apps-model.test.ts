@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { describe, expect, it, vi } from "vitest";
 import type { PartnerAppInstall } from "@/shared/wfe";
 import {
@@ -13,7 +15,6 @@ import {
   partnerRequest,
   redirectUriOk,
   SCOPE_COPY,
-  scopesEvent,
   scopesShown,
   scopesText,
 } from "@/web/areas/workspace/partner-apps-model";
@@ -60,11 +61,6 @@ describe("scopes", () => {
     ]);
     expect(allowedScopes([])).toBeNull();
     expect(allowedScopes(["admin"])).toBeNull();
-  });
-  it("says what was allowed in a word", () => {
-    expect(scopesEvent(["foundry.read", "foundry.ask"])).toBe("read_ask");
-    expect(scopesEvent(["foundry.read"])).toBe("read");
-    expect(scopesEvent(["foundry.ask"])).toBe("ask");
   });
   it("names an install's in words", () => {
     expect(scopesText(["foundry.ask", "foundry.read"])).toBe("Read, Ask");

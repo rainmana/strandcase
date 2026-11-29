@@ -4,6 +4,8 @@ description: "helix.toml keys and validation, image pinning, CLI state files, an
 pageType: "Reference"
 ---
 
+{/* Modified by Strandcase to remove upstream usage reporting. */}
+
 <div className="flex flex-wrap gap-2"><Badge color="gray" size="sm">Reference</Badge></div>
 
 The CLI reads instances from the project's `helix.toml`, keeps your Helix Cloud session and its own
@@ -169,7 +171,6 @@ not empty.
 | --- | --- |
 | `credentials` | Your WorkOS session: `access_token`, rotating `refresh_token`, `expires_at`, and `email`. Written atomically, mode `0600` in a `0700` directory on macOS and Linux. Do not edit it or put application keys or service credentials in it. |
 | `credentials.lock` | Serializes session refreshes across concurrent `helix` processes. |
-| `metrics.toml` | Telemetry level and pseudonymous IDs. See [`helix metrics`](/cli/command-reference/metrics). |
 | `update_cache.toml` | Last CLI update check; checks run at most once every 24 hours. |
 | `skills_cache.toml` | Last Helix agent skills update check. |
 | `ts-runtime/` | TypeScript SDK that `helix query -e` and `--ts-file` install on first use. Under `$HELIX_CACHE_DIR` when set. |
@@ -187,10 +188,6 @@ In a project, `.helix/<instance>/` holds per-instance state. `helix init` adds `
 | `NO_COLOR` | Any value turns colors off. Output that is not a terminal is never colored. `CLICOLOR=0` also turns colors off; `CLICOLOR_FORCE=1` forces them on. |
 | `CLOUD_AUTHORITY` | Helix Cloud API host. Leave unset to use Helix Cloud. A host without a scheme gets `https://`, or `http://` for `localhost` and `127.0.0.1`. |
 | `HELIX_EXPLORER_IMAGE` | Image `helix explorer` runs when `--image` is not passed. |
-| `DO_NOT_TRACK` | Any value except empty, `0`, `false`, or `no` turns telemetry off for the CLI and the local instances it starts. |
-| `HELIX_TELEMETRY_ENDPOINT` | CLI telemetry endpoint, also passed to the local instances it starts. |
-| `HELIX_DEPLOYMENT_ID`, `HELIX_CLUSTER_ID` | Passed to local instances, where they label telemetry. |
-| `HELIX_TELEMETRY_LEVEL`, `HELIX_TELEMETRY_INSTALLATION_ID`, `HELIX_TELEMETRY_USER_ID` | Read by a HelixDB server or embedded database, not the CLI. The CLI sets them on local instances from `metrics.toml`. |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, `AWS_PROFILE`, `AWS_REGION`, `AWS_DEFAULT_REGION` | Passed into local instances that use S3 storage. |
 | `DOCKER_HOST`, `DOCKER_CONTEXT` | Select the Docker endpoint. When the daemon is down, they decide whether the CLI starts Docker Desktop, Colima, or OrbStack. |
 | `HOME` (`USERPROFILE` on Windows) | Home for `~/.helix` and the default `helix chef` project, `~/my-first-helix-project`. |

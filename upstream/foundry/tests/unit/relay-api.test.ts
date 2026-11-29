@@ -1,6 +1,7 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/web/api";
-import { trackBeforeLeaving, trackEvent } from "@/web/analytics";
 import {
   RELAY_ONLINE_MS,
   authorizeRelayLink,
@@ -23,24 +24,16 @@ import {
 // Helix's Slack relay's calls and words (src/web/areas/workspace/relay-api.ts):
 // what /relay/link accepts of a local install's request, where it sends the
 // browser, the local install's link as its Settings › Slack reads it, each
-// call's route and body, and the analytics each reports.
+// call's route and body.
 
 vi.mock("@/web/api", async (actual) => ({
   ...(await actual<typeof import("@/web/api")>()),
   api: vi.fn(),
 }));
-vi.mock("@/web/analytics", () => ({
-  trackEvent: vi.fn(),
-  trackBeforeLeaving: vi.fn(),
-}));
-const call = vi.mocked(api),
-  tracked = vi.mocked(trackEvent),
-  beacon = vi.mocked(trackBeforeLeaving);
+const call = vi.mocked(api);
 
 beforeEach(() => {
   call.mockReset();
-  tracked.mockClear();
-  beacon.mockClear();
 });
 
 const refusal = (reason: string) =>
@@ -117,7 +110,6 @@ describe("authorizing a link", () => {
         name: "Ada’s laptop",
       },
     );
-    expect(beacon).toHaveBeenCalledWith("relay_link_authorized");
   });
   it("never sends the browser anywhere but the install, with a code for its state", async () => {
     for (const redirectUrl of [
@@ -134,25 +126,18 @@ describe("authorizing a link", () => {
       ).rejects.toThrow(
         "Helix’s answer didn’t go back to that Foundry. Try again.",
       );
-      expect(tracked).toHaveBeenLastCalledWith("relay_link_refused", {
-        reason: "invalid",
-      });
     }
-    expect(beacon).not.toHaveBeenCalled();
   });
   it("reports why the WFE refused it", async () => {
-    for (const [reason, word] of [
-      ["FOUNDRY_SLACK_NOT_OFFERED", "not_offered"],
-      ["FOUNDRY_RELAY_DISABLED", "unavailable"],
-      ["FOUNDRY_SLACK_DISABLED", "unavailable"],
-      ["SOMETHING_ELSE", "error"],
-    ] as const) {
+    for (const reason of [
+      "FOUNDRY_SLACK_NOT_OFFERED",
+      "FOUNDRY_RELAY_DISABLED",
+      "FOUNDRY_SLACK_DISABLED",
+      "SOMETHING_ELSE",
+    ]) {
       const e = refusal(reason);
       call.mockRejectedValueOnce(e);
       await expect(authorizeRelayLink("ws", request)).rejects.toBe(e);
-      expect(tracked).toHaveBeenLastCalledWith("relay_link_refused", {
-        reason: word,
-      });
     }
   });
 });
@@ -181,7 +166,6 @@ describe("the workspace's linked installs", () => {
       "/v1/workspaces/ws/foundry/relay-links/rl%2F1:revoke",
       {},
     );
-    expect(tracked).toHaveBeenCalledWith("relay_link_revoked");
   });
 });
 
@@ -247,7 +231,6 @@ describe("the install's link to Helix", () => {
       "/v1/workspaces/ws/foundry/relay:start-link",
       {},
     );
-    expect(tracked).toHaveBeenCalledWith("relay_link_started");
     for (const authorizeUrl of [
       undefined,
       "not a url",
@@ -271,14 +254,12 @@ describe("the install's link to Helix", () => {
       "/v1/workspaces/ws/foundry/relay:complete-link",
       { code: "k1", state: STATE },
     );
-    expect(tracked).toHaveBeenCalledWith("relay_linked");
-    for (const [e, reason] of [
-      [refusal("FOUNDRY_RELAY_LINK_EXPIRED"), "expired"],
-      [new ApiError("down", 503, 14), "error"],
-    ] as const) {
+    for (const e of [
+      refusal("FOUNDRY_RELAY_LINK_EXPIRED"),
+      new ApiError("down", 503, 14),
+    ]) {
       call.mockRejectedValueOnce(e);
       await expect(completeRelayLink("ws", "k1", STATE)).rejects.toBe(e);
-      expect(tracked).toHaveBeenLastCalledWith("relay_link_failed", { reason });
     }
   });
   it("turns approving from Slack on and off, and unlinks", async () => {
@@ -293,16 +274,10 @@ describe("the install's link to Helix", () => {
       { slackApprovals: false },
       "PATCH",
     );
-    expect(tracked).toHaveBeenCalledWith("slack_approvals_changed", {
-      approvals: "off",
-    });
     call.mockResolvedValueOnce({
       relay: { linked: true, slackApprovals: true },
     });
     await setSlackApprovals("ws", true);
-    expect(tracked).toHaveBeenLastCalledWith("slack_approvals_changed", {
-      approvals: "on",
-    });
 
     call.mockResolvedValueOnce({ relay: { linked: false } });
     await expect(unlinkRelay("ws")).resolves.toEqual({ kind: "unlinked" });
@@ -310,7 +285,6 @@ describe("the install's link to Helix", () => {
       "/v1/workspaces/ws/foundry/relay:unlink",
       {},
     );
-    expect(tracked).toHaveBeenLastCalledWith("relay_unlinked");
   });
 });
 
@@ -328,9 +302,6 @@ describe("who may use a local install in Slack", () => {
       { access: "FOUNDRY_SLACK_LINK_ACCESS_READ" },
       "PUT",
     );
-    expect(tracked).toHaveBeenCalledWith("slack_access_changed", {
-      access: "read",
-    });
     call.mockResolvedValueOnce({});
     await expect(setSlackAccess("ws", "U0BEA", "none")).resolves.toBeNull();
     expect(call).toHaveBeenLastCalledWith(
@@ -338,8 +309,5 @@ describe("who may use a local install in Slack", () => {
       { access: "FOUNDRY_SLACK_LINK_ACCESS_NONE" },
       "PUT",
     );
-    expect(tracked).toHaveBeenLastCalledWith("slack_access_changed", {
-      access: "none",
-    });
   });
 });

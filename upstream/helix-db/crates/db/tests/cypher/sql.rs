@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! SQL statements executed end to end through the query service, as
 //! `POST /v2/sql` runs them: translation, routing type, parameters, results,
 //! writes and errors.
@@ -22,7 +23,6 @@ async fn execute(service: &HelixQueryService, body: Value) -> cypher::Result<Val
             DataScope::LegacyUnscoped,
             ExecutionControl::unlimited(),
             cypher::Limits::default(),
-            Default::default(),
         )
         .await?;
     Ok(serde_json::from_slice(response.body()).expect("a JSON body"))

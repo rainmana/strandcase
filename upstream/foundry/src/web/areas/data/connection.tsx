@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -455,10 +456,7 @@ export function ConnectionDetail({ connectorId }: { connectorId: string }) {
                   pending={action.pending}
                   disabled={live || gated || broken}
                   onClick={() =>
-                    action.run(
-                      () => syncConnector(id, c.id, "connection"),
-                      "Sync queued",
-                    )
+                    action.run(() => syncConnector(id, c.id), "Sync queued")
                   }
                 >
                   {live ? "Syncing…" : "Sync now"}

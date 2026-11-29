@@ -1,7 +1,8 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as wfe from "@/shared/wfe";
 import { api, ApiError } from "@/web/api";
-import { trackBeforeLeaving, trackEvent } from "@/web/analytics";
 import {
   SLACK_REASONS,
   cancelSlackInstall,
@@ -9,10 +10,7 @@ import {
   deleteSlackLink,
   disconnectSlack,
   finishSlackInstall,
-  installFailed,
-  installFailure,
   installReturnTo,
-  linkFailure,
   linkRefusalText,
   previewSlackLink,
   refusalOfLink,
@@ -31,24 +29,16 @@ import {
 
 // Settings › Slack's calls and words (src/web/areas/workspace/slack-api.ts):
 // the page's state from the WFE's answer, each call's route and body, the
-// refusals read from their ErrorInfo, and the analytics each reports.
+// refusals read from their ErrorInfo.
 
 vi.mock("@/web/api", async (actual) => ({
   ...(await actual<typeof import("@/web/api")>()),
   api: vi.fn(),
 }));
-vi.mock("@/web/analytics", () => ({
-  trackEvent: vi.fn(),
-  trackBeforeLeaving: vi.fn(),
-}));
-const call = vi.mocked(api),
-  tracked = vi.mocked(trackEvent),
-  beacon = vi.mocked(trackBeforeLeaving);
+const call = vi.mocked(api);
 
 beforeEach(() => {
   call.mockReset();
-  tracked.mockClear();
-  beacon.mockClear();
 });
 
 /** A WFE refusal with the ErrorInfo `reason` (and metadata). */
@@ -242,23 +232,7 @@ describe("refusals", () => {
     expect(slackReason(new ApiError("x", 400))).toBeUndefined();
     expect(slackReason(new Error("offline"))).toBeUndefined();
   });
-  it("name why an install failed", () => {
-    const words: [string, string][] = [
-      ["FOUNDRY_SLACK_INSTALL_EXPIRED", "expired"],
-      ["FOUNDRY_SLACK_REFUSED", "refused"],
-      ["FOUNDRY_SLACK_ENTERPRISE_INSTALL", "enterprise"],
-      ["FOUNDRY_SLACK_SCOPES", "scopes"],
-      ["FOUNDRY_SLACK_TEAM_TAKEN", "team_taken"],
-      ["FOUNDRY_SLACK_DISCONNECTING", "disconnecting"],
-      ["FOUNDRY_SLACK_INSTALLED", "installed"],
-      ["FOUNDRY_SLACK_NOT_OFFERED", "not_offered"],
-      ["FOUNDRY_AGENT_DISABLED", "agent_disabled"],
-      ["FOUNDRY_SLACK_DISABLED", "unavailable"],
-      ["FOUNDRY_SLACK_LINK_EXPIRED", "error"],
-    ];
-    for (const [reason, word] of words)
-      expect(installFailure(refusal(reason)), reason).toBe(word);
-    expect(installFailure(new TypeError("Failed to fetch"))).toBe("error");
+  it("recognizes Slack return failures", () => {
     expect(slackReturnFailure("access_denied")).toBe("cancelled");
     expect(slackReturnFailure("invalid_scope")).toBe("refused");
   });
@@ -275,31 +249,6 @@ describe("refusals", () => {
         "Slack didn’t add Helix Foundry. Add it again from Settings › Slack.",
       );
     }
-  });
-  it("name why a link failed, from the refusal in its metadata", () => {
-    expect(linkFailure(refusal("FOUNDRY_SLACK_LINK_EXPIRED"))).toBe("expired");
-    expect(
-      linkFailure(
-        refusal("FOUNDRY_SLACK_LINK_REFUSED", {
-          refusal: "FOUNDRY_SLACK_LINK_REFUSAL_NOT_A_MEMBER",
-        }),
-      ),
-    ).toBe("not_a_member");
-    expect(
-      linkFailure(
-        refusal("FOUNDRY_SLACK_LINK_REFUSED", { refusal: "SOMETHING_NEW" }),
-      ),
-    ).toBe("error");
-    expect(linkFailure(refusal("FOUNDRY_SLACK_LINK_REFUSED"))).toBe("error");
-    expect(
-      linkFailure(
-        new ApiError("x", 400, 9, [
-          { reason: "FOUNDRY_SLACK_LINK_REFUSED", metadata: "odd" },
-        ]),
-      ),
-    ).toBe("error");
-    expect(linkFailure(refusal("FOUNDRY_SLACK_DISABLED"))).toBe("error");
-    expect(linkFailure(new Error("offline"))).toBe("error");
   });
   it("words a preview's refusal, and none when the account may be linked", () => {
     expect(refusalOfLink("FOUNDRY_SLACK_LINK_REFUSAL_EMAIL_MISMATCH")).toBe(
@@ -351,7 +300,6 @@ describe("adding the app", () => {
       "/v1/workspaces/ws/foundry/slack:start-install",
       {},
     );
-    expect(beacon).toHaveBeenCalledWith("slack_install_started");
     // Added (again) from the Data area, it comes back there.
     call.mockResolvedValueOnce({ authorizeUrl: "https://slack.com/a" });
     await startSlackInstall("ws", "/data/connections/c1");
@@ -372,7 +320,6 @@ describe("adding the app", () => {
         String(authorizeUrl),
       ).rejects.toThrow("Slack’s page didn’t come back. Try again.");
     }
-    expect(beacon).not.toHaveBeenCalled();
   });
   it("finishes with what Slack returned, once accepted", async () => {
     call.mockResolvedValueOnce({ slack: { workspaceId: "ws", install } });
@@ -385,7 +332,6 @@ describe("adding the app", () => {
       code: "c",
       state: "s",
     });
-    expect(tracked).toHaveBeenCalledWith("slack_installed");
     call.mockResolvedValueOnce({});
     await expect(finishSlackInstall("c", "s")).resolves.toEqual({
       slack: {},
@@ -425,14 +371,6 @@ describe("adding the app", () => {
     const e = refusal("FOUNDRY_SLACK_TEAM_TAKEN");
     call.mockRejectedValueOnce(e);
     await expect(finishSlackInstall("c", "s")).rejects.toBe(e);
-    expect(tracked).toHaveBeenCalledWith("slack_install_failed", {
-      reason: "team_taken",
-    });
-    expect(tracked).not.toHaveBeenCalledWith("slack_installed");
-    installFailed("cancelled");
-    expect(tracked).toHaveBeenLastCalledWith("slack_install_failed", {
-      reason: "cancelled",
-    });
   });
   it("tells the WFE of a cancel, and learns where a local install's goes back", async () => {
     const back = "http://localhost:3000/settings/slack";
@@ -461,7 +399,6 @@ describe("adding the app", () => {
     }
     call.mockResolvedValueOnce({});
     await expect(cancelSlackInstall("access_denied", "s")).resolves.toBeNull();
-    expect(tracked).not.toHaveBeenCalled();
   });
   it("reads a refusal's way back to a local install, whatever its reason, and only to one", () => {
     const back = "http://127.0.0.1:3100/settings/slack";
@@ -485,12 +422,6 @@ describe("adding the app", () => {
       new Error("offline"),
     ])
       expect(installReturnTo(e)).toBeNull();
-    expect(installFailure(refusal("FOUNDRY_SLACK_CANCELLED"))).toBe(
-      "cancelled",
-    );
-    expect(installFailure(refusal("FOUNDRY_SLACK_INSTALL_FAILED"))).toBe(
-      "error",
-    );
   });
   it("disconnects, reporting it once accepted", async () => {
     call.mockResolvedValueOnce({ slack: { installAllowed: true } });
@@ -502,11 +433,9 @@ describe("adding the app", () => {
       "/v1/workspaces/ws/foundry/slack:disconnect",
       {},
     );
-    expect(tracked).toHaveBeenCalledWith("slack_disconnected");
-    tracked.mockClear();
+
     call.mockRejectedValueOnce(new ApiError("nope", 403));
     await expect(disconnectSlack("ws")).rejects.toThrow("nope");
-    expect(tracked).not.toHaveBeenCalled();
   });
 });
 
@@ -532,8 +461,7 @@ describe("the mode", () => {
       { identityMode: "FOUNDRY_SLACK_IDENTITY_MODE_BOT" },
       "PATCH",
     );
-    expect(tracked).toHaveBeenCalledWith("slack_mode_changed", { mode: "bot" });
-    tracked.mockClear();
+
     call.mockResolvedValueOnce({ slack: { install } });
     await expect(updateSlackMode("ws", "per_person")).resolves.toMatchObject({
       mode: { kind: "per_person" },
@@ -543,17 +471,13 @@ describe("the mode", () => {
       { identityMode: "FOUNDRY_SLACK_IDENTITY_MODE_PER_PERSON" },
       "PATCH",
     );
-    expect(tracked).toHaveBeenCalledWith("slack_mode_changed", {
-      mode: "per_person",
-    });
-    tracked.mockClear();
+
     const refused = new ApiError("hosted only", 400, 9, [
       { reason: "FOUNDRY_SLACK_BOT_HOSTED_ONLY" },
     ]);
     call.mockRejectedValueOnce(refused);
     await expect(updateSlackMode("ws", "bot")).rejects.toBe(refused);
     expect(slackReason(refused)).toBe("FOUNDRY_SLACK_BOT_HOSTED_ONLY");
-    expect(tracked).not.toHaveBeenCalled();
   });
   it("PATCHes the bot's scope, reporting it once accepted", async () => {
     const answer = (scope: wfe.FoundrySlackBotScope) =>
@@ -579,10 +503,7 @@ describe("the mode", () => {
       },
       "PATCH",
     );
-    expect(tracked).toHaveBeenCalledWith("slack_bot_scope_changed", {
-      scope: "sources",
-    });
-    tracked.mockClear();
+
     call.mockResolvedValueOnce(answer("FOUNDRY_SLACK_BOT_SCOPE_WORKSPACE"));
     await expect(updateSlackBotScope("ws", "workspace")).resolves.toMatchObject(
       { mode: { kind: "bot", scope: "workspace" } },
@@ -595,12 +516,11 @@ describe("the mode", () => {
       },
       "PATCH",
     );
-    tracked.mockClear();
+
     call.mockRejectedValueOnce(new ApiError("permission denied", 403));
     await expect(updateSlackBotScope("ws", "sources")).rejects.toThrow(
       "permission denied",
     );
-    expect(tracked).not.toHaveBeenCalled();
   });
 });
 
@@ -620,7 +540,6 @@ describe("linking", () => {
       "/v1/workspaces/ws/foundry/slack/links:preview",
       { token: "hx_sl_t" },
     );
-    expect(tracked).not.toHaveBeenCalled();
   });
   it("reports a preview's refusal, and an expired link", async () => {
     call.mockResolvedValueOnce({
@@ -629,24 +548,14 @@ describe("linking", () => {
       refusal: "FOUNDRY_SLACK_LINK_REFUSAL_EMAIL_MISMATCH",
     });
     await previewSlackLink("ws", "hx_sl_t");
-    expect(tracked).toHaveBeenLastCalledWith("slack_link_refused", {
-      reason: "email_mismatch",
-    });
     call.mockResolvedValueOnce({ matchesYou: false });
     await previewSlackLink("ws", "hx_sl_t");
-    expect(tracked).toHaveBeenLastCalledWith("slack_link_refused", {
-      reason: "error",
-    });
     call.mockRejectedValueOnce(refusal("FOUNDRY_SLACK_LINK_EXPIRED"));
     await expect(previewSlackLink("ws", "hx_sl_t")).rejects.toThrow();
-    expect(tracked).toHaveBeenLastCalledWith("slack_link_refused", {
-      reason: "expired",
-    });
-    tracked.mockClear();
+
     // Any other failure isn't a refusal of the link.
     call.mockRejectedValueOnce(new ApiError("down", 503));
     await expect(previewSlackLink("ws", "hx_sl_t")).rejects.toThrow("down");
-    expect(tracked).not.toHaveBeenCalled();
   });
   it("links, reporting it once accepted", async () => {
     call.mockResolvedValueOnce({ link: { slackUserId: "U0ADA" } });
@@ -656,7 +565,6 @@ describe("linking", () => {
     expect(call).toHaveBeenCalledWith("/v1/workspaces/ws/foundry/slack/links", {
       token: "hx_sl_t",
     });
-    expect(tracked).toHaveBeenCalledWith("slack_linked");
     call.mockResolvedValueOnce({});
     await expect(createSlackLink("ws", "hx_sl_t")).resolves.toEqual({});
   });
@@ -667,10 +575,6 @@ describe("linking", () => {
       }),
     );
     await expect(createSlackLink("ws", "hx_sl_t")).rejects.toThrow();
-    expect(tracked).toHaveBeenCalledWith("slack_link_refused", {
-      reason: "email_unconfirmed",
-    });
-    expect(tracked).not.toHaveBeenCalledWith("slack_linked");
   });
   it("unlinks a Slack user by id", async () => {
     call.mockResolvedValueOnce(undefined);

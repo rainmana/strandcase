@@ -1,3 +1,4 @@
+// Modified by the Strandcase project to remove product telemetry.
 mod support;
 
 use support::CliFixture;
@@ -67,7 +68,6 @@ fn every_retained_command_renders_help() {
         &["skills", "install", "--help"],
         &["skills", "update", "--help"],
         &["skills", "list", "--help"],
-        &["metrics", "status", "--help"],
         &["update", "--help"],
         &["feedback", "--help"],
     ];
@@ -85,9 +85,10 @@ fn every_retained_command_renders_help() {
 }
 
 #[test]
-fn obsolete_cloud_commands_and_auth_paths_are_absent() {
+fn removed_commands_and_auth_paths_are_absent() {
     let fixture = CliFixture::new();
     for args in [
+        &["metrics", "full"][..],
         &["push"][..],
         &["sync"][..],
         &["auth", "create-key"][..],

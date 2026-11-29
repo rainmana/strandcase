@@ -1,0 +1,274 @@
+# Changes to the upstream projects
+
+Strandcase contributors modified Helix Foundry and HelixDB for local installation. The imports retain their upstream histories, licenses, copyright notices and bundled asset notices.
+
+| Imported project | Source revision |
+| --- | --- |
+| Helix Foundry | [17144c453f39d2ad3bace1f499543dda01791dfa](https://github.com/HelixDB/helix-foundry/tree/17144c453f39d2ad3bace1f499543dda01791dfa) |
+| HelixDB | [76904050cc5d8ef925e182e518bc01c30208628f](https://github.com/HelixDB/helix-db/tree/76904050cc5d8ef925e182e518bc01c30208628f) |
+
+Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. The reference Compose configuration disables upstream image reporting. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
+
+HelixDB changes remove the metrics crate, the CLI exporter and query reporting. The server’s loopback HTTP interface checks request authorities and browser origins. CLI documentation and tests describe these changes.
+
+## Generated files and dependency metadata
+
+Strandcase modified the following files. This notice also identifies the modifications to formats that carry generated content or require an exact machine-readable representation.
+
+| File | Modification by Strandcase contributors |
+| --- | --- |
+| [Foundry package manifest](upstream/foundry/package.json) | Removed the product tracking SDK and registered the pinned Next.js patch. |
+| [Foundry dependency lock](upstream/foundry/pnpm-lock.yaml) | Removed the tracking SDK and locked the replacement framework dependency using its patch hash. |
+| [Foundry MCP Apps view](upstream/foundry/backend/integration/apps/answer.html) | Regenerated the embedded HTML, script and style from the modified frontend. Its byte-for-byte reproduction is covered by the MCP Apps test. |
+| [HelixDB workspace lock](upstream/helix-db/Cargo.lock) | Recorded the modified workspace dependency graph. |
+| [HelixDB database fuzz lock](upstream/helix-db/crates/db/fuzz/Cargo.lock) | Updated the fuzz workspace’s locked database dependencies. |
+| [HelixDB testkit fuzz lock](upstream/helix-db/crates/db-testkit/fuzz/Cargo.lock) | Updated the testkit fuzz workspace’s locked dependencies. |
+
+## File inventory
+
+The paths below are relative to each imported tree. They describe the changes since the original integration commit `67958e493`. New components outside the imported trees are described in the project [README](README.md).
+
+### Helix Foundry
+
+<details>
+<summary>Modified · 105 files</summary>
+
+```text
+AGENTS.md
+Dockerfile
+README.md
+backend/integration/apps/answer.html
+local/.env.example
+local/README.md
+local/compose.yaml
+next.config.ts
+package.json
+playwright.config.ts
+pnpm-lock.yaml
+src/app/(app)/layout.tsx
+src/app/(app)/page.tsx
+src/server/agent-context.ts
+src/server/password.ts
+src/shared/github-star.ts
+src/shared/wfe.ts
+src/web/api.ts
+src/web/areas/agent/dock.tsx
+src/web/areas/agent/queries.ts
+src/web/areas/agent/runtime-settings.tsx
+src/web/areas/automations/impact.tsx
+src/web/areas/automations/queries.ts
+src/web/areas/automations/review.tsx
+src/web/areas/dashboards/index.tsx
+src/web/areas/dashboards/library.tsx
+src/web/areas/dashboards/pin-visual.tsx
+src/web/areas/dashboards/publish.tsx
+src/web/areas/dashboards/queries.ts
+src/web/areas/dashboards/sidebar.tsx
+src/web/areas/data/connect-callback.tsx
+src/web/areas/data/connection-form.tsx
+src/web/areas/data/connection.tsx
+src/web/areas/data/data-api.ts
+src/web/areas/data/event-source-form.tsx
+src/web/areas/data/event-source-page.tsx
+src/web/areas/data/github-install-step.tsx
+src/web/areas/data/request-connector.tsx
+src/web/areas/data/sign-in.tsx
+src/web/areas/data/sign-ins.ts
+src/web/areas/data/slack-status.tsx
+src/web/areas/data/tree.tsx
+src/web/areas/documents/documents-api.ts
+src/web/areas/documents/sets.tsx
+src/web/areas/documents/uploads.tsx
+src/web/areas/explore/explorer/DatabaseExplorer.tsx
+src/web/areas/ontology/ask-start.tsx
+src/web/areas/ontology/ask.tsx
+src/web/areas/ontology/founder-suggestions.tsx
+src/web/areas/ontology/generate-parts.tsx
+src/web/areas/ontology/new-ontology.tsx
+src/web/areas/ontology/onboarding-prompt.ts
+src/web/areas/ontology/queries.ts
+src/web/areas/ontology/sample-ask.tsx
+src/web/areas/ontology/sample-tour.tsx
+src/web/areas/ontology/sample.ts
+src/web/areas/reviews/api.ts
+src/web/areas/reviews/nudge.tsx
+src/web/areas/reviews/walkthrough.tsx
+src/web/areas/workflows/index.tsx
+src/web/areas/workspace/ai.tsx
+src/web/areas/workspace/billing.tsx
+src/web/areas/workspace/enrichment.tsx
+src/web/areas/workspace/members.tsx
+src/web/areas/workspace/partner-apps-api.ts
+src/web/areas/workspace/partner-apps-model.ts
+src/web/areas/workspace/partner-apps-tab.tsx
+src/web/areas/workspace/partner-authorize.tsx
+src/web/areas/workspace/plan.ts
+src/web/areas/workspace/pro-gate.tsx
+src/web/areas/workspace/relay-api.ts
+src/web/areas/workspace/slack-api.ts
+src/web/areas/workspace/slack-installed.tsx
+src/web/areas/workspace/slack-local.tsx
+src/web/areas/workspace/slack.tsx
+src/web/areas/workspace/switcher.tsx
+src/web/main.tsx
+src/web/password.tsx
+src/web/shell/CommandPalette.tsx
+src/web/shell/ErrorBoundary.tsx
+src/web/shell/Shell.tsx
+src/web/shell/Sidebar.tsx
+src/web/shell/context.ts
+src/web/shell/feedback.tsx
+src/web/shell/shell.css
+src/web/sign-in.tsx
+src/web/workspaces.ts
+tests/e2e/analytics.spec.ts
+tests/e2e/auth.spec.ts
+tests/e2e/local/local.spec.ts
+tests/e2e/root.spec.ts
+tests/stack/compose.yaml
+tests/unit/agent-context.test.ts
+tests/unit/api.test.ts
+tests/unit/data-api.test.ts
+tests/unit/local-compose.test.ts
+tests/unit/next-config.test.ts
+tests/unit/ontology-onboarding-prompt.test.ts
+tests/unit/partner-apps-api.test.ts
+tests/unit/partner-apps-model.test.ts
+tests/unit/relay-api.test.ts
+tests/unit/sample.test.ts
+tests/unit/sign-ins.test.ts
+tests/unit/slack-api.test.ts
+tests/unit/workspaces.test.ts
+```
+
+</details>
+
+<details>
+<summary>Added · 2 files</summary>
+
+```text
+patches/next@16.3.8.patch
+tests/unit/framework-privacy.test.ts
+```
+
+</details>
+
+<details>
+<summary>Removed · 19 files</summary>
+
+```text
+src/app/github-star/route.ts
+src/app/telemetry/route.ts
+src/proxy.ts
+src/server/github-star.ts
+src/server/telemetry.ts
+src/shared/usage.ts
+src/web/analytics.ts
+src/web/first-touch.ts
+src/web/local-usage.ts
+src/web/shell/star-prompt.tsx
+src/web/telemetry.tsx
+tests/e2e/star-prompt.spec.ts
+tests/unit/analytics-events.test.ts
+tests/unit/analytics.test.ts
+tests/unit/first-touch.test.ts
+tests/unit/github-star.test.ts
+tests/unit/proxy.test.ts
+tests/unit/telemetry-route.test.ts
+tests/unit/usage.test.ts
+```
+
+</details>
+
+### HelixDB
+
+<details>
+<summary>Modified · 53 files</summary>
+
+```text
+.github/workflows/cli-tests.yml
+.github/workflows/rust-ci.yml
+CONTRIBUTORS.md
+Cargo.lock
+Cargo.toml
+crates/cli/CLAUDE.md
+crates/cli/Cargo.toml
+crates/cli/TESTING.md
+crates/cli/src/commands/auth.rs
+crates/cli/src/commands/chef.rs
+crates/cli/src/commands/mod.rs
+crates/cli/src/lib.rs
+crates/cli/src/local_runtime.rs
+crates/cli/src/main.rs
+crates/cli/src/paths.rs
+crates/cli/tests/command_surface.rs
+crates/cli/tests/e2e_cli.rs
+crates/cli/tests/support/mod.rs
+crates/db-testkit/fuzz/Cargo.lock
+crates/db/Cargo.toml
+crates/db/examples/cypher_scaling.rs
+crates/db/examples/storage_size.rs
+crates/db/fuzz/Cargo.lock
+crates/db/src/config/db.rs
+crates/db/src/config/mod.rs
+crates/db/src/cypher/explain.rs
+crates/db/src/cypher/tests/admission.rs
+crates/db/src/cypher/tests/compiled.rs
+crates/db/src/cypher/tests/parameters.rs
+crates/db/src/lib.rs
+crates/db/src/migrations/datetime_strings.rs
+crates/db/src/query_service.rs
+crates/db/tests/cypher/sql.rs
+crates/server/Cargo.toml
+crates/server/src/benchmark.rs
+crates/server/src/cypher_tests.rs
+crates/server/src/diagnostics/tests.rs
+crates/server/src/fenced_writer_tests.rs
+crates/server/src/grpc.rs
+crates/server/src/http.rs
+crates/server/src/lib.rs
+crates/server/src/server_timing_tests.rs
+crates/server/src/state.rs
+crates/server/src/tests.rs
+crates/server/src/transport_contracts.rs
+docs/cli/command-reference.mdx
+docs/cli/command-reference/feedback.mdx
+docs/cli/command-reference/metrics.mdx
+docs/cli/configuration.mdx
+docs/codebase-map.md
+docs/database/helix-db/start-here/local-development/embedded-database.mdx
+docs/database/helix-db/start-here/local-development/local-server.mdx
+tools/opencypher-tck/src/runner.rs
+```
+
+</details>
+
+<details>
+<summary>Added · 1 file</summary>
+
+```text
+crates/server/src/http/local_authority.rs
+```
+
+</details>
+
+<details>
+<summary>Removed · 13 files</summary>
+
+```text
+.cargo/config.toml
+crates/cli/Cargo.lock
+crates/cli/src/commands/metrics.rs
+crates/metrics/Cargo.toml
+crates/metrics/README.md
+crates/metrics/src/attribution.rs
+crates/metrics/src/cli/config.rs
+crates/metrics/src/cli/mod.rs
+crates/metrics/src/cli/spool.rs
+crates/metrics/src/lib.rs
+crates/metrics/src/query.rs
+crates/metrics/src/query/transport.rs
+crates/metrics/src/telemetry.rs
+```
+
+</details>

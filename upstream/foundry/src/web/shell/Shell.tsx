@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import {
   Suspense,
   lazy,
@@ -11,7 +12,7 @@ import {
 import { Link, useLocation } from "react-router-dom";
 import { Bot, Menu, Search } from "lucide-react";
 import { FOUNDER } from "../../shared/deployment";
-import { trackEvent } from "../analytics";
+
 import {
   Dialog,
   PageVisitContext,
@@ -26,7 +27,6 @@ import { ChromeBoundary } from "./ErrorBoundary";
 import {
   PanelSlotContext,
   ShellContext,
-  type AssistantFrom,
   type DockSeed,
   type PanelSlot,
 } from "./context";
@@ -235,29 +235,22 @@ export function Shell({
   useEffect(() => {
     if (!dockOpen) setDockSeed(null);
   }, [dockOpen]);
-  const opening = useCallback(
-    (from: AssistantFrom) => {
-      if (dockOpen) return;
-      trackEvent("agent_dock_opened", { from });
-      dockOpener.current =
-        document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-    },
-    [dockOpen],
-  );
-  const toggleDock = useCallback(
-    (from: AssistantFrom) => {
-      opening(from);
-      setDockSeed(null);
-      if (dockDrawer) setDockDrawerOpen((o) => !o);
-      else setDockStored((s) => (s === "open" ? "" : "open"));
-    },
-    [opening, dockDrawer, setDockStored],
-  );
+  const opening = useCallback(() => {
+    if (dockOpen) return;
+    dockOpener.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+  }, [dockOpen]);
+  const toggleDock = useCallback(() => {
+    opening();
+    setDockSeed(null);
+    if (dockDrawer) setDockDrawerOpen((o) => !o);
+    else setDockStored((s) => (s === "open" ? "" : "open"));
+  }, [opening, dockDrawer, setDockStored]);
   const composeDock = useCallback(
-    (text: string, from: AssistantFrom) => {
-      opening(from);
+    (text: string) => {
+      opening();
       setDockSeed((s) => ({ text, n: (s?.n ?? 0) + 1 }));
       if (dockDrawer) setDockDrawerOpen(true);
       else setDockStored("open");
@@ -269,7 +262,7 @@ export function Shell({
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
         e.preventDefault();
-        toggleDock("shortcut");
+        toggleDock();
       }
     };
     window.addEventListener("keydown", key);
@@ -394,7 +387,7 @@ export function Shell({
                     className="hf-btn hf-btn--ghost hf-btn--md hf-btn--icon"
                     aria-label="Founder"
                     aria-pressed={dockOpen}
-                    onClick={() => toggleDock("button")}
+                    onClick={() => toggleDock()}
                   >
                     <Bot size={17} aria-hidden />
                   </button>

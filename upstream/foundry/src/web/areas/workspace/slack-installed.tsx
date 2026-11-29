@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -17,11 +18,9 @@ import { useWorkspace } from "../../ui";
 import {
   cancelSlackInstall,
   finishSlackInstall,
-  installFailed,
   installReturnTo,
   slackKey,
   slackReturnCopy,
-  slackReturnFailure,
 } from "./slack-api";
 import { clearSlackReturn, readSlackReturn } from "./slack-return";
 
@@ -92,7 +91,6 @@ export function SlackInstalledPage() {
     // Spent either way: a reload says there is nothing to finish.
     clearSlackReturn(tabStorage());
     if (kept.kind === "install_error") {
-      installFailed(slackReturnFailure(kept.error));
       if (!kept.state) return;
       const copy = slackReturnCopy(kept.error);
       void cancelSlackInstall(kept.error, kept.state).then((returnTo) => {

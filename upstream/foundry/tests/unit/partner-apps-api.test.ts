@@ -1,6 +1,7 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "@/web/api";
-import { trackEvent } from "@/web/analytics";
 import {
   approve,
   authorizationQuery,
@@ -16,13 +17,10 @@ vi.mock("@/web/api", async (actual) => ({
   ...(await actual<typeof import("@/web/api")>()),
   api: vi.fn(),
 }));
-vi.mock("@/web/analytics", () => ({ trackEvent: vi.fn() }));
-const call = vi.mocked(api),
-  tracked = vi.mocked(trackEvent);
+const call = vi.mocked(api);
 
 beforeEach(() => {
   call.mockReset();
-  tracked.mockClear();
 });
 
 const request = {
@@ -72,22 +70,18 @@ describe("approving", () => {
       "/v1/workspaces/ws%201/partner-apps/authorization:approve",
       body,
     );
-    expect(tracked).not.toHaveBeenCalled();
     call.mockResolvedValue({});
     expect(await approve("ws", body)).toBe("");
   });
-  it("reports a refusal in a word, then throws it", async () => {
-    for (const [error, reason] of [
-      [new ApiError("deleted", 404), "refused"],
-      [new ApiError("slow", 429), "rate_limit"],
-      [new ApiError("down", 503), "error"],
-      [new TypeError("Failed to fetch"), "error"],
-    ] as const) {
+  it("preserves approval errors", async () => {
+    for (const error of [
+      new ApiError("deleted", 404),
+      new ApiError("slow", 429),
+      new ApiError("down", 503),
+      new TypeError("Failed to fetch"),
+    ]) {
       call.mockRejectedValueOnce(error);
       await expect(approve("ws", body)).rejects.toBe(error);
-      expect(tracked).toHaveBeenLastCalledWith("partner_app_approve_refused", {
-        reason,
-      });
     }
   });
 });

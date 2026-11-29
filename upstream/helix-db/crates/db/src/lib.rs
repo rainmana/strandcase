@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 #![recursion_limit = "256"]
 // Tests and the test, soak and bench-only features seed fixtures and inject
 // corrupt rows with the backend's raw puts. Shipped builds stage every put
@@ -115,8 +116,6 @@ use error::{HelixDbError, Result};
 use execution::interpreter::{ExecutionResult, Interpreter};
 use futures::{stream, StreamExt};
 use helix_ast::query::QueryRequest;
-use helix_metrics::query::transport::OssQueryMetrics;
-use helix_metrics::telemetry;
 use helix_planner::{
     catalog::IndexCatalogSnapshot,
     context::{ParamBindings, PlannerContext},
@@ -482,69 +481,6 @@ pub enum ObjectStorageBucket {
 }
 
 impl HelixDbSource {
-    /// Telemetry deployment ID derived from this source's storage.
-    ///
-    /// Only AWS S3, GCS and Azure storage have one: their bucket and storage
-    /// account names are globally unique, while memory, disk and custom S3
-    /// endpoints reuse the same names across unrelated users. Buckets with the
-    /// same name on different services give different IDs.
-    ///
-    /// ```
-    /// use db::{HelixDbSource, ObjectStorageBucket};
-    ///
-    /// let s3 = |endpoint: Option<&str>| HelixDbSource::ObjectStorage {
-    ///     database: "db/".to_string(),
-    ///     bucket: ObjectStorageBucket::S3 {
-    ///         name: "acme-data".to_string(),
-    ///         region: "us-east-2".to_string(),
-    ///         endpoint: endpoint.map(str::to_string),
-    ///         allow_http: false,
-    ///     },
-    /// };
-    /// assert!(s3(None).telemetry_deployment_id().is_some());
-    /// assert!(s3(Some("http://seaweedfs:8333")).telemetry_deployment_id().is_none());
-    /// let gcs = HelixDbSource::ObjectStorage {
-    ///     database: "db/".to_string(),
-    ///     bucket: ObjectStorageBucket::Gcs { name: "acme-data".to_string() },
-    /// };
-    /// assert!(gcs.telemetry_deployment_id().is_some());
-    /// assert_ne!(gcs.telemetry_deployment_id(), s3(None).telemetry_deployment_id());
-    /// let azure = HelixDbSource::ObjectStorage {
-    ///     database: "db/".to_string(),
-    ///     bucket: ObjectStorageBucket::Azure {
-    ///         account: "acme".to_string(),
-    ///         container: "acme-data".to_string(),
-    ///     },
-    /// };
-    /// assert!(azure.telemetry_deployment_id().is_some());
-    /// assert_ne!(azure.telemetry_deployment_id(), gcs.telemetry_deployment_id());
-    /// let memory = HelixDbSource::InMemory { database: "db/".to_string() };
-    /// assert!(memory.telemetry_deployment_id().is_none());
-    /// ```
-    #[must_use]
-    pub fn telemetry_deployment_id(&self) -> Option<helix_metrics::attribution::DeploymentId> {
-        match self {
-            Self::ObjectStorage { database, bucket } => match bucket {
-                ObjectStorageBucket::S3 { name, endpoint, .. } => {
-                    helix_metrics::attribution::DeploymentId::for_s3(
-                        name,
-                        database,
-                        endpoint.as_deref(),
-                    )
-                }
-                ObjectStorageBucket::Gcs { name } => Some(
-                    helix_metrics::attribution::DeploymentId::for_gcs(name, database),
-                ),
-                ObjectStorageBucket::Azure { account, container } => {
-                    Some(helix_metrics::attribution::DeploymentId::for_azure(
-                        account, container, database,
-                    ))
-                }
-            },
-            Self::InMemory { .. } | Self::InMemoryToken { .. } | Self::Disk { .. } => None,
-        }
-    }
-
     /// Build the bounded defaults used by an embedded handle for this source.
     ///
     /// Local storage uses a shorter durability cadence and smaller cache/write-buffer
@@ -1212,8 +1148,6 @@ struct HelixDBInner {
     lifecycle_test_scheduling: IndexLifecycleScheduling,
     #[cfg(feature = "index-lifecycle-testing")]
     lifecycle_metrics: Arc<index_lifecycle_testing::AutomaticLifecycleMetrics>,
-    query_metrics: RwLock<Option<OssQueryMetrics>>,
-    query_metrics_runtime: Mutex<Option<helix_metrics::query::transport::QueryMetricsRuntime>>,
     commit_completions: commit_completion::Tracker,
     close_state: Mutex<CloseState>,
     /// Index membership sets resolved from secondary indexes by any request.
@@ -1374,14 +1308,13 @@ impl HelixDB {
         object_store: Arc<dyn ObjectStore>,
         config: DbConfig,
     ) -> Result<Self> {
-        let db = Self::open_writer_inner(
+        Self::open_writer_inner(
             database.into(),
             object_store,
             GcBoundaryFiles::AsConfigured,
             config,
         )
-        .await?;
-        Ok(db.with_embedded_query_metrics(None).await)
+        .await
     }
 
     /// Opens one parity-harness process over a caller-provided store, with
@@ -1449,10 +1382,8 @@ impl HelixDB {
     /// # });
     /// ```
     pub async fn open_with_config(source: HelixDbSource, config: DbConfig) -> Result<Self> {
-        let deployment_id = source.telemetry_deployment_id();
         let (path, object_store, gc_boundary_files) = source.into_parts()?;
-        let db = Self::open_writer_inner(path, object_store, gc_boundary_files, config).await?;
-        Ok(db.with_embedded_query_metrics(deployment_id).await)
+        Self::open_writer_inner(path, object_store, gc_boundary_files, config).await
     }
 
     /// Opens a managed writer using one exact monotonic SlateDB fencing epoch.
@@ -1483,10 +1414,7 @@ impl HelixDB {
         .await
     }
 
-    /// Opens a database for a transport server that owns its metrics recorder.
-    ///
-    /// Unlike [`Self::open_with_config`], no embedded query-metrics recorder is
-    /// attached; `config` selects the server's cache tiers.
+    /// Opens a writer using the server’s cache configuration.
     ///
     /// # Examples
     ///
@@ -1507,8 +1435,7 @@ impl HelixDB {
     /// ```
     #[doc(hidden)]
     pub async fn open_for_server(source: HelixDbSource, config: DbConfig) -> Result<Self> {
-        let (path, object_store, gc_boundary_files) = source.into_parts()?;
-        Self::open_writer_inner(path, object_store, gc_boundary_files, config).await
+        Self::open_with_config(source, config).await
     }
 
     #[cfg(test)]
@@ -1888,19 +1815,12 @@ impl HelixDB {
 
     /// Open a read-only database handle with explicit tuning config.
     pub async fn open_reader_with_config(source: HelixDbSource, config: DbConfig) -> Result<Self> {
-        let deployment_id = source.telemetry_deployment_id();
         // A reader runs no garbage collector.
         let (path, object_store, _) = source.into_parts()?;
-        let db = Self::open_reader_inner(path, object_store, config).await?;
-        Ok(db.with_embedded_query_metrics(deployment_id).await)
+        Self::open_reader_inner(path, object_store, config).await
     }
 
-    /// Opens a read-only handle for a transport server that owns its metrics
-    /// recorder.
-    ///
-    /// Unlike [`Self::open_reader_with_config`], no embedded query-metrics
-    /// recorder is attached, so the server's queries are not also reported
-    /// under the embedded source; `config` selects the server's cache tiers.
+    /// Opens a reader using the server’s cache configuration.
     ///
     /// # Examples
     ///
@@ -1926,9 +1846,7 @@ impl HelixDB {
     /// ```
     #[doc(hidden)]
     pub async fn open_reader_for_server(source: HelixDbSource, config: DbConfig) -> Result<Self> {
-        // A reader runs no garbage collector.
-        let (path, object_store, _) = source.into_parts()?;
-        Self::open_reader_inner(path, object_store, config).await
+        Self::open_reader_with_config(source, config).await
     }
 
     /// Opens a read-only handle over a caller-provided object store.
@@ -1936,8 +1854,7 @@ impl HelixDB {
         database: impl Into<String>,
         object_store: Arc<dyn ObjectStore>,
     ) -> Result<Self> {
-        let db = Self::open_reader_inner(database.into(), object_store, DbConfig::new()).await?;
-        Ok(db.with_embedded_query_metrics(None).await)
+        Self::open_reader_inner(database.into(), object_store, DbConfig::new()).await
     }
 
     /// Opens a configured read-only handle over a caller-provided object store.
@@ -1946,8 +1863,7 @@ impl HelixDB {
         object_store: Arc<dyn ObjectStore>,
         config: DbConfig,
     ) -> Result<Self> {
-        let db = Self::open_reader_inner(database.into(), object_store, config).await?;
-        Ok(db.with_embedded_query_metrics(None).await)
+        Self::open_reader_inner(database.into(), object_store, config).await
     }
 
     #[cfg(test)]
@@ -2350,8 +2266,6 @@ impl HelixDB {
                 lifecycle_test_scheduling: index_scheduling,
                 #[cfg(feature = "index-lifecycle-testing")]
                 lifecycle_metrics,
-                query_metrics: RwLock::new(None),
-                query_metrics_runtime: Mutex::new(None),
                 commit_completions: commit_completion::Tracker::default(),
                 close_state: Mutex::new(CloseState::Open),
                 #[cfg(test)]
@@ -3663,17 +3577,7 @@ impl HelixDB {
 
     /// Execute an SDK-built query request.
     pub async fn query(&self, request: QueryRequest) -> Result<JsonValue> {
-        let query_metrics = self.embedded_query_metrics();
-        query_service::execute_query_on_observed::<JsonValue>(
-            self,
-            request,
-            query_service::QueryMode::Execute,
-            Default::default(),
-            query_metrics.as_ref(),
-        )
-        .await
-        .map(query_service::QueryResponse::into_value)
-        .map_err(HelixDbError::from)
+        self.query_scoped(request, DataScope::LegacyUnscoped).await
     }
 
     /// Execute an SDK-built query request in a request storage namespace.
@@ -3682,14 +3586,11 @@ impl HelixDB {
         request: QueryRequest,
         tenant_scope: DataScope,
     ) -> Result<JsonValue> {
-        let query_metrics = self.embedded_query_metrics();
-        query_service::execute_query_on_scoped_observed::<JsonValue>(
+        query_service::execute_query_on_scoped_controlled::<JsonValue>(
             self,
             request,
             query_service::QueryMode::Execute,
             tenant_scope,
-            Default::default(),
-            query_metrics.as_ref(),
             execution_control::ExecutionControl::unlimited(),
         )
         .await
@@ -3711,14 +3612,11 @@ impl HelixDB {
     ) -> Result<Vec<u8>> {
         let request = QueryRequest::from_json_slice(request_json)
             .map_err(|error| HelixDbError::InvalidQueryJson(error.to_string()))?;
-        let query_metrics = self.embedded_query_metrics();
-        query_service::execute_query_on_scoped_observed::<Vec<u8>>(
+        query_service::execute_query_on_scoped_controlled::<Vec<u8>>(
             self,
             request,
             query_service::QueryMode::Execute,
             tenant_scope,
-            Default::default(),
-            query_metrics.as_ref(),
             execution_control::ExecutionControl::unlimited(),
         )
         .await
@@ -3779,14 +3677,6 @@ impl HelixDB {
             // request was dropped. Finish them before closing shared resources.
             self.inner.commit_completions.seal_and_wait().await;
             let _secondary_step = self.inner.secondary_lifecycle_step.lock().await;
-            self.inner
-                .query_metrics
-                .write()
-                .expect("query metrics lock is not poisoned")
-                .take();
-            if let Some(runtime) = self.inner.query_metrics_runtime.lock().await.take() {
-                runtime.shutdown().await;
-            }
             self.stop_background_tasks().await;
             if let Some(cache) = &self.inner.caches.fts {
                 cache.close().await;
@@ -3820,55 +3710,6 @@ impl HelixDB {
             let _ = waiter.send(());
         }
         result
-    }
-
-    /// Starts embedded query telemetry. `deployment_id` is derived from the
-    /// opened storage; caller-provided object stores have none.
-    async fn with_embedded_query_metrics(
-        self,
-        deployment_id: Option<helix_metrics::attribution::DeploymentId>,
-    ) -> Self {
-        if cfg!(test)
-            || self.inner.config.db().query_telemetry() == config::QueryTelemetry::Disabled
-        {
-            return self;
-        }
-        match helix_metrics::query::transport::start_oss_from_env(
-            telemetry::Source::Embedded,
-            env!("CARGO_PKG_VERSION"),
-            deployment_id,
-        ) {
-            Ok(Some(started)) => {
-                *self
-                    .inner
-                    .query_metrics
-                    .write()
-                    .expect("query metrics lock is not poisoned") = Some(started.recorder);
-                *self.inner.query_metrics_runtime.lock().await = Some(started.runtime);
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, "embedded query metrics are disabled");
-            }
-        }
-        self
-    }
-
-    fn embedded_query_metrics(&self) -> Option<OssQueryMetrics> {
-        self.inner
-            .query_metrics
-            .read()
-            .expect("query metrics lock is not poisoned")
-            .clone()
-    }
-
-    #[cfg(test)]
-    fn set_embedded_query_metrics_for_tests(&self, query_metrics: OssQueryMetrics) {
-        *self
-            .inner
-            .query_metrics
-            .write()
-            .expect("query metrics lock is not poisoned") = Some(query_metrics);
     }
 
     /// Refresh descriptor-bound vector caches from canonical Active generations.
@@ -5853,43 +5694,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn embedded_query_entrypoints_emit_exactly_once() {
-        use helix_metrics::query::{transport, InstallationId, OssIdentity};
-        use helix_metrics::telemetry;
-
+    async fn embedded_query_entrypoints_agree() {
         let db = HelixDB::open(HelixDbSource::InMemory {
-            database: "embedded-query-metrics".to_owned(),
+            database: "embedded-entrypoints".to_owned(),
         })
         .await
         .expect("open database");
-        let identity = OssIdentity::new(InstallationId::now(), None);
-        let started = transport::start(
-            telemetry::Source::Embedded,
-            "test",
-            &identity,
-            "http://127.0.0.1:9",
-        )
-        .expect("test metrics config");
-        let recorder = started.recorder.clone();
-        db.set_embedded_query_metrics_for_tests(recorder.clone());
-
         let request = QueryRequest::read(
             read_batch()
                 .var_as("count", g().n(NodeRef::id(999)).count())
                 .returning(["count"]),
         );
-        db.query(request.clone()).await.expect("query");
-        db.query_scoped(request.clone(), DataScope::LegacyUnscoped)
-            .await
-            .expect("scoped query");
+        let expected = db.query(request.clone()).await.expect("query");
+        assert_eq!(
+            db.query_scoped(request.clone(), DataScope::LegacyUnscoped)
+                .await
+                .expect("scoped query"),
+            expected
+        );
         let encoded = simd_json::to_vec(&request).expect("encode request");
-        db.query_json(&encoded).await.expect("JSON query");
-        db.query_json_scoped(&encoded, DataScope::LegacyUnscoped)
-            .await
-            .expect("scoped JSON query");
-
-        assert_eq!(recorder.counters().emitted_events, 4);
-        drop(started.runtime);
+        let json = db.query_json(&encoded).await.expect("JSON query");
+        assert_eq!(
+            serde_json::from_slice::<JsonValue>(&json).unwrap(),
+            expected
+        );
+        assert_eq!(
+            db.query_json_scoped(&encoded, DataScope::LegacyUnscoped)
+                .await
+                .expect("scoped JSON query"),
+            json
+        );
         db.close().await.expect("close database");
     }
 

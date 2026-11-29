@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Reusable server runtime for HelixDB transports.
 
 #![recursion_limit = "256"]
@@ -18,7 +19,6 @@ use std::future::Future;
 use std::sync::Arc;
 
 use db::HelixDB;
-use helix_metrics::{query, telemetry};
 use state::ServerState;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -30,20 +30,6 @@ pub type ServerResult<T> = Result<T, Box<dyn Error + Send + Sync + 'static>>;
 
 /// Maximum encoded query body accepted by either public transport.
 pub const MAX_QUERY_BODY_BYTES: usize = 16 * 1024 * 1024;
-pub(crate) const TENANT_ID_HEADER_NAME: &str = "x-helix-tenant-id";
-
-/// Telemetry context of one request, from its tenant and `User-Agent`
-/// headers. A malformed header is left out rather than failing the query.
-pub(crate) fn query_metrics_context(
-    tenant_id: Option<&str>,
-    user_agent: Option<&str>,
-) -> query::RequestContext {
-    query::RequestContext {
-        tenant_id: tenant_id.and_then(|value| query::TenantId::new(value).ok()),
-        user_agent: user_agent.and_then(query::UserAgent::from_header),
-    }
-}
-
 /// Initialize tracing from `RUST_LOG`, falling back to server defaults.
 pub fn init_tracing_from_env() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -277,8 +263,7 @@ async fn run_open_database_until_shutdown(
     shutdown: impl Future<Output = ServerResult<()>> + Send + 'static,
 ) -> ServerResult<()> {
     let ServerDatabase { db, cache_lock } = database;
-    let (query_metrics, query_metrics_runtime) = server_query_metrics(&config);
-    let state = ServerState::new(Arc::clone(&db), query_metrics, config.storage.clone());
+    let state = ServerState::new(Arc::clone(&db), config.storage.clone());
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
     let http_config = config.clone();
@@ -300,9 +285,6 @@ async fn run_open_database_until_shutdown(
     });
 
     supervise_transports_and_close(shutdown_tx, http_task, grpc_task, shutdown, async move {
-        if let Some(runtime) = query_metrics_runtime {
-            runtime.shutdown().await;
-        }
         let closed = db
             .close()
             .await
@@ -397,47 +379,6 @@ where
             tracing::error!(%close_error, "database close also failed after transport shutdown");
             Err(error)
         }
-    }
-}
-
-fn server_query_metrics(
-    config: &ServerConfig,
-) -> (
-    Option<helix_metrics::query::transport::OssQueryMetrics>,
-    Option<helix_metrics::query::transport::QueryMetricsRuntime>,
-) {
-    match helix_metrics::query::transport::start_oss_from_env(
-        telemetry::Source::Server,
-        &telemetry_version(env!("CARGO_PKG_VERSION"), option_env!("HELIX_BUILD_COMMIT")),
-        config.db_source().telemetry_deployment_id(),
-    ) {
-        Ok(Some(started)) => (Some(started.recorder), Some(started.runtime)),
-        Ok(None) => (None, None),
-        Err(error) => {
-            tracing::warn!(%error, "server query metrics are disabled");
-            (None, None)
-        }
-    }
-}
-
-/// Version the server reports in telemetry: the crate version, plus the
-/// commit the image was built from. Release tags are applied to an image
-/// after it is built, so the commit is what identifies a release.
-///
-/// ```
-/// assert_eq!(server::telemetry_version("0.1.0", None), "0.1.0");
-/// assert_eq!(server::telemetry_version("0.1.0", Some("")), "0.1.0");
-/// assert_eq!(
-///     server::telemetry_version("0.1.0", Some("b524727a2c1f8f0e9d1d1f0b0d6c2e3a4b5c6d7e")),
-///     "0.1.0+b524727a2c1f",
-/// );
-/// ```
-#[doc(hidden)]
-#[must_use]
-pub fn telemetry_version(version: &str, build_commit: Option<&str>) -> String {
-    match build_commit.filter(|commit| !commit.is_empty()) {
-        Some(commit) => format!("{version}+{}", commit.get(..12).unwrap_or(commit)),
-        None => version.to_owned(),
     }
 }
 

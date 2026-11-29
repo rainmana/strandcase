@@ -1,11 +1,10 @@
+// Modified by the Strandcase project to remove product telemetry.
 use crate::cloud::model::{Named as _, Workspace};
 use crate::errors::CliError;
 use crate::output::{self, table, Step};
 use crate::{
     cloud::{CloudClient, HttpError, SessionCredentials},
-    host_actions,
-    metrics_sender::{load_metrics_config, save_metrics_config},
-    prompts, AuthAction, LoginAction,
+    host_actions, prompts, AuthAction, LoginAction,
 };
 use eyre::{eyre, Result, WrapErr as _};
 use reqwest::StatusCode;
@@ -212,9 +211,6 @@ async fn login(action: Option<LoginAction>) -> Result<()> {
     let credentials = authenticate(&client, method, &mut TerminalHost).await?;
     client.store_session(&credentials)?;
 
-    let mut metrics = load_metrics_config()?;
-    metrics.user_id = None;
-    save_metrics_config(&metrics)?;
     output::remark(&format!(
         "Session stored at {}",
         client.credentials_path().display()

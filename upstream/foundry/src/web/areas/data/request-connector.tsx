@@ -1,7 +1,8 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState } from "react";
 import { useLocation } from "react-router-dom";
 import { LOCAL } from "../../../shared/deployment";
-import { trackEvent } from "../../analytics";
+
 import {
   MAX_FEEDBACK_BYTES,
   connectorRequestMessage,
@@ -55,7 +56,6 @@ export function RequestConnectorForm({
             },
             `Connector request: ${name.trim()}`,
           );
-          trackEvent("connector_requested");
           if (how === "sent")
             notify(`Thanks. We’ve passed on your request for ${name.trim()}`);
           onDone();

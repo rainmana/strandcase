@@ -1,3 +1,5 @@
+<!-- Modified by Strandcase to remove upstream usage reporting. -->
+
 # Codebase map and correctness boundaries
 
 This map describes the implementation in this checkout. Arrows in the package
@@ -17,7 +19,6 @@ crates are omitted. This is a package graph, not a runtime call graph.
 flowchart LR
     server["server · crates/server"] --> db["db · crates/db"]
     server --> ast["helix-ast · crates/ast"]
-    server --> metrics["helix-metrics · crates/metrics"]
     server --> cypher
     server -.-> sdk["helix-db · sdks/rust"]
     server -.-> testkit["helix-db-testkit · crates/db-testkit"]
@@ -26,7 +27,6 @@ flowchart LR
     db --> planner
     db --> cypher["helix-cypher · crates/cypher"]
     db --> semantics["helix-value-semantics · crates/value-semantics"]
-    db --> metrics
     db -.-> testkit
     planner --> ast
     planner --> semantics
@@ -40,7 +40,6 @@ flowchart LR
     ffi["helixdb-uniffi · bindings/uniffi"] --> db
     ffi --> ast
     ffi --> algorithms
-    cli["helix-cli · crates/cli"] --> metrics
     cli -.-> testkit
     testkit --> db
     testkit --> ast
@@ -245,7 +244,6 @@ submitted commit. Tests must distinguish pre-commit rollback from that boundary.
 | [UniFFI](../bindings/uniffi), [bindgen tools](../bindings/uniffi-bindgen) | Embedded native bridge and separately built generators. Generated artifacts are not core query logic. |
 | [Graph algorithms](../crates/graph-algorithms/src) | Validated immutable graph model, identities, loading, transformations and local algorithms. No database/planner dependency. |
 | [CLI](../crates/cli/src) | Commands, project/config paths, local runtime installation, host actions, cloud requests, auth, shell/query/Cypher, updates and output. |
-| [Metrics](../crates/metrics/src) | Query/transport and CLI telemetry. Separate from graph data, planner semantics and result columns. |
 | [DB testkit](../crates/db-testkit/src) | Independent model, action histories, fixtures, replay/shrinking, planner domain and lifecycle/concurrency workloads. |
 | [openCypher TCK](../tools/opencypher-tck) | Pinned corpus, scenario expansion, production execution, independent value/graph/side-effect comparison, worker isolation, reports and regression manifests. |
 | [Migration parity tool](../tools/hyperscale-migration-parity) | Separate workspace; independent migration oracles and external sorting. Requires an external source checkout, so it is not covered by the main workspace command. |

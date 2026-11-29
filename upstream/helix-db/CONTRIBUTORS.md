@@ -1,3 +1,5 @@
+<!-- Modified by Strandcase to remove upstream usage reporting. -->
+
 # Contributing to HelixDB
 
 ## Overview
@@ -84,7 +86,6 @@ The Cargo workspace contains the server, database engine, planner, AST, graph al
 - **CLI**: `cargo build -p helix-cli`
 - **Server**: `cargo build -p server`
 - **Database engine**: `cargo build -p db`
-- **Metrics**: `cargo build -p helix-metrics`
 - **Rust DSL SDK**: `cargo build -p helix-db` (the SDK crate in `sdks/rust`; docs at [docs.rs/helix-db](https://docs.rs/helix-db))
 
 The TypeScript SDK (`sdks/typescript`) and Go SDK (`sdks/go`) build with their own toolchains (`npm`, `go`).
@@ -179,7 +180,6 @@ crates/cli/
 - `helix prune` - Prune local containers/workspaces
 - `helix delete` - Delete an instance from `helix.toml` and local state
 - `helix skills` - Install, update, and list Helix agent skills
-- `helix metrics` - Configure metrics collection (full/basic/off/status)
 - `helix update` - Update the CLI to the latest version
 - `helix feedback` - Send feedback to the Helix team
 
@@ -206,9 +206,6 @@ Client libraries that build HelixDB queries and send them to a running instance.
 - `go/` - Go client and DSL
 - `python/` - Python client and DSL (`helix-db`, imported as `helixdb`)
 - `tests/` - Cross-SDK parity tests and metadata registration tests
-
-#### `/crates/metrics/` - Metrics
-The `helix-metrics` crate used by the CLI for telemetry collection.
 
 #### `/assets/` - Brand Assets
 Logos and images used in the README and docs.

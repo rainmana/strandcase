@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -106,11 +107,7 @@ export function ConnectGitHubPage() {
         );
       else {
         try {
-          await syncConnector(
-            install.workspaceId,
-            install.connectorId,
-            "install",
-          );
+          await syncConnector(install.workspaceId, install.connectorId);
           notify(
             "Helix Foundry is installed on GitHub. Syncing its repositories now",
           );

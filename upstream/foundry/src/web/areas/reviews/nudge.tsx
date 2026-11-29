@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 // The review nudge, at the sidebar's foot beside the job dock (lazy, in
 // ../../shell/Sidebar.tsx): tells an owner or admin, on any page, that a
 // current load has cards to decide, by the review cards index's count (the
@@ -7,11 +8,11 @@
 // load whose card in the job dock offers its Review already (a card that
 // shows a job's progress on the load offers none, so the nudge does).
 import "../ontology/ontology.css";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { ListChecks } from "lucide-react";
-import { sizeBucket, trackEvent } from "../../analytics";
+
 import { formatNumber, plural, readStorage, writeStorage } from "../../kit";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
@@ -69,7 +70,6 @@ export function ReviewNudge() {
       ),
     [state, summary, loads],
   );
-  const reported = useRef("");
   const open = shown?.open ?? 0;
   // The walk shows the count already.
   const visible =
@@ -77,14 +77,6 @@ export function ReviewNudge() {
     !grantee &&
     !!shown &&
     pathname !== paths.review(shown.ontologyId);
-  // Reported once a load, when it first shows.
-  useEffect(() => {
-    const at =
-      visible && shown ? `${shown.ontologyId}\u001f${shown.loadId}` : "";
-    if (!at || reported.current === at) return;
-    reported.current = at;
-    trackEvent("review_nudge_shown", { size_bucket: sizeBucket(open) });
-  }, [visible, shown?.ontologyId, shown?.loadId]);
   if (!visible || !shown) return null;
   const o = shown.ontologyId;
   const ontology = list.data?.ontologies?.find((x) => x.id === o);
@@ -110,15 +102,7 @@ export function ReviewNudge() {
           {ontology ? ontologyName(ontology) : "An ontology"}
         </span>
         <span className="on-card-actions">
-          <Link
-            className="on-job-card-link"
-            to={paths.review(o)}
-            onClick={() =>
-              trackEvent("review_nudge_started", {
-                size_bucket: sizeBucket(open),
-              })
-            }
-          >
+          <Link className="on-job-card-link" to={paths.review(o)}>
             Start
           </Link>
           <button

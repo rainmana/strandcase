@@ -1,3 +1,5 @@
+<!-- Modified by Strandcase contributors to reflect local privacy changes. -->
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg">
@@ -10,16 +12,16 @@
 </p>
 
 <p align="center">
-  <a href="https://foundry.helix-db.com/login?return_to=%2Fontology%2Fsample&utm_source=github&utm_medium=readme&utm_campaign=nav">Try it on Helix Cloud</a> ·
+  <a href="https://foundry.helix-db.com/login?return_to=%2Fontology%2Fsample">Try it on Helix Cloud</a> ·
   <a href="https://docs.helix-db.com/foundry">Docs</a> ·
   <a href="#run-it-on-your-computer">Run it on your computer</a> ·
   <a href="LICENSE">Apache 2.0</a>
 </p>
 
-Connect your databases, tools and documents, let an agent draft an ontology over them, and load it into [HelixDB](https://docs.helix-db.com) as one connected graph. Explore it, follow every value back to the row or quote it came from, and ask questions with cited answers. Use it hosted at [foundry.helix-db.com](https://foundry.helix-db.com/login?utm_source=github&utm_medium=readme&utm_campaign=intro), or run it on your own computer with one command.
+Connect your databases, tools and documents, let an agent draft an ontology over them, and load it into [HelixDB](https://docs.helix-db.com) as one connected graph. Explore it, follow every value back to the row or quote it came from, and ask questions with cited answers. Use it hosted at [foundry.helix-db.com](https://foundry.helix-db.com/login), or run it on your own computer with one command.
 
 <p align="center">
-  <a href="https://foundry.helix-db.com/login?return_to=%2Fontology%2Fsample&utm_source=github&utm_medium=readme&utm_campaign=button"><img src="https://img.shields.io/badge/Try_it_on_Helix_Cloud-no_install-FF5C01?style=for-the-badge" alt="Try it on Helix Cloud, no install"></a>
+  <a href="https://foundry.helix-db.com/login?return_to=%2Fontology%2Fsample"><img src="https://img.shields.io/badge/Try_it_on_Helix_Cloud-no_install-FF5C01?style=for-the-badge" alt="Try it on Helix Cloud, no install"></a>
 </p>
 
 <p align="center"><sub>Opens a sample company's data, ontology and Analyst, free. Connect your own when you're ready.</sub></p>
@@ -62,7 +64,7 @@ Approve its `git` and `docker` commands one at a time rather than all `docker` c
 
 ## Run it on your computer
 
-You need Docker with Compose v2, ports 3000 and 8333 free, and room for a few GB of images on the first start. Rather not install anything? [Helix Cloud](https://foundry.helix-db.com/login?return_to=%2Fontology%2Fsample&utm_source=github&utm_medium=readme&utm_campaign=local) runs the same build, with a sample company to try first.
+You need Docker with Compose v2, ports 3000 and 8333 free, and room for a few GB of images on the first start. Rather not install anything? [Helix Cloud](https://foundry.helix-db.com/login?return_to=%2Fontology%2Fsample) runs the same build, with a sample company to try first.
 
 ```sh
 git clone https://github.com/helixdb/helix-foundry.git
@@ -119,7 +121,7 @@ The local install is for one person on their own computer. There is no sign-in, 
 - The store listens on `127.0.0.1:8333`, for the uploads Foundry signs.
 - The first start writes the install's secrets into the `secrets` volume; nothing is printed or written to the checkout. Every credential you enter is sealed with its connector key.
 - Ollama in Docker listens on the ontology agent's loopback only, so no other container and nothing outside Docker can reach it.
-- The site and the bundled HelixDB tell Helix, anonymously, how Foundry is used, and send nothing of what Foundry holds. To turn it off, set `FOUNDRY_TELEMETRY=off` (or `DO_NOT_TRACK=1`) in `local/.env`: [Usage analytics](local/README.md#usage-analytics).
+- Strandcase removes Foundry’s browser analytics and forwarding endpoint from this source tree. The legacy Compose configuration disables reporting in the pinned upstream images.
 
 ## Documentation
 

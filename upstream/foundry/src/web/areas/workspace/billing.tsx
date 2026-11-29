@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, CreditCard, Gem, LoaderCircle, Sparkles } from "lucide-react";
@@ -12,7 +13,7 @@ import {
   cx,
   formatDate,
 } from "../../kit";
-import { trackBeforeLeaving } from "../../analytics";
+
 import { canManage, useWorkspace } from "../../ui";
 import { connectorKindsQuery } from "../data/data-api";
 import {
@@ -152,7 +153,6 @@ function UpgradeDialog({
           setPending(true);
           setError("");
           try {
-            await trackBeforeLeaving("upgrade_clicked", { tier, from: "free" });
             const outcome = await purchase(id, tier, promo);
             // Stays pending while the browser leaves for Stripe.
             if (outcome) onDone(outcome);
@@ -257,7 +257,6 @@ function SwitchDialog({
         setPending(true);
         setError("");
         try {
-          await trackBeforeLeaving("upgrade_clicked", { tier: to, from });
           const outcome = await purchase(id, to);
           if (outcome) onDone(outcome);
         } catch (err) {
@@ -394,7 +393,6 @@ export function BillingTab() {
     setBusy("portal");
     try {
       const url = await billingPortalUrl(id);
-      await trackBeforeLeaving("billing_portal_opened");
       window.location.assign(url);
     } catch (e) {
       notify((e as Error).message, true);

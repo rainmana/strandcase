@@ -1,7 +1,8 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState, type FormEvent } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { signInStarted, trackEvent } from "./analytics";
+
 import { Button, ButtonLink } from "./kit";
 import { GatePage, Terms } from "./sign-in";
 import { whoamiQuery } from "./workspaces";
@@ -79,7 +80,6 @@ function usePasswordForm(action: Action) {
     }
     setPending(false);
     if ("error" in answer) {
-      trackEvent("password_refused", { form: action, reason: answer.error });
       setRefused(answer);
       return null;
     }
@@ -111,7 +111,6 @@ export function PasswordSignIn({
   const describedBy = form.refused ? "password-error" : undefined;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    await signInStarted("password");
     await form.send({ email, password, returnTo });
   };
   const q = new URLSearchParams();
@@ -193,7 +192,6 @@ export function SignUpPage() {
   const describedBy = form.refused ? "password-error" : undefined;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    await signInStarted("password_sign_up");
     await form.send({ name, email, password, returnTo });
   };
   const q = new URLSearchParams();
@@ -308,7 +306,6 @@ export function ForgotPasswordPage() {
     e.preventDefault();
     const answer = await form.send({ email });
     if (answer && "sent" in answer) {
-      trackEvent("password_reset_requested");
       setSentTo(email.trim());
     }
   };
@@ -380,7 +377,6 @@ export function ResetPasswordPage() {
     e.preventDefault();
     const answer = await form.send({ password });
     if (answer && "reset" in answer) {
-      trackEvent("password_reset");
       setDone(true);
     }
   };

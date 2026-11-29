@@ -1,3 +1,4 @@
+// Modified by the Strandcase project to remove product telemetry.
 mod support;
 
 use assert_cmd::assert::Assert;
@@ -481,13 +482,19 @@ database = "cluster:cluster-test"
     assert!(config["enterprise"]["production"].is_table());
 }
 
-#[test]
-fn project_and_metrics_commands_use_isolated_state() {
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn initializing_a_project_makes_no_background_requests_or_metrics_identity() {
+    let sink = MockServer::start().await;
     let fixture = CliFixture::new();
     let project = fixture.root().join("state-project");
 
     fixture
         .command()
+        .env_remove("HELIX_NO_UPDATE_CHECK")
+        .env_remove("HELIX_DISABLE_UPDATE_CHECK")
+        .env("HELIX_TEST_HTTP_BASE_URL", sink.uri())
+        .env("HELIX_TELEMETRY_ENDPOINT", sink.uri())
+        .env("HELIX_TELEMETRY_LEVEL", "full")
         .args(["init", "--path"])
         .arg(&project)
         .args(["local", "--no-skills"])
@@ -498,20 +505,8 @@ fn project_and_metrics_commands_use_isolated_state() {
         toml::from_str(&fs::read_to_string(project.join("helix.toml")).unwrap()).unwrap();
     assert_eq!(config["project"]["name"].as_str(), Some("state-project"));
 
-    fixture
-        .command()
-        .args(["metrics", "off"])
-        .assert()
-        .success();
-    let metrics_status = stdout(
-        fixture
-            .command()
-            .args(["metrics", "status"])
-            .assert()
-            .success(),
-    );
-    assert!(metrics_status.contains("Level"), "{metrics_status}");
-    assert!(metrics_status.contains("off"), "{metrics_status}");
+    assert!(sink.received_requests().await.unwrap().is_empty());
+    assert!(!fixture.helix_home().join("metrics.toml").exists());
 }
 
 #[test]

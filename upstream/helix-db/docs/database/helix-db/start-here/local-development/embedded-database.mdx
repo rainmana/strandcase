@@ -5,6 +5,8 @@ sidebarTitle: "Embedded database"
 pageType: "Guide"
 ---
 
+{/* Modified by Strandcase to remove upstream usage reporting. */}
+
 <div className="flex flex-wrap gap-2"><Badge color="blue" size="sm">Guide</Badge></div>
 
 Embedded clients execute operation-tree requests without HTTP. The process opens a
@@ -277,12 +279,7 @@ reader = Client.embedded_reader(Disk("/data/helix", "app"))
 
 ## Telemetry
 
-Embedded databases send the same `basic` telemetry as the
-[local server](/database/helix-db/start-here/local-development/local-server#telemetry),
-at the level [`helix metrics`](/cli/command-reference/metrics) saves for the user.
-Set `HELIX_TELEMETRY_LEVEL=off` in the process environment to turn it off.
-`DO_NOT_TRACK` also works in Rust builds from `v3.7.0`, but not in the published
-TypeScript and Python embedded packages (0.3.3).
+Strandcase removes HelixDB’s usage reporting implementation from the CLI, server and embedded engine. Local query diagnostics remain available to the caller. The published upstream images and SDK packages described in this guide follow upstream’s own telemetry policy.
 
 ## Next steps
 

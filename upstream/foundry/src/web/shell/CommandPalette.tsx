@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useQueries } from "@tanstack/react-query";
@@ -138,7 +139,7 @@ export function CommandPalette({
               icon: Bot,
               run: () => {
                 onClose();
-                assistant.toggle("palette");
+                assistant.toggle();
               },
             },
           ]

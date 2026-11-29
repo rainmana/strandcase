@@ -1,9 +1,10 @@
+// Modified by Strandcase contributors to remove product analytics.
 import "./sign-in.css";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Check } from "lucide-react";
-import { signInStarted, trackBeforeLeaving, trackEvent } from "./analytics";
+
 import { signOut } from "./api";
 import { Button, ButtonAnchor, useTitle } from "./kit";
 import {
@@ -227,23 +228,11 @@ export function SignInPage() {
   const [inApp] = useState(() =>
     LOCAL ? null : inAppBrowser(navigator.userAgent),
   );
-  useEffect(() => {
-    if (isSignInError(code)) trackEvent("sign_in_failed", { reason: code });
-  }, [code]);
-  useEffect(() => {
-    if (inApp)
-      trackEvent("in_app_browser_shown", {
-        app: inApp.app,
-        os: inApp.os,
-        failed: isSignInError(code),
-      });
-  }, [inApp, code]);
   // Already signed in: go straight on.
   const me = useQuery(whoamiQuery);
   if (me.data) return <Navigate to={returnTo || "/"} replace />;
   const start = async (id: Provider["id"]) => {
     setPending(id);
-    await signInStarted(id);
     const q = new URLSearchParams({ provider: id });
     if (returnTo) q.set("return_to", returnTo);
     window.location.assign(`/auth/login?${q}`);
@@ -279,20 +268,7 @@ export function SignInPage() {
       <PasswordSignIn returnTo={returnTo} disabled={!!pending} />
       {DEMO_URL && (
         <p className="hf-gate-fine">
-          Not ready to sign in?{" "}
-          <a
-            href={DEMO_URL}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
-                return trackEvent("demo_clicked");
-              e.preventDefault();
-              void trackBeforeLeaving("demo_clicked").then(() =>
-                window.location.assign(DEMO_URL),
-              );
-            }}
-          >
-            See it without an account
-          </a>
+          Not ready to sign in? <a href={DEMO_URL}>See it without an account</a>
         </p>
       )}
       <Terms />
@@ -315,12 +291,6 @@ function InAppNotice({ inApp }: { inApp: InAppBrowser }) {
   // This page, without the failure it came back with.
   const here = new URL(location.href);
   here.searchParams.delete("error");
-  const left = (via: "chrome" | "copy_link") =>
-    trackBeforeLeaving("in_app_browser_left", {
-      app: inApp.app,
-      os: inApp.os,
-      via,
-    });
   return (
     <div role="status" className="hf-gate-notice">
       <strong>Open in your browser to sign in</strong>
@@ -332,12 +302,7 @@ function InAppNotice({ inApp }: { inApp: InAppBrowser }) {
       </span>
       <div className="hf-gate-notice-actions">
         {inApp.os === "android" && (
-          <ButtonAnchor
-            variant="primary"
-            size="sm"
-            href={chromeIntent(here)}
-            onClick={() => void left("chrome")}
-          >
+          <ButtonAnchor variant="primary" size="sm" href={chromeIntent(here)}>
             Open in Chrome
           </ButtonAnchor>
         )}
@@ -350,7 +315,6 @@ function InAppNotice({ inApp }: { inApp: InAppBrowser }) {
               .then(
                 () => {
                   setCopy("copied");
-                  void left("copy_link");
                 },
                 () => setCopy("failed"),
               )
@@ -369,8 +333,7 @@ function InAppNotice({ inApp }: { inApp: InAppBrowser }) {
 }
 
 /** The Ask demo on Foundry's landing page (helix-website's `#foundry-ask`). */
-const ASK_DEMO_URL =
-  "https://www.helix-db.com/?utm_source=foundry&utm_medium=login&utm_campaign=pitch#foundry-ask";
+const ASK_DEMO_URL = "https://www.helix-db.com/#foundry-ask";
 
 /** What Foundry is, in a line and three points, beside every hosted sign-in. */
 function Pitch() {
@@ -458,10 +421,6 @@ export function VerifyEmailPage() {
   const answer = waiting.data,
     email = answer && "email" in answer ? answer.email : "",
     returnTo = answer && "returnTo" in answer ? answer.returnTo : null;
-  const shown = !!answer && "email" in answer;
-  useEffect(() => {
-    if (shown) trackEvent("email_verification_shown");
-  }, [shown]);
   if (answer && "redirectTo" in answer)
     return <Navigate to={answer.redirectTo} replace />;
 
@@ -481,15 +440,11 @@ export function VerifyEmailPage() {
       next = { error: "unavailable" };
     }
     if ("redirectTo" in next && typeof next.redirectTo === "string") {
-      // The sign-in page says itself why a sign-in ended (sign_in_failed).
-      if (!next.redirectTo.startsWith("/login"))
-        await trackBeforeLeaving("email_verified");
       window.location.assign(next.redirectTo);
       return;
     }
     const reason =
       "error" in next && next.error === "code" ? "code" : "unavailable";
-    trackEvent("email_verification_failed", { reason });
     setError(reason);
     setPending(false);
   };

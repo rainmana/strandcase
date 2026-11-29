@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { expect, signIn, test } from "./support/mock";
 
 // The hosted site's / (src/proxy.ts): the landing page on helix-website for
@@ -9,7 +10,7 @@ test("sends a visitor to the landing page, and the signed in to the app", async 
 }) => {
   const out = await page.request.get("/?utm_source=x", { maxRedirects: 0 });
   expect(out.status()).toBe(307);
-  expect(out.headers().location).toBe("https://www.helix-db.com/?utm_source=x");
+  expect(out.headers().location).toBe("https://www.helix-db.com/");
 
   await signIn(page);
   await expect(page).toHaveURL(/\/ask\/ont_acme_contracts$/);

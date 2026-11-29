@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -140,7 +141,7 @@ impl GrpcAdapter {
     async fn start(db: Arc<HelixDB>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let state = ServerState::new(Arc::clone(&db), None, crate::StorageConfig::Memory);
+        let state = ServerState::new(Arc::clone(&db), crate::StorageConfig::Memory);
         let (shutdown, mut shutdown_rx) = watch::channel(false);
         let server = tokio::spawn(async move {
             Server::builder()
@@ -564,7 +565,6 @@ async fn embedded_service_http_and_grpc_match_the_shared_model_corpus() {
     let mut http = HttpAdapter {
         router: http::router(ServerState::new(
             Arc::clone(&db),
-            None,
             crate::StorageConfig::Memory,
         )),
         db,
@@ -675,7 +675,6 @@ async fn transports_preserve_nested_values_folded_rows_and_edge_paths() {
     let mut http = HttpAdapter {
         router: http::router(ServerState::new(
             Arc::clone(&db),
-            None,
             crate::StorageConfig::Memory,
         )),
         db: Arc::clone(&db),
@@ -994,7 +993,6 @@ async fn missing_text_index_preserves_the_public_error_code() {
 
     let router = http::router(ServerState::new(
         Arc::clone(&db),
-        None,
         crate::StorageConfig::Memory,
     ));
     let response = router
@@ -1137,7 +1135,6 @@ async fn http_rejects_malformed_oversized_and_incompatible_options() {
     let db = fresh_database("transport-errors-http").await;
     let router = http::router(ServerState::new(
         Arc::clone(&db),
-        None,
         crate::StorageConfig::Memory,
     ));
 
@@ -1237,7 +1234,6 @@ async fn transport_readiness_reports_direct_text_storage_as_ready() {
     );
     let router = http::router(ServerState::new(
         Arc::clone(&db),
-        None,
         crate::StorageConfig::Memory,
     ));
 
@@ -1581,7 +1577,6 @@ async fn health_counts_the_index_entities_the_worker_holds_back() {
 
     let response = http::router(ServerState::new(
         Arc::clone(&db),
-        None,
         crate::StorageConfig::Memory,
     ))
     .oneshot(HttpRequest::get("/healthz").body(Body::empty()).unwrap())
@@ -1693,7 +1688,6 @@ async fn duplicate_unique_values_are_definitive_conflicts_on_every_transport() {
 
     let router = http::router(ServerState::new(
         Arc::clone(&db),
-        None,
         crate::StorageConfig::Memory,
     ));
     let response = router

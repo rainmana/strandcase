@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::num::NonZeroUsize;
@@ -589,7 +590,6 @@ async fn hybrid_disk_cache_serves_reopened_reads_from_local_disk() {
     ));
     let router = http::router(ServerState::new(
         Arc::clone(&db),
-        None,
         writer_config.storage.clone(),
     ));
     post_query(router.clone(), &write).await;
@@ -617,7 +617,6 @@ async fn hybrid_disk_cache_serves_reopened_reads_from_local_disk() {
     } = open_database(&reader_config).await.unwrap();
     let router = http::router(ServerState::new(
         Arc::clone(&reader),
-        None,
         reader_config.storage.clone(),
     ));
     assert_eq!(post_query(router, &read).await["count"], 1);
@@ -652,7 +651,6 @@ async fn hybrid_disk_cache_serves_reopened_reads_from_local_disk() {
     } = open_database(&restart_config).await.unwrap();
     let router = http::router(ServerState::new(
         Arc::clone(&restarted),
-        None,
         restart_config.storage.clone(),
     ));
     assert_eq!(post_query(router, &read).await["count"], 1);
@@ -746,11 +744,7 @@ async fn hybrid_disk_cache_admits_full_text_splits_only_on_demand_contract() {
     };
 
     let ServerDatabase { db, cache_lock } = open_database(&config).await.unwrap();
-    let router = http::router(ServerState::new(
-        Arc::clone(&db),
-        None,
-        config.storage.clone(),
-    ));
+    let router = http::router(ServerState::new(Arc::clone(&db), config.storage.clone()));
     post_query(
         router.clone(),
         &query::QueryRequest::write(
@@ -823,7 +817,6 @@ async fn hybrid_disk_cache_admits_full_text_splits_only_on_demand_contract() {
     // A split searched twice is admitted to disk in the background.
     let router = http::router(ServerState::new(
         Arc::clone(&reopened),
-        None,
         config.storage.clone(),
     ));
     for _ in 0..2 {

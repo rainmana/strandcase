@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Stored size of one database written under each SST block codec.
 //!
 //! Writes the same deterministic data once per codec, closes the database so
@@ -143,9 +144,7 @@ async fn run() -> Result<()> {
                 )
             }
         };
-        let config = defaults
-            .with_query_telemetry(db::config::QueryTelemetry::Disabled)
-            .with_sst_compression(compression);
+        let config = defaults.with_sst_compression(compression);
         let settings = config.slate().to_writer_settings(None);
         let open = |config: db::DbConfig| {
             let source = source.clone();

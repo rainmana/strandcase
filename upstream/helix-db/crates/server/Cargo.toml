@@ -1,3 +1,4 @@
+# Modified by Strandcase to remove upstream usage reporting.
 [package]
 name = "server"
 version = "0.1.0"
@@ -11,7 +12,6 @@ async-index-benchmark = ["db/async-index-benchmark"]
 db = { path = "../db" }
 helix-ast = { path = "../ast" }
 helix-cypher = { path = "../cypher" }
-helix-metrics = { path = "../metrics" }
 helix-planner = { path = "../planner" }
 axum = "0.8.8"
 # Default features build mimalloc v3 from 0.1.49 on; keep the `v2` feature off.

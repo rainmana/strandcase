@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { localOnboardingPrompt } from "./local-onboarding-prompt";
 import { STAR_ASK } from "../../../shared/github-star";
 import type { FoundryOntology } from "../../../shared/wfe";
@@ -71,11 +72,6 @@ export type OnboardingPromptInput = {
   // source says its `send_url` takes them too; unset or "" (prod, local
   // mode), the prompt says nothing of HTTP.
   eventsUrl?: string;
-  // Where a prompt without a workspace is read: /setup.md (what foundry.new
-  // serves) or llms-full.txt. Its sign-up link to Foundry carries it as
-  // utm_source, with utm_medium=agent, so a sign-up from it is attributed
-  // (src/web/first-touch.ts).
-  via?: "foundry_new" | "llms_txt";
 } & (
   | OnboardingWorkspace
   // Someone who hasn't signed in (the landing page): no workspace is known,
@@ -170,7 +166,7 @@ export function onboardingPrompt(input: OnboardingPromptInput): string {
     billing = link(paths.settings("billing"));
   // Where an agent registers itself, beside the MCP.
   const authMd = new URL("/auth.md", input.mcpUrl).href;
-  const signUp = `${input.origin}/login${input.via ? `?utm_source=${input.via}&utm_medium=agent&utm_campaign=setup` : ""}`;
+  const signUp = `${input.origin}/login`;
   const connectors = known?.connectors ?? [],
     sources = known?.eventSources ?? [],
     sets = known?.sets ?? [];

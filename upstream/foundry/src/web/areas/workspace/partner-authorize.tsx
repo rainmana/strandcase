@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+// Modified by Strandcase contributors to remove product analytics.
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BadgeCheck, Link2Off, Plug } from "lucide-react";
 import type { GetPartnerAppAuthorizationResponse } from "../../../shared/wfe";
-import { trackBeforeLeaving, trackEvent } from "../../analytics";
+
 import { sentence } from "../../api";
 import {
   Button,
@@ -27,7 +28,6 @@ import { sourcesQuery } from "./access-api";
 import {
   EVERYTHING,
   grantsOf,
-  holdsEverything,
   setOwners,
   sourceTree,
   targetsOf,
@@ -42,7 +42,6 @@ import {
   existingInstall,
   partnerRequest,
   SCOPE_COPY,
-  scopesEvent,
   scopesShown,
   type PartnerRequest,
   type PartnerScope,
@@ -84,7 +83,6 @@ export function PartnerAuthorizePage() {
     deny = request && cancelUrl(auth.data?.denyUrl, request);
   const cancel = async () => {
     if (!deny) return;
-    await trackBeforeLeaving("partner_app_denied");
     clearSlackReturn(tabStorage());
     window.location.assign(deny);
   };
@@ -195,12 +193,6 @@ function Consent({
       choices.find((w) => w.id === current) ||
       choices[0]!;
   const [scopes, setScopes] = useState<PartnerScope[]>(asked);
-  const shown = useRef(false);
-  useEffect(() => {
-    if (shown.current) return;
-    shown.current = true;
-    trackEvent("partner_app_consent_shown");
-  }, []);
   const homepage = app.homepageUrl?.startsWith("https://") && app.homepageUrl;
   return (
     <Panel title={`Connect ${app.name} to Helix Foundry`}>
@@ -374,10 +366,6 @@ function ConsentSources({
         throw new Error(
           `Helix’s answer didn’t go back to ${app.name}. Start connecting from the app again.`,
         );
-      await trackBeforeLeaving("partner_app_approved", {
-        scopes: scopesEvent(allowed),
-        sources: holdsEverything(sources) ? "everything" : "chosen",
-      });
       clearSlackReturn(tabStorage());
       window.location.assign(back);
     } catch (e) {

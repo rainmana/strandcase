@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 // The review walkthrough, the Facts tab's body (./index.tsx): the current
 // load's cards one at a time, in the index's order, each with Founder's
 // suggestion (./advice.ts) and the choices a person settles it with, every
@@ -37,7 +38,7 @@ import {
   plural,
 } from "../../kit";
 import { ApiError } from "../../api";
-import { sizeBucket, trackEvent } from "../../analytics";
+
 import { paths } from "../../paths";
 import { useShell } from "../../shell/context";
 import { canManage, useWorkspace } from "../../ui";
@@ -217,25 +218,6 @@ export function useWalk() {
   const sending = [...state.outcomes.values()].some(
     (x) => x.kind === "sending",
   );
-  // Whether the index lists more cards than the walk has (pages or windows
-  // not read yet): the walk isn't at its end.
-  const [more, setMore] = useState(false);
-  // The walk's end, once per load: past its last card, having taken some,
-  // with no more to read.
-  const finished =
-    state.loadId !== "" &&
-    state.order.length > 0 &&
-    current(state) === null &&
-    !more;
-  const reported = useRef("");
-  useEffect(() => {
-    if (!finished || reported.current === state.loadId) return;
-    reported.current = state.loadId;
-    const p = progress(state);
-    trackEvent("review_walk_finished", {
-      size_bucket: sizeBucket(p.accepted + p.chosen),
-    });
-  }, [finished, state.loadId]);
   // The cards this walk closed (a choice sending or saved, a name a link
   // covered, a link taken back the load keeps) come off the summary's count
   // as they close, and go back on as they open again, until it is read
@@ -375,8 +357,6 @@ export function useWalk() {
     changed,
     dismissChanged: () => setChanged(null),
     stopped,
-    /** Says whether the index lists more cards than the walk has. */
-    setMore,
     /** Sends a choice on a card the walk shows, covering `covers`. */
     decide: (s: Sending & { how: How; covers: readonly string[] }) => {
       dispatch({
@@ -508,12 +488,6 @@ export function useWalk() {
           ),
         );
         if (gone.length) {
-          const out = now.current.outcomes.get(gone[0]!);
-          if (ours)
-            trackEvent("review_undone", {
-              kind:
-                out && "how" in out && out.how === "batch" ? "batch" : "choice",
-            });
           dispatch({ type: "undone", keys: gone, kept });
         }
         if (ours) await refresh(true);
@@ -685,7 +659,6 @@ export function ReviewWalkthrough({
   useEffect(() => {
     api.rebase(load.id, order, q.hasMore, filterKey, adviceFilter);
   }, [load.id, order]);
-  useEffect(() => api.setMore(q.hasMore), [q.hasMore]);
   // The types and documents the filters offer: every one this visit's reads
   // of the load had a card of, so the row stays as it was while cards are
   // decided and leave the index, to the finish.
@@ -868,11 +841,6 @@ export function ReviewWalkthrough({
     if (!card || !manage || !open) return;
     const covers = choice.resolve?.entityKey ? siblings : [];
     api.decide({ card, choice, how, covers, effect: effectFor(card, choice) });
-    trackEvent("review_decided", {
-      how,
-      kind: card.kind,
-      rule: advice?.kind === "suggest" ? advice.rule : "none",
-    });
     moved.current = true;
     say(
       `${choices.find((c) => same(c.decision, choice))?.done ?? "Saved"}${covers.length ? `, with ${plural(covers.length, "other document")} asking about this name` : ""}.`,
@@ -938,7 +906,6 @@ export function ReviewWalkthrough({
                 ? "model"
                 : "rule",
             ),
-            "review",
           );
         return;
       case "help":
@@ -1353,11 +1320,6 @@ export function ReviewWalkthrough({
                 : [];
             });
             moved.current = true;
-            if (dialog.advice.kind === "suggest")
-              trackEvent("review_batch_accepted", {
-                size_bucket: sizeBucket(items.length),
-                rule: dialog.advice.rule,
-              });
             const results = await api.batch(items, signal, onProgress);
             return results.map(({ item, answer }) => ({
               key: item.card.key,

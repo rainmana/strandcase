@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -207,7 +208,7 @@ export function DashboardCard({
             triggerClassName="hf-btn hf-btn--ghost hf-btn--sm hf-btn--icon"
             trigger={<Ellipsis size={15} aria-hidden />}
           >
-            <MenuItem icon={Link2} onSelect={() => copy(d, "card")}>
+            <MenuItem icon={Link2} onSelect={() => copy(d)}>
               Copy link
             </MenuItem>
             <MenuItem icon={ExternalLink} to={paths.dashboard(d.id)}>

@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 use std::net::SocketAddr;
 use std::time::Instant;
 
@@ -60,13 +61,12 @@ pub(crate) fn server_service(state: ServerState) -> HelixDbServerServer<GrpcServ
 
 impl GrpcService {
     /// Route and execute a compiled Cypher or SQL statement under the
-    /// request's options, recording telemetry with the request's `context`.
+    /// request's options.
     /// The response comes with the time the statement spent committing.
     async fn execute_compiled(
         &self,
         request: QueryJsonRequest,
         query: db::cypher::CompiledRequest,
-        context: helix_metrics::query::RequestContext,
     ) -> Result<(QueryJsonResponse, CommitTimings), Status> {
         validate_options_for_request_type(
             request.warm_only,
@@ -84,7 +84,6 @@ impl GrpcService {
                 db::encoding::v2::keys::scope::DataScope::LegacyUnscoped,
                 db::execution_control::ExecutionControl::from_timeout(db::cypher::DEFAULT_TIMEOUT),
                 db::cypher::Limits::default(),
-                context,
             )
             .await
             .map_err(cypher_status)?;
@@ -138,13 +137,12 @@ impl HelixDbServer for GrpcService {
         request: Request<QueryJsonRequest>,
     ) -> Result<Response<QueryJsonResponse>, Status> {
         let received = Instant::now();
-        let context = metrics_context(&request);
         let request = request.into_inner();
         let result = async {
             let query = json_request::<db::cypher::Request>(&request.body)?
                 .compile()
                 .map_err(|e| cypher_status(e.into()))?;
-            self.execute_compiled(request, query, context).await
+            self.execute_compiled(request, query).await
         }
         .await;
         timed(received, result)
@@ -171,13 +169,12 @@ impl HelixDbServer for GrpcService {
         request: Request<QueryJsonRequest>,
     ) -> Result<Response<QueryJsonResponse>, Status> {
         let received = Instant::now();
-        let context = metrics_context(&request);
         let request = request.into_inner();
         let result = async {
             let query = json_request::<db::cypher::sql::request::Request>(&request.body)?
                 .compile()
                 .map_err(|e| cypher_status(e.into()))?;
-            self.execute_compiled(request, query, context).await
+            self.execute_compiled(request, query).await
         }
         .await;
         timed(received, result)
@@ -204,7 +201,6 @@ impl HelixDbServer for GrpcService {
         request: Request<QueryJsonRequest>,
     ) -> Result<Response<QueryJsonResponse>, Status> {
         let received = Instant::now();
-        let metrics_context = metrics_context(&request);
         let result = async {
             let QueryJsonRequest {
                 body,
@@ -241,11 +237,7 @@ impl HelixDbServer for GrpcService {
             let response = self
                 .state
                 .query_service()
-                .execute_query_with_mode_and_metrics_context(
-                    query,
-                    query_mode(warm_only, await_durable),
-                    metrics_context,
-                )
+                .execute_query_with_mode(query, query_mode(warm_only, await_durable))
                 .await
                 .map_err(status_from_service_error)?;
             let commit = response.commit_timings();
@@ -311,17 +303,6 @@ fn query_mode(warm_only: bool, await_durable: Option<bool>) -> QueryMode {
         (false, Some(false)) => QueryMode::ExecuteWithoutDurableWait,
         (false, None | Some(true)) => QueryMode::Execute,
     }
-}
-
-/// The telemetry context a request's metadata names: its tenant and user agent.
-fn metrics_context<T>(request: &Request<T>) -> helix_metrics::query::RequestContext {
-    let header = |name| {
-        request
-            .metadata()
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-    };
-    crate::query_metrics_context(header(crate::TENANT_ID_HEADER_NAME), header("user-agent"))
 }
 
 /// Decode a Cypher or SQL body with the same size limit and error codes as
@@ -424,38 +405,6 @@ fn status_with_error_code(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn metrics_context_comes_from_tenant_and_user_agent_metadata() {
-        let mut request = Request::new(());
-        request.metadata_mut().insert(
-            crate::TENANT_ID_HEADER_NAME,
-            "tenant-1".parse().expect("valid metadata"),
-        );
-        request.metadata_mut().insert(
-            "user-agent",
-            "grpc-go/1.70.0 extra".parse().expect("valid metadata"),
-        );
-        let context = metrics_context(&request);
-        assert_eq!(
-            context
-                .tenant_id
-                .as_ref()
-                .map(helix_metrics::query::TenantId::as_str),
-            Some("tenant-1")
-        );
-        assert_eq!(
-            context
-                .user_agent
-                .as_ref()
-                .map(helix_metrics::query::UserAgent::as_str),
-            Some("grpc-go/1.70.0")
-        );
-        assert_eq!(
-            metrics_context(&Request::new(())),
-            helix_metrics::query::RequestContext::default()
-        );
-    }
 
     #[test]
     fn cypher_statuses_follow_the_shared_error_classes() {

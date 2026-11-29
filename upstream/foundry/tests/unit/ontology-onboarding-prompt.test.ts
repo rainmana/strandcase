@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { describe, expect, it } from "vitest";
 import { STAR_ASK } from "@/shared/github-star";
 import type { OntologyGeneration } from "@/shared/wfe";
@@ -209,18 +211,11 @@ describe("onboardingPrompt without a workspace", () => {
     workspace: null,
   });
 
-  it("tags its sign-up link with where it is read", () => {
-    for (const via of ["foundry_new", "llms_txt"] as const)
-      expect(
-        onboardingPrompt({
-          origin: "https://foundry.example.com",
-          mcpUrl: "https://mcp.example.com/mcp",
-          via,
-          workspace: null,
-        }),
-      ).toContain(
-        `sign up at https://foundry.example.com/login?utm_source=${via}&utm_medium=agent&utm_campaign=setup myself`,
-      );
+  it("gives the product sign-up link without campaign parameters", () => {
+    expect(text).toContain(
+      "sign up at https://foundry.example.com/login myself",
+    );
+    expect(text).not.toContain("utm_source");
   });
 
   it("defaults to Helix Cloud, and follows the skill once signed in", () => {

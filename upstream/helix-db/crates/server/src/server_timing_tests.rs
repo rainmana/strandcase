@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Both transports report where the server time of an executed request went.
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -91,7 +92,7 @@ impl Server {
                 .await
                 .unwrap(),
         );
-        let state = state::ServerState::new(Arc::clone(&db), None, crate::StorageConfig::Memory);
+        let state = state::ServerState::new(Arc::clone(&db), crate::StorageConfig::Memory);
         Self {
             store,
             db,

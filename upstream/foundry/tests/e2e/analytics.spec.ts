@@ -1,21 +1,13 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type { Page } from "@playwright/test";
 import { dataTree, expect, signIn, test } from "./support/mock";
 
-// Databuddy, the hosted site's product analytics (src/web/telemetry.tsx),
-// loads only in a stamp's own build (next.config.ts): the mock's build, on
-// sign-in and the app, loads no tracker or replay recorder
-// and sends nothing.
-// tests/e2e/local checks a local build the same way.
-
-/**
- * Every request this page makes to Databuddy from now on, and every script
- * it loads that holds the SDK's tracker component (its core, which the events
- * use, holds the CDN's address and the loader, which nothing here calls).
- */
+// Observe browser traffic across sign-in, the graph and its data sources.
 function databuddyRequests(page: Page) {
   const urls: string[] = [];
   page.on("request", (request) => {
-    if (new URL(request.url()).hostname.endsWith("databuddy.cc"))
+    const url = new URL(request.url());
+    if (url.hostname.endsWith("databuddy.cc") || url.pathname === "/telemetry")
       urls.push(request.url());
   });
   page.on("response", async (response) => {
@@ -27,7 +19,9 @@ function databuddyRequests(page: Page) {
   return urls;
 }
 
-test("loads no tracker in a build that isn't a stamp's", async ({ page }) => {
+test("opens Foundry pages without loading a tracker or reporting activity", async ({
+  page,
+}) => {
   const sent = databuddyRequests(page);
   await page.goto("/login");
   await signIn(page);

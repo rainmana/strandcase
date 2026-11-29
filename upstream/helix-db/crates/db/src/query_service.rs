@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Request-level query service for transport wrappers.
 //!
 //! This module owns the query contract between transports and the
@@ -9,8 +10,7 @@ use std::sync::Arc;
 
 use helix_ast::batch::{BatchQuery, ReadBatch, WriteBatch};
 use helix_ast::error_code::QueryFailureClass;
-use helix_ast::query::{QueryRequest, QueryRequestType, QueryValue};
-use helix_metrics::{query, query::transport::OssQueryMetrics};
+use helix_ast::query::{QueryRequest, QueryValue};
 use helix_planner::{context::ParamBindings, diagnostics::PlannerDiagnostics, ir::NonEmptyString};
 use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
@@ -35,7 +35,6 @@ pub mod insight_tally;
 #[derive(Clone)]
 pub struct HelixQueryService {
     db: Arc<HelixDB>,
-    query_metrics: Option<OssQueryMetrics>,
     insights: Arc<insight_tally::InsightTally>,
 }
 
@@ -53,9 +52,6 @@ impl HelixQueryService {
 
     /// Execute an already compiled Cypher request after transport routing checks.
     /// Catalog acquisition, planning, parameters and transactions use this attempt.
-    /// When anonymous telemetry is on, it records the statement's shape with every
-    /// literal redacted and the request `context`, which does not select the
-    /// storage namespace.
     pub async fn execute_compiled_cypher_json_scoped_controlled(
         &self,
         request: crate::cypher::CompiledRequest,
@@ -63,14 +59,8 @@ impl HelixQueryService {
         scope: DataScope,
         control: ExecutionControl,
         limits: crate::cypher::Limits,
-        context: query::RequestContext,
     ) -> crate::cypher::Result<crate::cypher::EncodedResponse> {
-        let observation = self
-            .query_metrics
-            .as_ref()
-            .and_then(|_| QueryObservation::capture_cypher(&request, context));
-        let started_at = std::time::Instant::now();
-        let result = crate::cypher::execute_with::<crate::cypher::output::Json>(
+        crate::cypher::execute_with::<crate::cypher::output::Json>(
             &self.db,
             crate::cypher::Input::Compiled(request),
             scope,
@@ -78,32 +68,13 @@ impl HelixQueryService {
             control,
             limits,
         )
-        .await;
-        if let (Some(query_metrics), Some(observation)) = (self.query_metrics.as_ref(), observation)
-        {
-            let _ = query_metrics.record(observation.event(
-                result.as_ref().err().map(cypher_failure_class),
-                None,
-                started_at.elapsed(),
-            ));
-        }
-        result
+        .await
     }
 
     /// Create a query service.
     pub fn new(db: Arc<HelixDB>) -> Self {
         Self {
             db,
-            query_metrics: None,
-            insights: Arc::default(),
-        }
-    }
-
-    /// Create a query service that emits one OSS server event per execution.
-    pub fn with_query_metrics(db: Arc<HelixDB>, query_metrics: OssQueryMetrics) -> Self {
-        Self {
-            db,
-            query_metrics: Some(query_metrics),
             insights: Arc::default(),
         }
     }
@@ -130,32 +101,9 @@ impl HelixQueryService {
         request: QueryRequest,
         mode: QueryMode,
     ) -> std::result::Result<QueryResponse, QueryServiceError> {
-        self.execute_query_with_mode_and_metrics_context(request, mode, Default::default())
+        execute_query_on_scoped(self.db.as_ref(), request, mode, DataScope::LegacyUnscoped)
             .await
-    }
-
-    /// Execute an inline query and attach the transport's request context
-    /// (tenant and user agent) to anonymous telemetry.
-    ///
-    /// This identity does not select the storage namespace. Call
-    /// [`Self::execute_query_with_mode_scoped`] when execution must be tenant-scoped.
-    /// A successful execution adds its plan's insights to
-    /// [`Self::planner_insights`].
-    pub async fn execute_query_with_mode_and_metrics_context(
-        &self,
-        request: QueryRequest,
-        mode: QueryMode,
-        context: query::RequestContext,
-    ) -> std::result::Result<QueryResponse, QueryServiceError> {
-        execute_query_on_observed(
-            self.db.as_ref(),
-            request,
-            mode,
-            context,
-            self.query_metrics.as_ref(),
-        )
-        .await
-        .inspect(|response| self.insights.record(response.diagnostics()))
+            .inspect(|response| self.insights.record(response.diagnostics()))
     }
 
     /// Execute an inline query in a request storage namespace.
@@ -192,36 +140,15 @@ impl HelixQueryService {
         tenant_scope: DataScope,
         execution_control: ExecutionControl,
     ) -> std::result::Result<QueryResponse, QueryServiceError> {
-        execute_query_on_scoped_observed(
+        execute_query_on_scoped_controlled(
             self.db.as_ref(),
             request,
             mode,
             tenant_scope,
-            Default::default(),
-            self.query_metrics.as_ref(),
             execution_control,
         )
         .await
     }
-}
-
-pub(crate) async fn execute_query_on_observed<B: ResponseBody>(
-    db: &HelixDB,
-    request: QueryRequest,
-    mode: QueryMode,
-    context: query::RequestContext,
-    query_metrics: Option<&OssQueryMetrics>,
-) -> std::result::Result<QueryResponse<B>, QueryServiceError> {
-    execute_query_on_scoped_observed(
-        db,
-        request,
-        mode,
-        DataScope::LegacyUnscoped,
-        context,
-        query_metrics,
-        ExecutionControl::unlimited(),
-    )
-    .await
 }
 
 /// Execute a query request in a request storage namespace.
@@ -231,192 +158,32 @@ pub async fn execute_query_on_scoped(
     mode: QueryMode,
     tenant_scope: DataScope,
 ) -> std::result::Result<QueryResponse, QueryServiceError> {
-    execute_query_on_scoped_observed(
+    execute_query_on_scoped_controlled(
         db,
         request,
         mode,
         tenant_scope,
-        Default::default(),
-        None,
         ExecutionControl::unlimited(),
     )
     .await
 }
 
-pub(crate) async fn execute_query_on_scoped_observed<B: ResponseBody>(
+pub(crate) async fn execute_query_on_scoped_controlled<B: ResponseBody>(
     db: &HelixDB,
     request: QueryRequest,
     mode: QueryMode,
     tenant_scope: DataScope,
-    context: query::RequestContext,
-    query_metrics: Option<&OssQueryMetrics>,
     execution_control: ExecutionControl,
 ) -> std::result::Result<QueryResponse<B>, QueryServiceError> {
-    // Telemetry, planning and execution walk the request recursively. A JSON
+    // Planning and execution walk the request recursively. A JSON
     // request is bounded by its text; one built in memory is bounded here.
     request
         .check_nesting()
         .map_err(|error| QueryServiceError::InvalidRequest(error.to_string()))?;
-    let observation = query_metrics.and_then(|_| QueryObservation::capture(&request, context));
-    let started_at = std::time::Instant::now();
-    let result = match execution_control.check() {
-        Ok(()) => match ValidatedQuery::from_request(request) {
-            Ok(query) => match query.validate_mode(mode) {
-                Ok(()) => execute_validated(db, query, tenant_scope, execution_control, mode).await,
-                Err(error) => Err(error),
-            },
-            Err(error) => Err(error),
-        },
-        Err(error) => Err(error.into()),
-    };
-    if let (Some(query_metrics), Some(observation)) = (query_metrics, observation) {
-        let planner_diagnostics = result
-            .as_ref()
-            .ok()
-            .and_then(|response| serde_json::to_value(response.diagnostics()).ok());
-        let _ = query_metrics.record(observation.event(
-            result.as_ref().err().map(QueryServiceError::classify),
-            planner_diagnostics,
-            started_at.elapsed(),
-        ));
-    }
-    result
-}
-
-/// How telemetry buckets a failed Cypher statement. Database failures
-/// classify exactly as they do for native queries.
-fn cypher_failure_class(error: &crate::cypher::Error) -> QueryFailureClass {
-    use helix_cypher::api::ErrorClass;
-
-    match error {
-        crate::cypher::Error::Query(error) => match ErrorClass::of(error) {
-            ErrorClass::InvalidQuery => QueryFailureClass::InvalidRequest,
-            ErrorClass::ResourceLimit => QueryFailureClass::ResourceLimit,
-            ErrorClass::WriterRequired => QueryFailureClass::Unavailable,
-            ErrorClass::Internal => QueryFailureClass::Planning,
-        },
-        crate::cypher::Error::Storage(error) => error.error_code().failure_class(),
-        crate::cypher::Error::Json(_) => QueryFailureClass::Internal,
-    }
-}
-
-/// The telemetry bucket and message of a failure class. Classes that share a
-/// bucket keep their own message.
-fn telemetry_error(class: QueryFailureClass) -> query::QueryError {
-    let (error_type, message) = match class {
-        QueryFailureClass::InvalidRequest => (
-            query::QueryErrorType::InvalidRequest,
-            "query request was invalid",
-        ),
-        QueryFailureClass::NotFound => (
-            query::QueryErrorType::InvalidRequest,
-            "query named something that does not exist",
-        ),
-        QueryFailureClass::Planning => (query::QueryErrorType::Planning, "query planning failed"),
-        QueryFailureClass::Conflict => (
-            query::QueryErrorType::Conflict,
-            "query conflicted with another transaction",
-        ),
-        QueryFailureClass::StateConflict => (
-            query::QueryErrorType::Conflict,
-            "query conflicted with the database state",
-        ),
-        QueryFailureClass::Backpressure => (
-            query::QueryErrorType::Conflict,
-            "query was rejected by index backpressure",
-        ),
-        QueryFailureClass::ResourceLimit => (
-            query::QueryErrorType::Execution,
-            "query exceeded its resource budget",
-        ),
-        QueryFailureClass::Timeout => (
-            query::QueryErrorType::Execution,
-            "query exceeded its deadline",
-        ),
-        QueryFailureClass::Unavailable => (
-            query::QueryErrorType::Execution,
-            "database could not serve the query",
-        ),
-        QueryFailureClass::CommitOutcomeUnknown => (
-            query::QueryErrorType::Execution,
-            "query commit outcome is unknown",
-        ),
-        QueryFailureClass::Internal => (query::QueryErrorType::Execution, "query execution failed"),
-    };
-    query::QueryError {
-        error_type,
-        message: message.to_owned(),
-    }
-}
-
-struct QueryObservation {
-    name: Option<query::QueryName>,
-    raw_query: query::CanonicalQuery,
-    query_type: query::QueryType,
-    context: query::RequestContext,
-}
-
-impl QueryObservation {
-    fn capture(request: &QueryRequest, context: query::RequestContext) -> Option<Self> {
-        Some(Self {
-            name: request
-                .query_name()
-                .and_then(|name| query::QueryName::new(name).ok()),
-            raw_query: query::CanonicalQuery::from_telemetry_serializable(request.query()).ok()?,
-            query_type: match request.request_type() {
-                QueryRequestType::Read => query::QueryType::Read,
-                QueryRequestType::Write => query::QueryType::Write,
-            },
-            context,
-        })
-    }
-
-    /// Cypher statements record their shape with every literal replaced by `?`.
-    fn capture_cypher(
-        request: &crate::cypher::CompiledRequest,
-        context: query::RequestContext,
-    ) -> Option<Self> {
-        let shape = helix_cypher::redact_literals(request.text()).ok()?;
-        Some(Self {
-            name: request
-                .query_name()
-                .and_then(|name| query::QueryName::new(name).ok()),
-            raw_query: query::CanonicalQuery::from_telemetry_serializable(
-                &serde_json::json!({ "cypher": shape }),
-            )
-            .ok()?,
-            query_type: match request.request_type() {
-                QueryRequestType::Read => query::QueryType::Read,
-                QueryRequestType::Write => query::QueryType::Write,
-            },
-            context,
-        })
-    }
-
-    fn event(
-        self,
-        failure: Option<QueryFailureClass>,
-        planner_diagnostics: Option<JsonValue>,
-        latency: std::time::Duration,
-    ) -> query::QueryEvent {
-        let outcome = match failure {
-            None => query::QueryOutcome::Succeeded {
-                warnings: Vec::new(),
-            },
-            Some(class) => query::QueryOutcome::Failed {
-                errors: vec![telemetry_error(class)],
-            },
-        };
-        query::QueryEvent::now(
-            self.name,
-            self.raw_query,
-            self.query_type,
-            u64::try_from(latency.as_micros()).unwrap_or(u64::MAX),
-            self.context,
-            outcome,
-            planner_diagnostics,
-        )
-    }
+    execution_control.check()?;
+    let query = ValidatedQuery::from_request(request)?;
+    query.validate_mode(mode)?;
+    execute_validated(db, query, tenant_scope, execution_control, mode).await
 }
 
 async fn execute_validated<B: ResponseBody>(
@@ -667,7 +434,7 @@ impl<B> QueryResponse<B> {
         self.commit_timings
     }
 
-    /// Borrow the telemetry-safe diagnostics for the exact executed plan.
+    /// Borrow the diagnostics for the exact executed plan.
     pub const fn diagnostics(&self) -> &PlannerDiagnostics {
         &self.diagnostics
     }
@@ -913,7 +680,7 @@ pub enum QueryServiceError {
 }
 
 impl QueryServiceError {
-    /// Classify this failure for transports and telemetry: the class of its
+    /// Classify this failure for transports: the class of its
     /// public [`Self::error_code`].
     pub fn classify(&self) -> QueryFailureClass {
         self.error_code().failure_class()
@@ -1817,15 +1584,6 @@ mod tests {
                 .var_as("count", g().n(NodeRef::var("users")).count())
                 .returning(["count"]),
         );
-        let observation = QueryObservation::capture(
-            &request,
-            query::RequestContext {
-                tenant_id: Some(query::TenantId::new("tenant-1").expect("tenant ID")),
-                user_agent: query::UserAgent::from_header("helix-foundry/0.1.3"),
-            },
-        )
-        .expect("query observation");
-
         let response = service
             .execute_query(request)
             .await
@@ -1876,43 +1634,6 @@ mod tests {
             std::str::from_utf8(response.json_bytes()).expect("response should be utf-8");
         assert_eq!(public_json, r#"{"count":0}"#);
         assert!(!public_json.contains("diagnostics"));
-
-        let telemetry_event = observation
-            .event(
-                None,
-                serde_json::to_value(response.diagnostics()).ok(),
-                std::time::Duration::from_micros(42),
-            )
-            .into_telemetry()
-            .expect("telemetry event");
-        assert!(telemetry_event
-            .properties
-            .get("planner_diagnostics")
-            .is_some());
-        let telemetry_scan = telemetry_event.properties["planner_diagnostics"]["insights"]
-            .as_array()
-            .expect("planner insights are a JSON array")
-            .iter()
-            .find(|insight| insight["type"] == "unbounded_scan")
-            .expect("telemetry carries the selected unbounded scan");
-        assert_eq!(telemetry_scan["details"]["element"], "node");
-        assert_eq!(telemetry_scan["details"]["label"], "User");
-        assert_eq!(
-            telemetry_scan["details"]["predicate_properties"],
-            serde_json::json!(["username"])
-        );
-        assert!(!telemetry_event
-            .properties
-            .to_string()
-            .contains(SECRET_LITERAL));
-        assert_eq!(telemetry_event.properties["tenant_id"], "tenant-1");
-        assert_eq!(
-            telemetry_event.properties["user_agent"],
-            "helix-foundry/0.1.3"
-        );
-        for sensitive in ["returned_rows", "parameters", "embeddings", "email"] {
-            assert!(telemetry_event.properties.get(sensitive).is_none());
-        }
     }
 
     #[tokio::test]
@@ -2933,258 +2654,14 @@ mod tests {
     }
 
     #[test]
-    fn cypher_observations_record_a_redacted_shape() {
-        let mut request = crate::cypher::Request::new(
-            "CREATE (p:Person {name:'Ada', age:36}) RETURN p.name, $id",
-        );
-        request.query_name = Some("create_person".to_owned());
-        let observation =
-            QueryObservation::capture_cypher(&request.compile().unwrap(), Default::default())
-                .unwrap();
-        assert_eq!(
-            observation.raw_query.as_str(),
-            r#"{"cypher":"CREATE ( p : Person { name : ? , age : ? } ) RETURN p . name , $id"}"#
-        );
-        assert_eq!(observation.query_type, query::QueryType::Write);
-        assert_eq!(
-            observation.name,
-            Some(query::QueryName::new("create_person").unwrap())
-        );
-    }
-
-    #[test]
-    fn cypher_failures_classify_like_their_transport_status() {
-        use crate::cypher::Error;
-        use helix_planner::relational::QueryError;
-
-        let cases = [
-            (
-                Error::Query(QueryError::compile("syntax_error", "unexpected", "bad")),
-                QueryFailureClass::InvalidRequest,
-            ),
-            (
-                Error::Query(QueryError::runtime(
-                    "arithmetic_error",
-                    "division_by_zero",
-                    "x",
-                )),
-                QueryFailureClass::InvalidRequest,
-            ),
-            (
-                Error::Query(QueryError::runtime("resource_limit", "memory_limit", "x")),
-                QueryFailureClass::ResourceLimit,
-            ),
-            (
-                Error::Query(QueryError::compile(
-                    "access_mode_error",
-                    "writer_required",
-                    "x",
-                )),
-                QueryFailureClass::Unavailable,
-            ),
-            (
-                Error::Storage(HelixDbError::UniqueConstraintViolation {
-                    label: "User".to_owned(),
-                    property: "email".to_owned(),
-                    value: "\"taken@example.com\"".to_owned(),
-                    existing_node_id: 1,
-                    attempted_node_id: 2,
-                }),
-                QueryFailureClass::StateConflict,
-            ),
-            (
-                Error::Query(QueryError::compile(
-                    "internal_planner_error",
-                    "invariant",
-                    "x",
-                )),
-                QueryFailureClass::Planning,
-            ),
-            (
-                Error::Storage(HelixDbError::WriterFencedCommitOutcomeUnknown),
-                QueryFailureClass::CommitOutcomeUnknown,
-            ),
-            (
-                Error::Storage(HelixDbError::TransactionConflict("retry".to_owned())),
-                QueryFailureClass::Conflict,
-            ),
-            (
-                Error::Json(serde_json::from_str::<u8>("x").unwrap_err()),
-                QueryFailureClass::Internal,
-            ),
-        ];
-        for (error, expected) in cases {
-            assert_eq!(cypher_failure_class(&error), expected, "{error}");
-        }
-    }
-
-    #[test]
-    fn query_failure_classes_map_to_telemetry_error_types() {
-        use query::QueryErrorType as Type;
-        let cases = [
-            (QueryFailureClass::InvalidRequest, Type::InvalidRequest),
-            (QueryFailureClass::NotFound, Type::InvalidRequest),
-            (QueryFailureClass::Planning, Type::Planning),
-            (QueryFailureClass::Conflict, Type::Conflict),
-            (QueryFailureClass::StateConflict, Type::Conflict),
-            (QueryFailureClass::Backpressure, Type::Conflict),
-            (QueryFailureClass::ResourceLimit, Type::Execution),
-            (QueryFailureClass::Timeout, Type::Execution),
-            (QueryFailureClass::Unavailable, Type::Execution),
-            (QueryFailureClass::CommitOutcomeUnknown, Type::Execution),
-            (QueryFailureClass::Internal, Type::Execution),
-        ];
-
-        let mut messages = std::collections::BTreeSet::new();
-        for (class, expected) in cases {
-            let error = telemetry_error(class);
-            assert_eq!(error.error_type, expected, "{class:?}");
-            assert!(
-                messages.insert(error.message),
-                "{class:?} has its own message"
-            );
-        }
-    }
-
-    #[test]
-    fn active_text_limit_telemetry_is_invalid_request() {
+    fn active_text_limit_is_invalid_request() {
         let error = QueryServiceError::Db(HelixDbError::ActiveTextMutationLimitExceeded {
             resource: crate::error::ActiveTextMutationResource::Entities,
             observed: 513,
             limit: 512,
         });
-        assert_eq!(
-            telemetry_error(error.classify()).error_type,
-            query::QueryErrorType::InvalidRequest
-        );
+        assert_eq!(error.classify(), QueryFailureClass::InvalidRequest);
         assert!(!error.is_commit_outcome_unknown());
         assert!(!error.is_transaction_conflict());
-    }
-
-    #[test]
-    fn query_observation_excludes_runtime_parameters_and_maps_failures() {
-        let request = QueryRequest::read(read_batch().var_as(
-            "users",
-            g().n_with_label_where("User", Predicate::eq("email", "secret@example.com")),
-        ))
-        .with_parameter_value("secret", QueryValue::String("do-not-send".to_owned()));
-        let observation =
-            QueryObservation::capture(&request, Default::default()).expect("canonical query");
-        assert!(!observation.raw_query.as_str().contains("secret"));
-        assert!(!observation.raw_query.as_str().contains("do-not-send"));
-        assert!(!observation
-            .raw_query
-            .as_str()
-            .contains("secret@example.com"));
-        assert!(observation
-            .raw_query
-            .as_str()
-            .contains("\"property\":\"email\""));
-        assert_eq!(observation.query_type, query::QueryType::Read);
-
-        assert_eq!(
-            telemetry_error(QueryServiceError::InvalidRequest("invalid".to_owned()).classify())
-                .error_type,
-            query::QueryErrorType::InvalidRequest
-        );
-        assert_eq!(
-            telemetry_error(
-                QueryServiceError::Db(HelixDbError::TransactionConflict("conflict".to_owned()))
-                    .classify()
-            )
-            .error_type,
-            query::QueryErrorType::Conflict
-        );
-        let invalid_vector_inputs = [
-            HelixDbError::InvalidDimension {
-                expected: 3,
-                got: 2,
-            },
-            HelixDbError::InvalidVectorComponent { index: 1 },
-            HelixDbError::VectorComponentMagnitudeExceeded {
-                metric: crate::search::vector::VectorDistanceMetric::Manhattan,
-                dimension: 3,
-                component_index: 1,
-                observed_magnitude: 4.0,
-                inclusive_maximum: 3.0,
-            },
-            HelixDbError::ZeroNormCosineVector,
-        ];
-        for error in invalid_vector_inputs {
-            assert_eq!(
-                telemetry_error(QueryServiceError::Db(error).classify()).error_type,
-                query::QueryErrorType::InvalidRequest
-            );
-        }
-        assert_eq!(
-            telemetry_error(
-                QueryServiceError::Db(HelixDbError::InvalidVectorItem(
-                    crate::search::vector::VectorItemDecodeError::HeaderMismatch
-                ))
-                .classify()
-            )
-            .error_type,
-            query::QueryErrorType::Execution
-        );
-        assert_eq!(
-            telemetry_error(
-                QueryServiceError::Db(HelixDbError::Query("execution".to_owned())).classify()
-            )
-            .error_type,
-            query::QueryErrorType::Execution
-        );
-
-        let failed = observation.event(
-            Some(
-                QueryServiceError::Db(HelixDbError::UniqueConstraintViolation {
-                    label: "User".to_owned(),
-                    property: "email".to_owned(),
-                    value: "\"secret@example.com\"".to_owned(),
-                    existing_node_id: 1,
-                    attempted_node_id: 2,
-                })
-                .classify(),
-            ),
-            None,
-            std::time::Duration::from_micros(1),
-        );
-        let encoded = serde_json::to_string(
-            &failed
-                .into_telemetry()
-                .expect("failed telemetry event")
-                .properties,
-        )
-        .expect("telemetry JSON");
-        assert!(!encoded.contains("secret@example.com"));
-        assert!(encoded.contains("query conflicted with the database state"));
-
-        // A strong read search rejected by backpressure is bucketed with
-        // conflicts but not described as one.
-        let rejected = QueryObservation::capture(&request, Default::default())
-            .expect("canonical query")
-            .event(
-                Some(
-                    QueryServiceError::Db(HelixDbError::IndexBackpressure {
-                        scope: DataScope::LegacyUnscoped,
-                        index_id: 4,
-                        resource: crate::error::IndexBackpressureResource::SuppressedSearchResults,
-                        requested: 810,
-                        limit: 800,
-                    })
-                    .classify(),
-                ),
-                None,
-                std::time::Duration::from_micros(1),
-            );
-        let query::QueryOutcome::Failed { errors } = &rejected.outcome else {
-            panic!("a rejected query fails");
-        };
-        assert_eq!(
-            errors.as_slice(),
-            [query::QueryError {
-                error_type: query::QueryErrorType::Conflict,
-                message: "query was rejected by index backpressure".to_owned(),
-            }]
-        );
     }
 }

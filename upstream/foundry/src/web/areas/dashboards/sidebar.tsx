@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import "./dashboards.css";
 import { Link, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -59,7 +60,7 @@ export function DashboardList({ onNavigate }: { onNavigate?: () => void }) {
             className="db-new"
             onClick={() => {
               onNavigate?.();
-              shell.assistant.compose(NEW_DASHBOARD_PROMPT, "new_dashboard");
+              shell.assistant.compose(NEW_DASHBOARD_PROMPT);
             }}
           >
             New dashboard

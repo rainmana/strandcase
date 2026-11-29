@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 //! Axum HTTP transport for query execution and server health endpoints.
 
 use std::net::SocketAddr;
@@ -16,6 +17,8 @@ use serde::Serialize;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+mod local_authority;
+
 use crate::server_timing;
 use crate::state::{Health, ServerState};
 use crate::MAX_QUERY_BODY_BYTES;
@@ -28,7 +31,16 @@ pub async fn serve(
 ) -> Result<(), std::io::Error> {
     let listener = TcpListener::bind(addr).await?;
     tracing::info!(%addr, "HTTP server listening");
-    axum::serve(listener, router(state))
+    // Strandcase modification: enforce the local authority for browser requests
+    // whenever the database is bound to a loopback interface.
+    let local_addr = listener.local_addr()?;
+    let app = router(state);
+    let app = if local_addr.ip().is_loopback() {
+        local_authority::protect(app, local_addr)
+    } else {
+        app
+    };
+    axum::serve(listener, app)
         .with_graceful_shutdown(async move {
             while !*shutdown.borrow() {
                 if shutdown.changed().await.is_err() {
@@ -166,11 +178,7 @@ async fn execute_query(
 
     match state
         .query_service()
-        .execute_query_with_mode_and_metrics_context(
-            request,
-            options.query_mode(),
-            options.metrics_context,
-        )
+        .execute_query_with_mode(request, options.query_mode())
         .await
     {
         Ok(response) => timed(
@@ -341,7 +349,6 @@ async fn execute_compiled(
             db::encoding::v2::keys::scope::DataScope::LegacyUnscoped,
             db::execution_control::ExecutionControl::from_timeout(db::cypher::DEFAULT_TIMEOUT),
             db::cypher::Limits::default(),
-            options.metrics_context.clone(),
         )
         .await;
     match result {
@@ -428,7 +435,6 @@ struct RequestOptions {
     warm_only: bool,
     require_writer: bool,
     await_durable: Option<bool>,
-    metrics_context: helix_metrics::query::RequestContext,
 }
 
 impl RequestOptions {
@@ -437,14 +443,6 @@ impl RequestOptions {
             warm_only: parse_bool_header(headers, "x-helix-warm")?,
             require_writer: parse_bool_header(headers, "x-helix-require-writer")?,
             await_durable: parse_optional_bool_header(headers, "x-helix-await-durable")?,
-            metrics_context: crate::query_metrics_context(
-                headers
-                    .get(crate::TENANT_ID_HEADER_NAME)
-                    .and_then(|value| value.to_str().ok()),
-                headers
-                    .get(header::USER_AGENT)
-                    .and_then(|value| value.to_str().ok()),
-            ),
         })
     }
 
@@ -543,53 +541,6 @@ mod tests {
         let options = RequestOptions::from_headers(&headers).expect("valid request options");
 
         assert_eq!(options.query_mode(), QueryMode::Warm);
-    }
-
-    #[test]
-    fn metrics_context_comes_from_the_tenant_and_user_agent_headers() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            crate::TENANT_ID_HEADER_NAME,
-            "tenant-1".parse().expect("valid header"),
-        );
-        headers.insert(
-            header::USER_AGENT,
-            "helix-foundry/0.1.3 (linux)".parse().expect("valid header"),
-        );
-
-        let options = RequestOptions::from_headers(&headers).expect("valid request options");
-
-        assert_eq!(
-            options
-                .metrics_context
-                .tenant_id
-                .as_ref()
-                .map(helix_metrics::query::TenantId::as_str),
-            Some("tenant-1")
-        );
-        assert_eq!(
-            options
-                .metrics_context
-                .user_agent
-                .as_ref()
-                .map(helix_metrics::query::UserAgent::as_str),
-            Some("helix-foundry/0.1.3")
-        );
-
-        headers.insert(
-            crate::TENANT_ID_HEADER_NAME,
-            " tenant-1".parse().expect("valid header bytes"),
-        );
-        headers.insert(
-            header::USER_AGENT,
-            axum::http::HeaderValue::from_bytes(b"caf\xc3\xa9/1").expect("valid header bytes"),
-        );
-        let options =
-            RequestOptions::from_headers(&headers).expect("telemetry cannot reject a query");
-        assert_eq!(
-            options.metrics_context,
-            helix_metrics::query::RequestContext::default()
-        );
     }
 
     #[tokio::test]

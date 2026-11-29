@@ -1,9 +1,9 @@
+// Modified by Strandcase to remove upstream usage reporting.
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use db::query_service::HelixQueryService;
 use db::{HelixDB, HelixDbMode, IndexRuntimeReadiness, StorageState};
-use helix_metrics::query::transport::OssQueryMetrics;
 
 use crate::config::StorageConfig;
 
@@ -25,22 +25,12 @@ pub struct ServerState {
 
 impl ServerState {
     /// Build state from a DB handle opened on `storage`.
-    pub fn new(
-        db: Arc<HelixDB>,
-        query_metrics: Option<OssQueryMetrics>,
-        storage: StorageConfig,
-    ) -> Self {
+    pub fn new(db: Arc<HelixDB>, storage: StorageConfig) -> Self {
         let db_mode = db.mode();
         let index_readiness = db.index_runtime_readiness();
-        let query_service = match query_metrics {
-            Some(query_metrics) => {
-                HelixQueryService::with_query_metrics(Arc::clone(&db), query_metrics)
-            }
-            None => HelixQueryService::new(Arc::clone(&db)),
-        };
         Self {
+            query_service: HelixQueryService::new(Arc::clone(&db)),
             db,
-            query_service,
             db_mode,
             index_readiness,
             storage: Arc::new(storage),

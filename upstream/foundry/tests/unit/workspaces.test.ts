@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to remove product analytics.
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WhoamiResponse } from "@/shared/wfe";
 import {
@@ -138,7 +140,7 @@ describe("workspaces", () => {
     const refusal = (status: number, code: number, message: string) =>
       Response.json({ code, message, details: [] }, { status });
 
-    it("sends this browser's first touch, on a retry too", async () => {
+    it("omits stored signup attribution from workspace creation and retries", async () => {
       const bodies: unknown[] = [];
       vi.stubGlobal("localStorage", {
         getItem: () =>
@@ -161,8 +163,7 @@ describe("workspaces", () => {
       );
       await createWorkspace("Acme");
       expect(bodies).toHaveLength(2);
-      for (const body of bodies)
-        expect(body).toMatchObject({ attribution: { utmSource: "github" } });
+      for (const body of bodies) expect(body).not.toHaveProperty("attribution");
     });
 
     it("sends no attribution without a first touch", async () => {

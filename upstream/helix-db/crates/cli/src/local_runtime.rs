@@ -1,3 +1,4 @@
+// Modified by the Strandcase project to remove product telemetry.
 use crate::config::{ContainerRuntime, LocalInstanceConfig};
 use crate::errors::CliError;
 use crate::image;
@@ -5,8 +6,6 @@ use crate::output::Step;
 use crate::project::ProjectContext;
 use crate::utils::command_exists;
 use eyre::{eyre, Result};
-use helix_metrics::attribution;
-use helix_metrics::cli::{load_metrics_config, MetricsConfig, MetricsLevel};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
@@ -422,7 +421,6 @@ impl LocalRuntime {
             config.port,
             true,
             &storage,
-            &telemetry_env(),
             &self.instance_identity(instance_name),
         );
         let output = self
@@ -456,7 +454,6 @@ impl LocalRuntime {
             config.port,
             false,
             &storage,
-            &telemetry_env(),
             &self.instance_identity(instance_name),
         );
 
@@ -1587,14 +1584,12 @@ fn daemon_not_running_error_for(
         .with_hint(runtime_unavailable_hint_for(os, runtime, docker_backend))
 }
 
-/// `env` follows the storage's own environment.
 fn helix_run_args(
     name: &str,
     image: &str,
     port: u16,
     detached: bool,
     storage: &HelixStorage,
-    env: &[ContainerEnv],
     identity: &str,
 ) -> Vec<String> {
     let mut args = vec!["run".to_string()];
@@ -1631,9 +1626,8 @@ fn helix_run_args(
             args.extend(["-e".to_string(), env.to_docker_arg()]);
         }
     }
-    for env in env {
-        args.extend(["-e".to_string(), env.to_docker_arg()]);
-    }
+    // Some user-selected upstream images collect usage data by default.
+    args.extend(["-e".to_string(), "HELIX_TELEMETRY_LEVEL=off".to_string()]);
 
     args.push(image.to_string());
     args
@@ -1869,75 +1863,6 @@ fn s3_env(config: &LocalInstanceConfig) -> Result<Vec<ContainerEnv>> {
         }
     }
     Ok(env)
-}
-
-fn telemetry_env() -> Vec<ContainerEnv> {
-    let Ok(config) = load_metrics_config().map(|mut config| {
-        if helix_metrics::cli::do_not_track(std::env::var_os("DO_NOT_TRACK")) {
-            config.level = MetricsLevel::Off;
-        }
-        config
-    }) else {
-        return vec![ContainerEnv::Literal(
-            "HELIX_TELEMETRY_LEVEL",
-            "off".to_owned(),
-        )];
-    };
-    telemetry_env_for(
-        &config,
-        attribution::Attribution::detect(None).project_id(),
-        |name| std::env::var_os(name).is_some(),
-    )
-}
-
-/// The container has no git checkout and none of the host's CI variables, so
-/// the CLI passes its own project ID and copies the CI markers and deployment
-/// label set on the host.
-fn telemetry_env_for(
-    config: &MetricsConfig,
-    project_id: Option<&attribution::ProjectId>,
-    host_has: impl Fn(&str) -> bool,
-) -> Vec<ContainerEnv> {
-    let level = match config.level {
-        MetricsLevel::Full => "full",
-        MetricsLevel::Basic => "basic",
-        MetricsLevel::Off => "off",
-    };
-    let mut env = vec![ContainerEnv::Literal(
-        "HELIX_TELEMETRY_LEVEL",
-        level.to_owned(),
-    )];
-    let Ok(Some(identity)) = config.query_identity() else {
-        return vec![ContainerEnv::Literal(
-            "HELIX_TELEMETRY_LEVEL",
-            "off".to_owned(),
-        )];
-    };
-    env.push(ContainerEnv::Literal(
-        "HELIX_TELEMETRY_INSTALLATION_ID",
-        identity.installation_id().to_string(),
-    ));
-    if let Some(user_id) = identity.user_id() {
-        env.push(ContainerEnv::Literal(
-            "HELIX_TELEMETRY_USER_ID",
-            user_id.as_str().to_owned(),
-        ));
-    }
-    if let Ok(endpoint) = std::env::var("HELIX_TELEMETRY_ENDPOINT") {
-        env.push(ContainerEnv::Literal("HELIX_TELEMETRY_ENDPOINT", endpoint));
-    }
-    if let Ok(cluster_id) = std::env::var("HELIX_CLUSTER_ID") {
-        env.push(ContainerEnv::Literal("HELIX_CLUSTER_ID", cluster_id));
-    }
-    env.extend(project_id.map(|project_id| {
-        ContainerEnv::Literal(attribution::PROJECT_ID_ENV, project_id.as_str().to_owned())
-    }));
-    env.extend(
-        attribution::forwarded_env_vars()
-            .filter(|name| host_has(name))
-            .map(ContainerEnv::Host),
-    );
-    env
 }
 
 impl ContainerEnv {
@@ -2319,7 +2244,6 @@ mod tests {
             9090,
             true,
             &HelixStorage::Memory,
-            &[],
             "4:demo/dev",
         );
 
@@ -2336,6 +2260,8 @@ mod tests {
                 "9090:8080",
                 "--label",
                 "helixdb.identity=4:demo/dev",
+                "-e",
+                "HELIX_TELEMETRY_LEVEL=off",
                 "ghcr.io/helixdb/helixdb:v0.0.19",
             ]
             .into_iter()
@@ -2538,10 +2464,6 @@ mod tests {
             8080,
             true,
             &storage,
-            &[ContainerEnv::Literal(
-                "HELIX_TELEMETRY_LEVEL",
-                "off".to_string(),
-            )],
             "4:demo/dev",
         );
 
@@ -2597,7 +2519,6 @@ mod tests {
             8080,
             true,
             &storage,
-            &[],
             "16:My Helix Project/production",
         );
 
@@ -2647,7 +2568,6 @@ mod tests {
             8080,
             true,
             &storage,
-            &[],
             "4:demo/dev",
         );
 
@@ -2688,75 +2608,6 @@ mod tests {
 
         let env = s3_env(&config).unwrap();
         assert!(env.contains(&ContainerEnv::Literal("AWS_ALLOW_HTTP", "true".to_string())));
-    }
-
-    #[test]
-    fn telemetry_env_propagates_only_permitted_identity() {
-        let installation_id = helix_metrics::query::InstallationId::now().to_string();
-        let basic = MetricsConfig {
-            installation_id: Some(installation_id.clone()),
-            user_id: Some("user-1".to_owned()),
-            email: Some("secret@example.com".to_owned()),
-            ..MetricsConfig::default()
-        };
-        let basic_env = telemetry_env_for(&basic, None, |_| false);
-        assert!(basic_env.contains(&ContainerEnv::Literal(
-            "HELIX_TELEMETRY_INSTALLATION_ID",
-            installation_id.clone(),
-        )));
-        assert!(!basic_env
-            .iter()
-            .any(|value| value.to_docker_arg().contains("user-1")));
-        assert!(!basic_env
-            .iter()
-            .any(|value| value.to_docker_arg().contains("secret@example.com")));
-
-        let full_env = telemetry_env_for(
-            &MetricsConfig {
-                level: MetricsLevel::Full,
-                ..basic.clone()
-            },
-            None,
-            |_| false,
-        );
-        assert!(full_env.contains(&ContainerEnv::Literal(
-            "HELIX_TELEMETRY_USER_ID",
-            "user-1".to_owned(),
-        )));
-        assert!(!full_env
-            .iter()
-            .any(|value| matches!(value, ContainerEnv::Host(_))));
-
-        let project_id =
-            attribution::ProjectId::from_repository_url("git@github.com:owner/repo.git")
-                .expect("project id");
-        let ci_env = telemetry_env_for(&basic, Some(&project_id), |name| {
-            matches!(name, "GITHUB_ACTIONS" | "HELIX_DEPLOYMENT_ID" | "HOME")
-        });
-        assert!(ci_env.contains(&ContainerEnv::Literal(
-            attribution::PROJECT_ID_ENV,
-            project_id.as_str().to_owned(),
-        )));
-        assert!(ci_env.contains(&ContainerEnv::Host("GITHUB_ACTIONS")));
-        assert!(ci_env.contains(&ContainerEnv::Host(attribution::DEPLOYMENT_ID_ENV)));
-        assert!(!ci_env.contains(&ContainerEnv::Host("HOME")));
-        assert!(!ci_env.contains(&ContainerEnv::Host("GITLAB_CI")));
-
-        let off_env = telemetry_env_for(
-            &MetricsConfig {
-                level: MetricsLevel::Off,
-                ..basic
-            },
-            Some(&project_id),
-            |_| true,
-        );
-        assert_eq!(
-            off_env,
-            [ContainerEnv::Literal(
-                "HELIX_TELEMETRY_LEVEL",
-                "off".to_owned()
-            )]
-        );
     }
 
     #[test]

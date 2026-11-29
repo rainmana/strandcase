@@ -1,11 +1,12 @@
+// Modified by the Strandcase project to remove product telemetry.
 use clap::builder::styling::{AnsiColor, Color, RgbColor, Style, Styles};
 use clap::{ArgGroup, Parser, Subcommand};
 use console::style;
 use eyre::Result;
 use helix_cli::{
-    commands, errors, metrics_sender, output, update, AddTarget, AuthAction, CloudApiAction,
-    ClusterAction, DatabaseAction, InitTarget, MetricsAction, ProjectAction, S3StorageArgs,
-    ServiceCredentialAction, SkillsAction, WorkspaceAction,
+    commands, errors, output, update, AddTarget, AuthAction, CloudApiAction, ClusterAction,
+    DatabaseAction, InitTarget, ProjectAction, S3StorageArgs, ServiceCredentialAction,
+    SkillsAction, WorkspaceAction,
 };
 use tui_banner::{Align, Banner, ColorMode, Fill, Gradient, Palette};
 
@@ -312,12 +313,6 @@ Docs: https://docs.helix-db.com/cli/command-reference/query"#)]
         action: SkillsAction,
     },
 
-    /// Manage metrics collection
-    Metrics {
-        #[command(subcommand)]
-        action: MetricsAction,
-    },
-
     /// Update to the latest CLI version
     Update {
         /// Force update even if already on latest version
@@ -380,7 +375,7 @@ fn removed_deploy_command_error() -> eyre::Report {
         .into()
 }
 
-fn display_welcome(update_available: Option<String>, skills_update_available: bool) {
+fn display_welcome() {
     if let Ok(banner) = Banner::new("> HELIX DB") {
         let banner = banner
             .color_mode(ColorMode::TrueColor)
@@ -403,16 +398,6 @@ fn display_welcome(update_available: Option<String>, skills_update_available: bo
         style("Helix DB CLI").bold(),
         style(format!("v{version}")).dim()
     );
-
-    if let Some(latest_version) = update_available {
-        println!("  Update available: v{version} -> v{latest_version}");
-        println!("  Run 'helix update' to upgrade\n");
-    }
-
-    if skills_update_available {
-        println!("  Helix skills update available");
-        println!("  Run 'helix skills update' to refresh\n");
-    }
 
     print_section("Getting Started");
     print_command("helix chef", "Bootstrap a Helix app with an AI agent", 38);
@@ -549,7 +534,6 @@ fn print_help() {
 
     print_section("CLI");
     print_command("skills", "Install, update, and list Helix agent skills", W);
-    print_command("metrics", "Manage telemetry collection", W);
     print_command("update", "Update the CLI to the latest version", W);
     print_command("feedback", "Send feedback to the Helix team", W);
     print_command("help", "Show this help", W);
@@ -594,26 +578,13 @@ async fn main() -> Result<()> {
     };
     output::OutputMode::from_flags(cli.json, cli.quiet, cli.verbose).set();
 
-    let metrics_sender = metrics_sender::MetricsSender::new(env!("CARGO_PKG_VERSION"));
-    metrics_sender.send_cli_install_event_if_first_time();
-    // Update notices are chrome; JSON consumers never see them, so skip the
-    // network round-trips entirely.
-    let (update_available, skills_update_available) = if cli.json {
-        (None, false)
-    } else {
-        (
-            update::check_for_updates().await?,
-            update::check_skills_update().await,
-        )
-    };
-
     let result = match cli.command {
         None if cli.json => output::emit(
             &serde_json::json!({ "version": update::current_version() }),
             |_| Ok(()),
         ),
         None => {
-            display_welcome(update_available, skills_update_available);
+            display_welcome();
             Ok(())
         }
         Some(Commands::Init {
@@ -631,7 +602,7 @@ async fn main() -> Result<()> {
             };
             commands::init::run(path, target, skills).await
         }
-        Some(Commands::Chef {}) => commands::chef::run(&metrics_sender).await,
+        Some(Commands::Chef {}) => commands::chef::run().await,
         Some(Commands::Add { path, target }) => commands::add::run(path, target).await,
         Some(Commands::Start {
             instance,
@@ -691,15 +662,12 @@ async fn main() -> Result<()> {
         }
         Some(Commands::Delete { instance, yes }) => commands::delete::run(instance, yes).await,
         Some(Commands::Skills { action }) => commands::skills::run(action).await,
-        Some(Commands::Metrics { action }) => commands::metrics::run(action).await,
         Some(Commands::Update { force, v1 }) => commands::update::run(force, v1).await,
         Some(Commands::Feedback { message }) => commands::feedback::run(message).await,
         Some(Commands::Compile { .. }) => Err(removed_query_command_error("compile")),
         Some(Commands::Check { .. }) => Err(removed_query_command_error("check")),
         Some(Commands::Deploy { .. }) => Err(removed_deploy_command_error()),
     };
-
-    let _ = metrics_sender.shutdown().await;
 
     let Err(error) = result else {
         return Ok(());

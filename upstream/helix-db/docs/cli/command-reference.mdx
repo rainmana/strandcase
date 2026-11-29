@@ -5,6 +5,8 @@ description: "Every Helix CLI command, grouped by what it manages"
 pageType: "Reference"
 ---
 
+{/* Modified by Strandcase to remove upstream usage reporting. */}
+
 <div className="flex flex-wrap gap-2"><Badge color="gray" size="sm">Reference</Badge></div>
 
 Every `helix` command, grouped the same way as `helix --help`. **Scope** shows whether a command
@@ -55,7 +57,6 @@ They never accept or store application database keys or service credentials.
 | Command | Scope | Purpose |
 | --- | --- | --- |
 | [`helix skills`](/cli/command-reference/skills) | CLI | Install, update, and list the Helix agent skills |
-| [`helix metrics`](/cli/command-reference/metrics) | CLI | Configure CLI telemetry collection |
 | [`helix update`](/cli/command-reference/update) | CLI | Update the CLI to the latest version |
 | [`helix feedback`](/cli/command-reference/feedback) | CLI | Open a pre-filled feedback issue on GitHub |
 

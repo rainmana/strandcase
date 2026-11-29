@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import "./agent.css";
 import {
   Suspense,
@@ -53,8 +54,7 @@ import {
   writeStorage,
 } from "../../kit";
 import type { DockSeed } from "../../shell/context";
-import { activeSection } from "../../shell/nav";
-import { recordQuestionAsked } from "../../shell/star-prompt";
+
 import { useWorkspace } from "../../ui";
 import { loadVersion } from "../ontology/model";
 import { dashboardQueries } from "../dashboards/queries";
@@ -937,7 +937,6 @@ function AskedBlock({
   onNavigate?: () => void;
 }) {
   const { id: ws } = useWorkspace(),
-    location = useLocation(),
     qc = useQueryClient();
   const [pending, setPending] = useState(false),
     [error, setError] = useState<unknown>(null),
@@ -1035,15 +1034,11 @@ function AskedBlock({
           setPending(true);
           setError(null);
           try {
-            await sendAgentMessage(
-              ws,
-              {
-                threadId: turn.threadId || "",
-                answers: { turnId: turn.id, answers },
-                clientToken: token,
-              },
-              activeSection(location.pathname) ?? "none",
-            );
+            await sendAgentMessage(ws, {
+              threadId: turn.threadId || "",
+              answers: { turnId: turn.id, answers },
+              clientToken: token,
+            });
             return true;
           } catch (e) {
             setError(e);
@@ -1254,19 +1249,14 @@ export function Composer({
     setPending(true);
     setError(null);
     try {
-      const r = await sendAgentMessage(
-        ws,
-        {
-          ...(threadId ? { threadId } : {}),
-          text: text.trim(),
-          ...(context ? { pageContext: context } : {}),
-          clientToken: token,
-        },
-        activeSection(location.pathname) ?? "none",
-      );
+      const r = await sendAgentMessage(ws, {
+        ...(threadId ? { threadId } : {}),
+        text: text.trim(),
+        ...(context ? { pageContext: context } : {}),
+        clientToken: token,
+      });
       setText("");
       setToken(crypto.randomUUID());
-      void recordQuestionAsked();
       onSent(r.thread.id);
     } catch (e) {
       setError(e);

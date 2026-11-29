@@ -1,3 +1,5 @@
+# Modified by Strandcase contributors to apply the local Next.js privacy patch.
+
 # Helix Foundry's site as a local build (src/shared/deployment.ts): one owner
 # on this machine, no sign-in. It needs, at run time:
 #   HELIX_WFE_ORIGIN     the local API, e.g. http://pod:8081
@@ -10,6 +12,7 @@ FROM node:24-bookworm-slim AS build
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-lock.yaml ./
+COPY patches/ patches/
 # The install's postinstall copies pdf.js's assets into public/pdfjs.
 COPY scripts/pdfjs-assets.mjs scripts/
 RUN pnpm install --frozen-lockfile

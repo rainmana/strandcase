@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import "./agent.css";
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,7 +10,7 @@ import type {
   FoundryAgentHostPairingResponse,
   FoundryAgentRuntime,
 } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
+
 import { sentence } from "../../api";
 import {
   Button,
@@ -118,7 +119,6 @@ export function AssistantRuntimePanel() {
     setPairing(
       paired.online ? undefined : { kind: "paired", hostId: paired.id, name },
     );
-    trackEvent("agent_helper_paired");
     notify(`Paired ${name}.`);
   }, [data, pairing]);
 

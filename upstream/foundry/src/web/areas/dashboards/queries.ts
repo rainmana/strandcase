@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type {
   AddDashboardQuestionVisualRequest,
   CreateDashboardRequest,
@@ -14,14 +15,12 @@ import type {
   UpdateDashboardSettingsRequest,
 } from "../../../shared/wfe";
 import type { QueryClient } from "@tanstack/react-query";
-import { api, refusalOf } from "../../api";
-import { trackEvent, type DashboardAction } from "../../analytics";
+import { api } from "../../api";
+
 import { readGraph } from "../explore/graph-read";
 import { tileDraw, type LoadRead, type TileDraw } from "./model";
 
-// The dashboards' WFE calls (src/shared/wfe.ts "Dashboards"), and the
-// analytics each reports once the WFE accepts it, or why it refused: never
-// a name, a title or a query. A tile is read as the viewer through its
+// A tile is read as the viewer through its
 // load's :read (explore/graph-read.ts readGraph), the tiles of one load in
 // one call, cached under the ontology's reads so a job's end refreshes them.
 
@@ -95,27 +94,12 @@ export function keepDashboard(
   });
 }
 
-/** A call that reports its action once accepted, and why it was refused. */
-async function reported<T>(
-  action: DashboardAction,
-  call: () => Promise<T>,
-): Promise<T> {
-  return call().catch((e: unknown) => {
-    trackEvent("dashboard_refused", { action, reason: refusalOf(e) });
-    throw e;
-  });
-}
-
 /** Makes a dashboard; the same client token returns the one made. */
 export async function createDashboard(
   ws: string,
   body: CreateDashboardRequest,
-  from: "analyst",
 ): Promise<FoundryDashboard> {
-  const { dashboard } = await reported("create", () =>
-    api<DashboardResponse>(at(ws), body),
-  );
-  trackEvent("dashboard_created", { from });
+  const { dashboard } = await api<DashboardResponse>(at(ws), body);
   return dashboard;
 }
 
@@ -126,26 +110,20 @@ export async function updateDashboard(
   body: Omit<UpdateDashboardRequest, "specJson"> & { spec?: DashboardSpec },
 ): Promise<FoundryDashboard> {
   const { spec, ...rest } = body;
-  const { dashboard } = await reported("edit", () =>
-    api<DashboardResponse>(
-      `${at(ws)}/${enc(id)}`,
-      {
-        ...rest,
-        ...(spec ? { specJson: JSON.stringify(spec) } : {}),
-      } satisfies UpdateDashboardRequest,
-      "PATCH",
-    ),
+  const { dashboard } = await api<DashboardResponse>(
+    `${at(ws)}/${enc(id)}`,
+    {
+      ...rest,
+      ...(spec ? { specJson: JSON.stringify(spec) } : {}),
+    } satisfies UpdateDashboardRequest,
+    "PATCH",
   );
-  trackEvent("dashboard_edited", { tiles: !!spec });
   return dashboard;
 }
 
 /** Deletes a dashboard and its public link. */
 export async function deleteDashboard(ws: string, id: string) {
-  await reported("delete", () =>
-    api(`${at(ws)}/${enc(id)}`, undefined, "DELETE"),
-  );
-  trackEvent("dashboard_deleted");
+  await api(`${at(ws)}/${enc(id)}`, undefined, "DELETE");
 }
 
 /** Pins or unpins a dashboard for the whole workspace (owners and admins). */
@@ -155,13 +133,13 @@ export async function pinDashboard(
   pinned: boolean,
   expectedRevision: string,
 ): Promise<FoundryDashboard> {
-  const { dashboard } = await reported("pin", () =>
-    api<DashboardResponse>(`${at(ws)}/${enc(id)}:pin`, {
+  const { dashboard } = await api<DashboardResponse>(
+    `${at(ws)}/${enc(id)}:pin`,
+    {
       pinned,
       expectedRevision,
-    } satisfies PinDashboardRequest),
+    } satisfies PinDashboardRequest,
   );
-  trackEvent(pinned ? "dashboard_pinned" : "dashboard_unpinned");
   return dashboard;
 }
 
@@ -171,12 +149,10 @@ export async function addQuestionVisual(
   id: string,
   body: AddDashboardQuestionVisualRequest,
 ): Promise<FoundryDashboard> {
-  const { dashboard } = await reported("add_visual", () =>
-    api<DashboardResponse>(`${at(ws)}/${enc(id)}:add-question-visual`, body),
+  const { dashboard } = await api<DashboardResponse>(
+    `${at(ws)}/${enc(id)}:add-question-visual`,
+    body,
   );
-  trackEvent("dashboard_visual_added", {
-    load: body.pinLoad ? "pinned" : "current",
-  });
   return dashboard;
 }
 
@@ -188,16 +164,15 @@ export async function publishDashboard(
   ws: string,
   id: string,
   expectedRevision: string,
-  first: boolean,
   expiry?: DashboardLinkExpiry,
 ): Promise<FoundryDashboard> {
-  const { dashboard } = await reported("publish", () =>
-    api<DashboardResponse>(`${at(ws)}/${enc(id)}:publish`, {
+  const { dashboard } = await api<DashboardResponse>(
+    `${at(ws)}/${enc(id)}:publish`,
+    {
       expectedRevision,
       ...(expiry ? { expiry } : {}),
-    } satisfies PublishDashboardRequest),
+    } satisfies PublishDashboardRequest,
   );
-  trackEvent("dashboard_published", { first });
   return dashboard;
 }
 
@@ -206,10 +181,10 @@ export async function unpublishDashboard(
   ws: string,
   id: string,
 ): Promise<FoundryDashboard> {
-  const { dashboard } = await reported("unpublish", () =>
-    api<DashboardResponse>(`${at(ws)}/${enc(id)}:unpublish`, {}),
+  const { dashboard } = await api<DashboardResponse>(
+    `${at(ws)}/${enc(id)}:unpublish`,
+    {},
   );
-  trackEvent("dashboard_unpublished");
   return dashboard;
 }
 
@@ -223,6 +198,5 @@ export async function setPublicLinks(
     { publicLinks } satisfies UpdateDashboardSettingsRequest,
     "PATCH",
   );
-  trackEvent("dashboard_public_links_set", { on: publicLinks });
   return settings || {};
 }

@@ -1,11 +1,12 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type {
   ApprovePartnerAppAuthorizationRequest,
   ApprovePartnerAppAuthorizationResponse,
   GetPartnerAppAuthorizationResponse,
   ListPartnerAppInstallsResponse,
 } from "../../../shared/wfe";
-import { trackEvent } from "../../analytics";
-import { api, refusalOf } from "../../api";
+
+import { api } from "../../api";
 import type { PartnerRequest } from "./partner-apps-model";
 
 // Connected apps' WFE calls (hosted only): an app's request as Helix reads
@@ -53,16 +54,11 @@ export async function approve(
   ws: string,
   body: ApprovePartnerAppAuthorizationRequest,
 ): Promise<string> {
-  try {
-    const { redirectUrl } = await api<ApprovePartnerAppAuthorizationResponse>(
-      `/v1/workspaces/${enc(ws)}/partner-apps/authorization:approve`,
-      body,
-    );
-    return redirectUrl || "";
-  } catch (e) {
-    trackEvent("partner_app_approve_refused", { reason: refusalOf(e) });
-    throw e;
-  }
+  const { redirectUrl } = await api<ApprovePartnerAppAuthorizationResponse>(
+    `/v1/workspaces/${enc(ws)}/partner-apps/authorization:approve`,
+    body,
+  );
+  return redirectUrl || "";
 }
 
 /** The workspace's live installs, the most recently used first (owners and admins). */

@@ -1,18 +1,17 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, X } from "lucide-react";
 import type { FoundryDocumentSet } from "../../../shared/wfe";
-import { jobStarted, trackEvent } from "../../analytics";
+
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { Button, IconButton, SourceLogo, cx } from "../../kit";
 import { AiGate, SettingsLinked, useAiConfigured } from "../workspace/ai-gate";
 import { documentsChanged, uploadDocument } from "./documents-api";
 import {
-  fileRead,
   formatBytes,
-  formatOf,
   kindText,
   readsText,
   uploadText,
@@ -57,22 +56,6 @@ export function useUploads() {
       (s) => set(u.key, s),
       retry,
     );
-    // The same bytes already in the workspace are no new document.
-    const format =
-      end.step === "done" &&
-      end.result.kind !== "existing" &&
-      formatOf(end.document.mediaType)?.mediaType;
-    if (format) {
-      trackEvent("document_uploaded", { format });
-      // A table file or PDF Foundry reads next: its end is reported once a
-      // read of the documents sees it.
-      if (end.step === "done" && fileRead(end.document).state === "reading")
-        jobStarted({ job: "read" }, end.document.id);
-    }
-    if (end.step === "failed")
-      trackEvent("document_upload_failed", {
-        reason: end.retry ? "error" : "refused",
-      });
     return end;
   };
   // Uploads may start reads in any ontology: once a batch settles, what

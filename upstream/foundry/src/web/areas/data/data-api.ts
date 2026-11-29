@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { LOCAL } from "../../../shared/deployment";
@@ -25,14 +26,9 @@ import type {
   TestConnectorResponse,
   UpdateConnectorRequest,
 } from "../../../shared/wfe";
-import { jobSeen, jobStarted, type SyncFrom } from "../../analytics";
+
 import { api } from "../../api";
-import {
-  eventSourceWaiting,
-  isEventSource,
-  isKnownKind,
-  isLiveSync,
-} from "./model";
+import { eventSourceWaiting, isEventSource, isLiveSync } from "./model";
 
 // The Data area's WFE calls: query options for TanStack Query and the
 // changes. Keys start with the workspace, and every connector query sits
@@ -77,16 +73,6 @@ export const connectorsQuery = (workspaceId: string, waiting = false) => ({
   queryFn: async () => {
     const r = await api<ListConnectorsResponse>(
       `${foundry(workspaceId)}/connectors`,
-    );
-    jobSeen(
-      "sync",
-      (r.connectors || []).map(
-        (c) =>
-          c.lastSync && {
-            ...c.lastSync,
-            kind: isKnownKind(c.kind) ? c.kind : ("other" as const),
-          },
-      ),
     );
     return r;
   },
@@ -221,13 +207,11 @@ export const deleteConnector = (workspaceId: string, connectorId: string) =>
 export const syncConnector = async (
   workspaceId: string,
   connectorId: string,
-  from: SyncFrom,
 ) => {
   const r = await api<ConnectorSyncResponse>(
     `${connectorPath(workspaceId, connectorId)}:sync`,
     {},
   );
-  jobStarted({ job: "sync", from }, r.sync.id);
   return r;
 };
 

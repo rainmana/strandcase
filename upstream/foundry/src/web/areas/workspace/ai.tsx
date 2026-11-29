@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import "./workspace.css";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +20,7 @@ import type {
   FoundryOllamaServer,
 } from "../../../shared/wfe";
 import { Button, ConfirmDialog, Panel, Select, SkeletonText } from "../../kit";
-import { trackEvent } from "../../analytics";
+
 import { sentence } from "../../api";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -540,7 +541,6 @@ function OwnerForm({
       );
       if (next.pending && apiKey.trim())
         onSaved({ id: next.pending.id, key: apiKey.trim() });
-      trackEvent("ai_provider_saved", { kind: choice?.kind ?? "default" });
       setConfirming(false);
       qc.setQueryData(AI.aiKey(id), next);
       if (!choice) {

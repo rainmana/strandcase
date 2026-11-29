@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import type {
   AnswerOntologyGenerationRequest,
   AskQuestionRequest,
@@ -25,13 +26,8 @@ import type {
   SetCurrentOntologyVersionRequest,
   StopLoadEnrichmentResponse,
 } from "../../../shared/wfe";
-import {
-  jobSeen,
-  jobStarted,
-  trackEvent,
-  type SampleJob,
-} from "../../analytics";
-import { api, ApiError, refusalOf } from "../../api";
+
+import { api } from "../../api";
 import { watchJob } from "./watched-jobs";
 
 // The Ontology area's WFE calls, as TanStack Query options keyed by
@@ -161,8 +157,6 @@ export const ontologyQueries = {
       const r = await api<ListOntologyGenerationsResponse>(
         `${at(ws, o)}/generations?limit=100`,
       );
-      jobSeen("generation", r.generations || []);
-      jobSeen("revision", r.generations || []);
       return r;
     },
     refetchInterval: (q: {
@@ -180,8 +174,6 @@ export const ontologyQueries = {
       const r = await api<OntologyGenerationResponse>(
         `${at(ws, o)}/generations/${enc(id)}`,
       );
-      jobSeen("generation", [r.generation]);
-      jobSeen("revision", [r.generation]);
       return r;
     },
     // Only while it is live, slowly while it waits for answers: a refused
@@ -199,7 +191,6 @@ export const ontologyQueries = {
     queryKey: [ws, "ontology", o, "loads"],
     queryFn: async () => {
       const r = await api<ListLoadsResponse>(`${at(ws, o)}/loads`);
-      jobSeen("load", r.loads || []);
       return r;
     },
     refetchInterval: (q: { state: { data?: ListLoadsResponse } }) =>
@@ -210,7 +201,6 @@ export const ontologyQueries = {
     queryKey: [ws, "ontology", o, "loads", id],
     queryFn: async () => {
       const r = await api<LoadResponse>(`${at(ws, o)}/loads/${enc(id)}`);
-      jobSeen("load", [r.load]);
       return r;
     },
     refetchInterval: (q: { state: { data?: LoadResponse } }) =>
@@ -229,18 +219,10 @@ export const createOntology = (ws: string, body: CreateOntologyRequest) =>
  * s). Reports its start and how it ended, never the domain.
  */
 export const researchCompany = async (ws: string, domain: string) => {
-  trackEvent("company_research_started");
   const r = await api<ResearchCompanyResponse>(
     `/v1/workspaces/${enc(ws)}/foundry/company-research`,
     { domain },
-  ).catch((e: unknown) => {
-    trackEvent("company_research_failed", { reason: refusalOf(e) });
-    throw e;
-  });
-  trackEvent("company_research_done", {
-    fetched: !!r.research?.fetched,
-    questions: r.research?.questions?.length || 0,
-  });
+  );
   return r;
 };
 
@@ -256,11 +238,7 @@ export const draftGoal = async (
   const r = await api<DraftGoalResponse>(
     `/v1/workspaces/${enc(ws)}/foundry/company-research/${enc(researchId)}:draft-goal`,
     body,
-  ).catch((e: unknown) => {
-    trackEvent("goal_draft_failed", { reason: refusalOf(e) });
-    throw e;
-  });
-  trackEvent("goal_drafted");
+  );
   return r;
 };
 
@@ -279,15 +257,6 @@ export const generateOntology = async (
   const r = await api<OntologyGenerationResponse>(
     `${at(ws, o)}:generate`,
     body,
-  ).catch((e: unknown) => {
-    // A 409 is an earlier attempt's live generation, which callers follow.
-    if (!(e instanceof ApiError && e.status === 409))
-      trackEvent("generation_refused", { reason: refusalOf(e) });
-    throw e;
-  });
-  jobStarted(
-    { job: "generation", source: body.sample ? "sample" : "ai" },
-    r.generation?.id,
   );
   if (r.generation?.id)
     watchJob(ws, { kind: "generation", ontologyId: o, id: r.generation.id });
@@ -307,19 +276,7 @@ export const answerGeneration = async (
   const r = await api<OntologyGenerationResponse>(
     `${at(ws, o)}/generations/${enc(g)}:answer`,
     body,
-  ).catch((e: unknown) => {
-    trackEvent("generation_answer_refused", { reason: refusalOf(e) });
-    throw e;
-  });
-  trackEvent("generation_answered", {
-    with: !body.useDefaults
-      ? "answers"
-      : body.answers.length
-        ? "some_defaults"
-        : "defaults",
-  });
-  // Its end is this browser's to report from now on.
-  jobStarted({ job: "generation", source: "ai" }, r.generation?.id, false);
+  );
   return r;
 };
 
@@ -329,7 +286,6 @@ export const cancelGeneration = async (ws: string, o: string, g: string) => {
     `${at(ws, o)}/generations/${enc(g)}:cancel`,
     {},
   );
-  trackEvent("generation_cancelled");
   return r;
 };
 
@@ -342,27 +298,18 @@ export const setCurrentVersion = async (
     `${at(ws, o)}:set-current`,
     body,
   );
-  trackEvent("version_made_current");
   return r;
 };
 
 /**
- * Starts a load of `versionId`; the same client token is the same load. The
- * sample's tour passes `sample`, so its end is also reported as the sample's.
+ * Starts a load of `versionId`. The same client token identifies the same load.
  */
 export const createLoad = async (
   ws: string,
   o: string,
   body: CreateLoadRequest,
-  sample?: SampleJob,
 ) => {
-  const r = await api<LoadResponse>(`${at(ws, o)}/loads`, body).catch(
-    (e: unknown) => {
-      trackEvent("load_refused", { reason: refusalOf(e) });
-      throw e;
-    },
-  );
-  jobStarted({ job: "load", sample }, r.load.id);
+  const r = await api<LoadResponse>(`${at(ws, o)}/loads`, body);
   watchJob(ws, { kind: "load", ontologyId: o, id: r.load.id });
   return r;
 };
@@ -376,7 +323,6 @@ export const setCurrentLoad = async (ws: string, o: string, id: string) => {
     `${at(ws, o)}/loads/${enc(id)}:set-current`,
     {},
   );
-  trackEvent("load_made_current");
   return r;
 };
 
@@ -408,13 +354,6 @@ export const reviseOntologyVersion = async (
   const r = await api<OntologyGenerationResponse>(
     `${at(ws, o)}/versions/${enc(versionId)}:revise`,
     body,
-  ).catch((e: unknown) => {
-    trackEvent("revision_refused", { reason: refusalOf(e) });
-    throw e;
-  });
-  jobStarted(
-    { job: "revision", mode: body.dryRun ? "preview" : "save" },
-    r.generation?.id,
   );
   // A preview is waited for where it was asked; a save may be left.
   if (!body.dryRun && r.generation?.id)
@@ -437,7 +376,6 @@ export const questionQueries = {
       const r = await api<ListQuestionsResponse>(
         questions(ws, o) + (thread ? `?threadId=${enc(thread)}` : ""),
       );
-      jobSeen("question", r.questions || []);
       return r;
     },
     refetchInterval: (q: { state: { data?: ListQuestionsResponse } }) =>
@@ -448,7 +386,6 @@ export const questionQueries = {
     queryKey: [ws, "ontology", o, "questions", "one", id],
     queryFn: async () => {
       const r = await api<QuestionResponse>(`${questions(ws, o)}/${enc(id)}`);
-      jobSeen("question", [r.question]);
       return r;
     },
     refetchInterval: (q: { state: { data?: QuestionResponse } }) =>
@@ -480,23 +417,14 @@ export const questionEvents = (
   );
 
 /**
- * Asks about a load; the same client token is the same question. The sample's
- * tour passes `sample` for its first question, whose end is also reported as
- * the sample's.
+ * Asks about a load. The same client token identifies the same question.
  */
 export const askQuestion = async (
   ws: string,
   o: string,
   body: AskQuestionRequest,
-  sample?: SampleJob,
 ) => {
-  const r = await api<QuestionResponse>(questions(ws, o), body).catch(
-    (e: unknown) => {
-      trackEvent("question_refused", { reason: refusalOf(e) });
-      throw e;
-    },
-  );
-  jobStarted({ job: "question", sample }, r.question.id);
+  const r = await api<QuestionResponse>(questions(ws, o), body);
   return r;
 };
 
@@ -506,6 +434,5 @@ export const cancelQuestion = async (ws: string, o: string, id: string) => {
     `${questions(ws, o)}/${enc(id)}:cancel`,
     {},
   );
-  trackEvent("question_cancelled");
   return r;
 };

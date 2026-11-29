@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +17,7 @@ import type {
   FoundryCompanyResearch,
   FoundryEventSourceMode,
 } from "../../../shared/wfe";
-import { ApiError, refusalOf, sentence } from "../../api";
+import { ApiError, sentence } from "../../api";
 import {
   Button,
   ButtonLink,
@@ -32,7 +33,7 @@ import {
   formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
-import { trackEvent } from "../../analytics";
+
 import { canManage, useWorkspace } from "../../ui";
 import { ConnectData } from "../data/connect-data";
 import { SignInReturn } from "../data/sign-in";
@@ -72,7 +73,7 @@ import {
   correctedSummary,
 } from "./model";
 import { Callout, type Arrival } from "./parts";
-import { SAMPLE, isSampleConnector, isSampleSet } from "./sample";
+import { isSampleConnector, isSampleSet } from "./sample";
 import {
   createOntology,
   draftGoal,
@@ -493,12 +494,6 @@ export function NewOntologyPage() {
     goal,
     made,
   ]);
-
-  // The workspace's first ontology of its own: none but the sample's.
-  const first =
-    onboarding ||
-    (!!ontologies.data &&
-      !ontologies.data.ontologies?.some((o) => o.name !== SAMPLE.ontology));
   const wizard = newOntologyWizard(
     {
       company,
@@ -623,16 +618,6 @@ export function NewOntologyPage() {
   useEffect(() => {
     if (flow.draft.kind === "done") goalField.current?.focus();
   }, [flow.draft]);
-  // The step shown, for where the wizard is left (Databuddy drops ?step=),
-  // once `first` is known.
-  const shown =
-    !choosing &&
-    canManage(role) &&
-    (onboarding || !!ontologies.data) &&
-    step.id;
-  useEffect(() => {
-    if (shown) trackEvent("ontology_step_shown", { step: shown, first });
-  }, [shown, first]);
   const crumbs = onboarding
       ? undefined
       : [{ label: "Ontologies", to: paths.ontologies() }],
@@ -769,9 +754,6 @@ export function NewOntologyPage() {
         void qc.invalidateQueries({ queryKey: [id, key] });
     } catch (e) {
       setError(e);
-      trackEvent("ontology_create_failed", {
-        reason: isNoSubscription(e) ? "no_subscription" : refusalOf(e),
-      });
       void qc.invalidateQueries({ queryKey: [id, "databases"] });
     } finally {
       setPending(false);
@@ -948,7 +930,6 @@ export function NewOntologyPage() {
                 size="sm"
                 iconRight={ArrowRight}
                 onClick={() => {
-                  trackEvent("onboarding_own_data_clicked");
                   setOwn(true);
                   go(wizard.steps[0]!.id);
                 }}
@@ -958,10 +939,7 @@ export function NewOntologyPage() {
             </section>
           </div>
           <p className="on-start-sample">
-            <Link
-              to={paths.sampleTour()}
-              onClick={() => trackEvent("sample_clicked")}
-            >
+            <Link to={paths.sampleTour()}>
               Or look around a sample company first
             </Link>
           </p>

@@ -1,3 +1,4 @@
+// Modified by Strandcase to remove upstream usage reporting.
 use crate::{
     corpus::{self, Scenario},
     report::Status,
@@ -86,9 +87,7 @@ pub(crate) async fn execute_tracked(
     let source = HelixDbSource::InMemory {
         database: "opencypher-tck".into(),
     };
-    let config = source
-        .embedded_default_config()
-        .with_query_telemetry(db::config::QueryTelemetry::Disabled);
+    let config = source.embedded_default_config();
     let db = HelixDB::open_with_config(source, config).await?;
     // Drop only the statement future on timeout; retain the database handle
     // until close has shut down its tasks, including aborted write transactions.

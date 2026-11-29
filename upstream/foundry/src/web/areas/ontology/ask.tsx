@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to remove product analytics.
 import "./ask.css";
 import {
   Fragment,
@@ -51,7 +52,7 @@ import {
 import { sentence } from "../../api";
 import { paths } from "../../paths";
 import { canManage, useWorkspace } from "../../ui";
-import { trackEvent } from "../../analytics";
+
 import { connectorsQuery } from "../data/data-api";
 import {
   documentSetQueries,
@@ -135,7 +136,6 @@ import { drawable, placeVisuals, visualPlan } from "./ask-visuals";
 import { PinVisual } from "../dashboards/pin-visual";
 import { OntologyPicker, ontologyName, useOntology } from "./scope";
 import { useSources } from "./sources";
-import { recordQuestionAsked } from "../../shell/star-prompt";
 
 // /ask/:ontologyId: questions about a load, answered by the
 // ontology agent's read-only query agent, laid out as a
@@ -1571,7 +1571,6 @@ function GapDraft({
             }),
         }),
       })}
-      onClick={() => trackEvent("gap_draft_opened", { kind: draft.kind })}
     >
       {draft.label}
     </ButtonLink>
@@ -1635,7 +1634,6 @@ function Composer({
       });
       setText("");
       setToken(crypto.randomUUID());
-      void recordQuestionAsked();
       await qc.invalidateQueries({
         queryKey: [ws, "ontology", o, "questions"],
       });
