@@ -49,6 +49,9 @@ jobs:
           channel=$(python -c 'import tomllib; print(tomllib.load(open("upstream/helix-db/rust-toolchain.toml", "rb"))["toolchain"]["channel"], end="")')
           rustup toolchain install "$channel" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
+          fi
 
       - name: Install Linux desktop development packages
         if: runner.os == 'Linux'

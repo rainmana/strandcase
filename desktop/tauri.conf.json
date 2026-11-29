@@ -25,6 +25,7 @@
       "../upstream/foundry/public/connectors/LICENSE": "licenses/connector-icons-MIT.txt",
       "../upstream/foundry/public/providers/LICENSE": "licenses/provider-icons-MIT.txt"
     },
+    "macOS": { "minimumSystemVersion": "13.0" },
     "windows": {
       "webviewInstallMode": { "type": "skip" }
     }
