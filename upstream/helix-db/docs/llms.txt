@@ -1,0 +1,211 @@
+# HelixDB
+
+> HelixDB combines a property graph, approximate vector search, and BM25 full-text search behind one operation-tree query model. Requests run through Cloud, a local server, or the embedded runtime.
+
+Quickstart (local instance requires Docker or Podman):
+
+macOS and Linux:
+```bash
+curl -sSL "https://install.helix-db.com" | bash   # install the helix CLI
+```
+
+Windows PowerShell:
+```powershell
+irm https://raw.githubusercontent.com/HelixDB/helix-db/main/crates/cli/install.ps1 | iex
+```
+
+Then:
+```bash
+helix init local                                  # scaffold helix.toml + examples/
+helix start dev                                   # start a local instance
+helix query dev -e 'writeBatch().varAs("alice", g().addN("User", { username: "alice" })).returning(["alice"])'
+helix query dev -e 'readBatch().varAs("users", g().nWithLabel("User")).returning(["users"])'
+```
+
+Full walkthrough: https://docs.helix-db.com/database/helix-db/start-here/quickstart
+
+## HelixDB developer resources
+- [HelixDB HTTP API documentation](https://docs.helix-db.com/database/helix-db/query-guides/http-api): Request contract, authentication, headers, responses, and examples for `POST /v2/query`.
+- [HelixDB OpenAPI specification](https://www.helix-db.com/openapi.json): OpenAPI 3.1 JSON for the public HelixDB HTTP API.
+- [HelixDB authentication guide for agents](https://www.helix-db.com/auth.md): Supported API-key and OAuth surfaces, with links to machine-readable discovery metadata.
+- [HelixDB unified MCP endpoint](https://docs.helix-db.com/database/helix-cloud/connect/mcp): Connect human OAuth, scoped service credentials, and agent registrations to authorized tools on one endpoint.
+- [HelixDB AI Catalog](https://www.helix-db.com/.well-known/ai-catalog.json): ARD catalog of HelixDB agent resources.
+
+## Helix Foundry — Start Here
+- [What is Helix Foundry?](https://docs.helix-db.com/foundry/start-here/introduction): Helix Foundry connects the systems your company runs into one ontology, so your people and agents answer questions across them, with every answer cited to its source — Page type: Concept
+- [Helix Foundry quickstart](https://docs.helix-db.com/foundry/start-here/quickstart): Sign in, create a workspace's first ontology from a connected source or your documents, let Foundry draft and load it into a new Helix database, then ask it a question and explore it — Page type: Tutorial
+- [Try Foundry on a sample company](https://docs.helix-db.com/foundry/start-here/sample-company): Watch Helix Foundry connect a made-up company's database and documents, build an ontology, load it into a Helix database and answer a question, before you connect your own data — Page type: Tutorial
+- [Workspaces and navigation](https://docs.helix-db.com/foundry/start-here/workspaces-and-navigation): Sign in to Helix Foundry, choose or create a workspace, find your way with the sidebar, the section panels, search and themes, and see which emails Foundry sends — Page type: Guide
+- [Why an ontology instead of RAG](https://docs.helix-db.com/foundry/start-here/ontology-vs-rag): Search finds what looks relevant; Helix Foundry's ontology follows what's connected. How matching records across sources, keeping every value's source and reviewing conflicts answer questions retrieval can't — Page type: Concept
+
+## Use cases
+- [Use cases on the sample company](https://docs.helix-db.com/foundry/use-cases/sample-company): Four questions worth money or time, answered from the Acme Corp sample ontology: renewal risk, account research before a call, support triage with the customer's full context, and ops questions without a data request — Page type: Guide
+- [Run a Foundry pilot on your own data](https://docs.helix-db.com/foundry/use-cases/run-a-pilot): A checklist your coding agent can follow to run open-source Helix Foundry on a machine you control, connect your sources, build and review an ontology, and answer five agreed business questions with citations, ending in a short value report — Page type: Tutorial
+
+## Data
+- [Connect and sync data](https://docs.helix-db.com/foundry/data/connect-data): Find your way around Helix Foundry's Connectors section, add a source, test its credential, keep its tables synced and read what each table holds — Page type: Guide
+- [Upload and organise documents](https://docs.helix-db.com/foundry/data/documents): Upload Markdown, text, PDF, CSV, JSON, Parquet and other files to a Helix Foundry workspace, keep them in document sets, see how ontologies read each format, and which ontologies read each one — Page type: Guide
+- [Connectors](https://docs.helix-db.com/foundry/data/connectors): What each Helix Foundry source needs, the permissions to give it, the tables it syncs and its limits — Page type: Reference
+- [API sources](https://docs.helix-db.com/foundry/data/api-sources): Send pieces of data to Helix Foundry from your app or agent, over HTTP or the Helix MCP, with send-only tokens, and choose how ontologies read them — Page type: Guide
+
+## Ontologies
+- [Create an ontology](https://docs.helix-db.com/foundry/ontologies/create-an-ontology): Create a Helix Foundry workspace's first ontology, which Foundry names, drafts and loads for you, or another one step by step on an existing or new Helix database, and read its overview — Page type: Guide
+- [Generate and version an ontology](https://docs.helix-db.com/foundry/ontologies/generate-and-version): Ask Helix Foundry's agent to draft an ontology from your synced tables, API sources and document sets, review each version, edit it, and choose the current one — Page type: Guide
+- [Load data into a Helix database](https://docs.helix-db.com/foundry/ontologies/load-data): Write an ontology's current version, your synced tables and your documents into its Helix database, and manage its loads — Page type: Guide
+- [Review what a load couldn't decide](https://docs.helix-db.com/foundry/ontologies/review): Work through the held claims, conflicting values and unlinked names of a Helix Foundry ontology's current load on its Review page, and manage the decisions you save — Page type: Guide
+
+## Explore
+- [Explore the graph](https://docs.helix-db.com/foundry/explore/explorer): Read what a Helix Foundry load wrote as a graph: search, expand, inspect, pick a load and compare two — Page type: Guide
+- [Records and entities](https://docs.helix-db.com/foundry/explore/records-and-entities): Read a Helix Foundry load as tables by type, open a record's links and sources, and see everything about one entity — Page type: Guide
+
+## Founder
+- [Work with Founder](https://docs.helix-db.com/foundry/ask/founder): Chat with Founder, Helix Foundry's assistant: ask about your data and get cited answers, and have it prepare drafts, loads, dashboards and workflows that you run with a click — Page type: Guide
+- [Ask questions about your data](https://docs.helix-db.com/foundry/ask/ask-questions): Ask Founder questions about a Helix Foundry ontology's load in plain language, follow each step, read charts and tables, and open the records, rows and quotes its answers cite — Page type: Guide
+
+## Dashboards and workflows
+- [Dashboards](https://docs.helix-db.com/foundry/automate/dashboards): Build Helix Foundry dashboards of charts and tables over your ontologies' loads, from Founder or from an answer, pin them for the workspace, and share them inside it or at a public snapshot link — Page type: Guide
+- [Workflows](https://docs.helix-db.com/foundry/automate/workflows): Have Helix Foundry run steps for you on a schedule or when a sync, load, upload or draft ends: syncs, loads, Founder's checks and emails, approved by you before they run — Page type: Guide
+
+## Agents
+- [Use Foundry from your agent](https://docs.helix-db.com/foundry/agents/helix-mcp): Connect Claude Code, Codex or another MCP client to the Helix MCP to read and ask Helix Foundry ontologies, and to set them up with a confirmation for most changes — Page type: Guide
+- [Query Foundry from your agents](https://docs.helix-db.com/foundry/agents/query-from-agents): Have Claude Code or your own agent answer questions from a loaded Helix Foundry ontology through the Helix MCP, with every claim cited to the record, row or quote it came from — Page type: Guide
+- [Give your agent a memory](https://docs.helix-db.com/foundry/agents/agent-memory): Use a Helix Foundry API source as your agent's memory: it sends notes through the Helix MCP, reads them back by keyword with helix_foundry_recall, and your ontologies turn them into entities and facts — Page type: Guide
+
+## Workspace
+- [Members and roles](https://docs.helix-db.com/foundry/workspace/members-and-roles): See who is in a Helix Foundry workspace, invite people, and what owners, admins and members can do — Page type: Guide
+- [Share sources with people and agents](https://docs.helix-db.com/foundry/workspace/access): Choose which connections, tables and document sets a Helix Foundry member, team or agent key can read, and what a restricted member sees — Page type: Guide
+- [Plans and billing](https://docs.helix-db.com/foundry/workspace/plans-and-billing): Compare Helix Foundry Free, Pro and Max, which differ in how often connectors sync, upgrade a workspace, switch tiers, cancel, resume and manage payment, and see the Helix Cloud plan your ontologies' databases use — Page type: Guide
+- [AI models](https://docs.helix-db.com/foundry/workspace/ai-models): Choose where a Helix Foundry workspace's drafts, document reads and questions run: the default, or your own Anthropic API key on Pro or Max — Page type: Guide
+- [Usage and spending caps](https://docs.helix-db.com/foundry/workspace/usage): See what a Helix Foundry workspace has spent on AI this month, on loads, API sources, questions and use case run assessments, against each monthly cap, and how generations are capped — Page type: Guide
+
+## Reference
+- [Helix Foundry limits](https://docs.helix-db.com/foundry/reference/limits): Every Helix Foundry limit in one place: syncs, API sources, documents, generations, loads, questions, Founder, workflows, dashboards, spending, the Helix MCP and reads — Page type: Reference
+- [Security and data handling](https://docs.helix-db.com/foundry/reference/security-and-data): What Helix Foundry stores, how it seals credentials, why connectors only read, what reaches AI model providers and how to keep it local, what else it sends, who can read what, and how the local install stays on 127.0.0.1 — Page type: Reference
+- [Troubleshooting Helix Foundry](https://docs.helix-db.com/foundry/reference/troubleshooting): What Helix Foundry's sign-in, connection, sync, API source, document, generation, database, load, question, Founder, AI model and Helix MCP messages mean, and what to do — Page type: Troubleshooting
+
+## HelixDB — Start Here
+- [Introduction](https://docs.helix-db.com/database/helix-db/start-here/introduction): HelixDB is a graph database with native vector and full-text search, built on object storage — Page type: Concept
+- [Get started](https://docs.helix-db.com/database/helix-db/start-here/quickstart): Initialize HelixDB, start a local instance, run the generated query, and stop it — Page type: Tutorial
+- [Deployment options](https://docs.helix-db.com/database/helix-db/start-here/run-modes): Compare Cloud, local server, and embedded execution — Page type: Concept
+- [Local server](https://docs.helix-db.com/database/helix-db/start-here/local-development/local-server): Start HelixDB locally with memory, a persistent directory, or S3-compatible storage — Page type: Guide
+- [Embedded database](https://docs.helix-db.com/database/helix-db/start-here/local-development/embedded-database): Open HelixDB directly inside your process with explicit storage and cache settings — Page type: Guide
+- [SDK setup](https://docs.helix-db.com/database/helix-db/start-here/sdk-setup/overview): Choose a HelixDB SDK and connect it to a local or Cloud server — Page type: Guide
+- [Rust SDK](https://docs.helix-db.com/database/helix-db/start-here/sdk-setup/rust-project-setup): Build typed HelixDB queries and execute them over HTTP or an embedded engine — Page type: Guide
+- [TypeScript SDK](https://docs.helix-db.com/database/helix-db/start-here/sdk-setup/typescript-project-setup): Build typed HelixDB requests for Node.js applications — Page type: Guide
+- [Go SDK](https://docs.helix-db.com/database/helix-db/start-here/sdk-setup/go-project-setup): Build and execute HelixDB requests with ordinary Go functions — Page type: Guide
+- [Python SDK](https://docs.helix-db.com/database/helix-db/start-here/sdk-setup/python-project-setup): Build HelixDB requests with idiomatic synchronous and asynchronous Python clients — Page type: Guide
+- [Roadmap](https://docs.helix-db.com/database/helix-db/start-here/roadmap): What we're building and what's coming next — Page type: Reference
+- [Release notes](https://docs.helix-db.com/database/helix-db/start-here/release-notes): New features and changes in HelixDB, Helix Cloud, the SDKs, and the CLI — Page type: Reference
+
+## Core Concepts
+- [Data model](https://docs.helix-db.com/database/helix-db/core-concepts/data-model): Understand how HelixDB represents entities, relationships, properties, and indexes — Page type: Concept
+- [Build and run a query](https://docs.helix-db.com/database/helix-db/core-concepts/overview): Build a small write query operation by operation, then read its request and response — Page type: Tutorial
+
+## Query Guides
+- [Writing data](https://docs.helix-db.com/database/helix-db/query-guides/writing-data): Create, update, connect, and remove entities in one typed write batch — Page type: Guide
+- [Reading data](https://docs.helix-db.com/database/helix-db/query-guides/reading-data): Start a traversal from IDs, labels, properties, or previous query results — Page type: Guide
+- [Traverse relationships](https://docs.helix-db.com/database/helix-db/query-guides/traversals): Follow edges, retain row-local bindings, and control duplicate paths — Page type: Guide
+- [Secondary indexes](https://docs.helix-db.com/database/helix-db/query-guides/secondary-indexes): Accelerate equality, uniqueness, and ordered property lookups — Page type: Guide
+- [Vector indexes](https://docs.helix-db.com/database/helix-db/query-guides/vector-indexes): Create vector indexes and run nearest-neighbor search — Page type: Guide
+- [Text indexes](https://docs.helix-db.com/database/helix-db/query-guides/text-indexes): Create BM25 indexes and run ranked full-text search — Page type: Guide
+- [Prefiltered search](https://docs.helix-db.com/database/helix-db/query-guides/prefiltering): Rank only the nodes or edges a traversal reaches with vector or BM25 search — Page type: Guide
+- [Search consistency](https://docs.helix-db.com/database/helix-db/query-guides/search-consistency): Choose whether vector and text searches include unpublished index work, and handle index backpressure — Page type: Guide
+- [Filtering](https://docs.helix-db.com/database/helix-db/query-guides/filtering): Narrow traversal streams with predicates and exact search candidate sets — Page type: Guide
+- [Ordering and pagination](https://docs.helix-db.com/database/helix-db/query-guides/ordering-and-pagination): Sort traversal streams and page through them with limit, skip, range, and range indexes — Page type: Guide
+- [Shape query results](https://docs.helix-db.com/database/helix-db/query-guides/projections): Return properties, computed values, aggregates, and correlated binding rows — Page type: Guide
+- [Bind typed query parameters](https://docs.helix-db.com/database/helix-db/query-guides/parameters): Keep the operation tree stable while request values change — Page type: Guide
+- [Branch, repeat, and condition queries](https://docs.helix-db.com/database/helix-db/query-guides/advanced): Compose sub-traversals and gate named entries without leaving one transaction — Page type: Guide
+- [Query HelixDB with Cypher](https://docs.helix-db.com/database/helix-db/query-guides/cypher): Run Cypher statements beside native queries, and see which parts of openCypher HelixDB supports — Page type: Guide
+- [Query HelixDB with SQL](https://docs.helix-db.com/database/helix-db/query-guides/sql): Run SQL statements against the graph, see how tables, columns, and joins map to nodes and relationships, and which SQL HelixDB translates — Page type: Guide
+- [HelixDB HTTP API and OpenAPI specification](https://docs.helix-db.com/database/helix-db/query-guides/http-api): Call the HelixDB v2 query endpoint and discover its machine-readable OpenAPI 3.1 contract — Page type: Reference
+- [Query error reference](https://docs.helix-db.com/database/helix-db/query-guides/error-handling): Branch on stable error codes, apply retry rules, and look up every HelixDB query error — Page type: Reference
+- [Troubleshoot HelixDB](https://docs.helix-db.com/database/helix-db/query-guides/troubleshooting): Diagnose query, index, vector, embedded, and local runtime failures — Page type: Troubleshooting
+
+## Helix Cloud
+- [Get started with Helix Cloud](https://docs.helix-db.com/database/helix-cloud/start-here/using-the-cloud): Sign in, create a workspace and choose its plan, provision a database, and test the connection — Page type: Tutorial
+- [Connect to Helix Cloud](https://docs.helix-db.com/database/helix-cloud/start-here/working-with-enterprise): Connect an SDK or HTTP client to a Helix Cloud database and control request routing — Page type: Guide
+- [Architecture](https://docs.helix-db.com/database/helix-cloud/start-here/architecture): How the Helix Cloud gateway, writer, readers, caches, and object storage serve reads and writes, and what happens when the writer fails — Page type: Concept
+- [Helix Cloud MCP](https://docs.helix-db.com/database/helix-cloud/connect/mcp): Connect users and agents to the unified Helix Cloud MCP endpoint — Page type: Reference
+- [Security](https://docs.helix-db.com/database/helix-cloud/operate/security): Authenticate requests, handle API keys, and review encryption and enterprise security features — Page type: Reference
+- [Multi-tenancy](https://docs.helix-db.com/database/helix-cloud/operate/multi-tenancy): Isolate tenants with storage-level tenant databases, row-level scoping, and tenant-partitioned search indexes — Page type: Guide
+- [Guarantees](https://docs.helix-db.com/database/helix-cloud/operate/guarantees): Atomicity, isolation, durability, index activation, and read-after-write behavior — Page type: Reference
+- [Limits](https://docs.helix-db.com/database/helix-cloud/operate/limits): Understand Helix Cloud request rate limits and database constraints — Page type: Reference
+- [Tradeoffs](https://docs.helix-db.com/database/helix-cloud/operate/tradeoffs): What the Helix Cloud architecture is optimized for, and where another system may fit better — Page type: Concept
+- [Helix Cloud gateway errors](https://docs.helix-db.com/database/helix-cloud/operate/error-handling): Use stable Helix Cloud error codes, HTTP statuses, and SDK error metadata — Page type: Reference
+
+## Using the helix CLI
+- [Getting started with HelixDB CLI](https://docs.helix-db.com/cli/getting-started): Install the CLI, run locally, or link a WorkOS-authenticated Cloud database — Page type: Tutorial
+- [Local development](https://docs.helix-db.com/cli/workflows/local): Run a local instance and iterate on dynamic JSON queries — Page type: Guide
+- [Helix Cloud CLI workflow](https://docs.helix-db.com/cli/workflows/helix_cloud): Authenticate, link, query, and manage Cloud resources, and move a local project to Helix Cloud — Page type: Guide
+- [CLI configuration](https://docs.helix-db.com/cli/configuration): helix.toml keys and validation, image pinning, CLI state files, and environment variables — Page type: Reference
+- [Scripting and CI](https://docs.helix-db.com/cli/scripting): JSON output, exit codes, and non-interactive behavior of the helix CLI, and what to use from CI — Page type: Reference
+- [CLI troubleshooting](https://docs.helix-db.com/cli/troubleshooting): Fix the helix CLI's common errors for projects, local instances, queries, and Helix Cloud — Page type: Troubleshooting
+
+## CLI Command Reference
+- [CLI command reference](https://docs.helix-db.com/cli/command-reference): Every Helix CLI command, grouped by what it manages — Page type: Reference
+- [helix add](https://docs.helix-db.com/cli/command-reference/add): Add a local instance or a Helix Cloud database link to an existing project — Page type: Reference
+- [helix auth](https://docs.helix-db.com/cli/command-reference/auth): Log in to Helix Cloud, check the session, or log out — Page type: Reference
+- [helix api](https://docs.helix-db.com/cli/command-reference/api): Call a Helix Cloud API endpoint with your CLI login session — Page type: Reference
+- [helix chef](https://docs.helix-db.com/cli/command-reference/chef): Bootstrap a first HelixDB app with a coding agent — Page type: Reference
+- [helix cluster](https://docs.helix-db.com/cli/command-reference/cluster): List and inspect Helix Cloud clusters and their active indexes — Page type: Reference
+- [helix cypher](https://docs.helix-db.com/cli/command-reference/cypher): Execute or explain one Cypher statement against a local instance — Page type: Reference
+- [helix database](https://docs.helix-db.com/cli/command-reference/database): Discover and manage Helix Cloud databases and application keys — Page type: Reference
+- [helix delete](https://docs.helix-db.com/cli/command-reference/delete): Remove an instance from helix.toml and clean up its local state — Page type: Reference
+- [helix doctor](https://docs.helix-db.com/cli/command-reference/doctor): Check an instance's setup: runtime, storage, disk cache, memory, and index use — Page type: Reference
+- [helix explorer](https://docs.helix-db.com/cli/command-reference/explorer): Browse a running local instance in the graph Explorer — Page type: Reference
+- [helix feedback](https://docs.helix-db.com/cli/command-reference/feedback): Open a pre-filled feedback issue for the Helix team — Page type: Reference
+- [helix init](https://docs.helix-db.com/cli/command-reference/init): Create a local project or a WorkOS-authenticated Cloud link — Page type: Reference
+- [helix logs](https://docs.helix-db.com/cli/command-reference/logs): View local logs or recent Cloud query errors — Page type: Reference
+- [helix metrics](https://docs.helix-db.com/cli/command-reference/metrics): Configure CLI telemetry and usage metrics collection — Page type: Reference
+- [helix project](https://docs.helix-db.com/cli/command-reference/project): Discover, manage, and link Helix Cloud projects — Page type: Reference
+- [helix prune](https://docs.helix-db.com/cli/command-reference/prune): Remove Helix-owned local containers, volumes, and instance state — Page type: Reference
+- [helix query](https://docs.helix-db.com/cli/command-reference/query): Execute a direct Helix v3 query against a local instance or a Cloud database — Page type: Reference
+- [helix restart](https://docs.helix-db.com/cli/command-reference/restart): Restart a background local instance — Page type: Reference
+- [helix skills](https://docs.helix-db.com/cli/command-reference/skills): Install, refresh, and list the Helix agent skills — Page type: Reference
+- [helix start](https://docs.helix-db.com/cli/command-reference/start): Start a local instance in the background or foreground — Page type: Reference
+- [helix status](https://docs.helix-db.com/cli/command-reference/status): Inspect local runtime or current Cloud database state — Page type: Reference
+- [helix stop](https://docs.helix-db.com/cli/command-reference/stop): Stop a background local instance and remove its containers — Page type: Reference
+- [helix service-credential](https://docs.helix-db.com/cli/command-reference/service-credential): Manage workspace-owned credentials for headless agents on the unified Helix MCP endpoint — Page type: Reference
+- [helix shell](https://docs.helix-db.com/cli/command-reference/shell): Run line-oriented Helix v3 JSON requests — Page type: Reference
+- [helix update](https://docs.helix-db.com/cli/command-reference/update): Update the Helix CLI and refresh installed agent skills — Page type: Reference
+- [helix workspace](https://docs.helix-db.com/cli/command-reference/workspace): Discover WorkOS workspace memberships — Page type: Reference
+
+## Learning center
+- [Learning center](https://docs.helix-db.com/learn/index): Plain-language answers about graph databases, vector search, full-text search, AI agent memory, ontologies, and modern database architecture. — Page type: Concept
+
+## Graph databases
+- [What is a graph database?](https://docs.helix-db.com/learn/graph-databases/what-is-a-graph-database): A graph database stores things as nodes and the connections between them as edges, and answers questions by following those connections. — Page type: Concept
+- [What is the difference between a graph database and a relational database?](https://docs.helix-db.com/learn/graph-databases/graph-vs-relational-database): A relational database keeps data in tables and rebuilds connections with joins; a graph database stores connections as edges and follows them. — Page type: Concept
+- [What is a knowledge graph?](https://docs.helix-db.com/learn/graph-databases/what-is-a-knowledge-graph): A knowledge graph is a connected collection of facts about things and how they relate, organized by a schema so software can query and cite it. — Page type: Concept
+- [What is a property graph?](https://docs.helix-db.com/learn/graph-databases/what-is-a-property-graph): A property graph stores data as labeled nodes and edges with key-value properties on both, so a relationship can carry its own details. — Page type: Concept
+- [What is the difference between a property graph and RDF?](https://docs.helix-db.com/learn/graph-databases/property-graph-vs-rdf): A property graph stores nodes and edges that carry their own properties; RDF stores every fact as a three-part triple named by global IDs. — Page type: Concept
+
+## Vector search
+- [What is vector search?](https://docs.helix-db.com/learn/vector-search/what-is-vector-search): Vector search finds results by meaning instead of exact words, by comparing embeddings: lists of numbers that capture what content is about. — Page type: Concept
+- [What are vector embeddings?](https://docs.helix-db.com/learn/vector-search/what-are-vector-embeddings): A vector embedding is a list of numbers, produced by a machine learning model, that captures what a piece of content means. — Page type: Concept
+- [What is a vector database?](https://docs.helix-db.com/learn/vector-search/what-is-a-vector-database): A vector database stores embeddings, lists of numbers that capture what content means, and quickly finds the ones most similar to a query. — Page type: Concept
+- [What is HNSW?](https://docs.helix-db.com/learn/vector-search/what-is-hnsw): HNSW is a vector search index that links each vector to its nearest neighbors in layers, so a search can hop quickly to similar items. — Page type: Concept
+- [What is filtered vector search?](https://docs.helix-db.com/learn/vector-search/filtered-vector-search): Filtered vector search finds the most similar items among only those that pass a rule, such as a tenant, a date range, or a permission check. — Page type: Concept
+- [What is the difference between cosine, Euclidean, and Manhattan distance?](https://docs.helix-db.com/learn/vector-search/vector-distance-metrics): Cosine distance compares direction, Euclidean measures the straight-line gap, and Manhattan adds up the per-dimension gaps between two embeddings. — Page type: Concept
+
+## Full-text search
+- [What is full-text search?](https://docs.helix-db.com/learn/full-text-search/what-is-full-text-search): Full-text search finds documents by the words inside them and lists the best matches first, using an inverted index and a relevance score such as BM25. — Page type: Concept
+- [What is BM25?](https://docs.helix-db.com/learn/full-text-search/what-is-bm25): BM25 is a scoring formula that ranks documents for a keyword search by how rare each word is, how often it appears, and how long the document is. — Page type: Concept
+- [What is hybrid search?](https://docs.helix-db.com/learn/full-text-search/hybrid-search): Hybrid search runs a keyword search and a vector search for the same query, then merges the results so it finds both exact terms and similar meaning. — Page type: Concept
+
+## AI memory and RAG
+- [What is retrieval-augmented generation (RAG)?](https://docs.helix-db.com/learn/ai-memory/what-is-rag): RAG has an AI model answer from documents looked up at question time, so answers can use private, current data and cite their sources. — Page type: Concept
+- [What is GraphRAG?](https://docs.helix-db.com/learn/ai-memory/what-is-graphrag): GraphRAG finds context for an AI model by following links between facts in a graph, not only by matching text that is similar to the question. — Page type: Concept
+- [What is AI agent memory?](https://docs.helix-db.com/learn/ai-memory/what-is-ai-agent-memory): AI agent memory lets an AI assistant store, update, and recall what it learns across sessions, outside the model's context window. — Page type: Concept
+- [How do you build long-term memory for AI agents?](https://docs.helix-db.com/learn/ai-memory/long-term-memory-for-ai-agents): Build agent long-term memory from versioned, user-scoped facts: catch duplicates and forget on write, then search and expand on read. — Page type: Concept
+
+## Database architecture
+- [Why build a database on object storage?](https://docs.helix-db.com/learn/database-architecture/object-storage-databases): A database on object storage keeps its data in a durable object store and uses server memory and disks as cache, so storage and compute scale separately. — Page type: Concept
+- [Do you need separate graph, vector, and text databases?](https://docs.helix-db.com/learn/database-architecture/one-database-for-graph-vector-and-text): Often not. One database that stores relationships and indexes the same records for vector and keyword search avoids sync pipelines and stale copies. — Page type: Concept
+
+## Ontologies and company data
+- [What is an ontology?](https://docs.helix-db.com/learn/ontologies/what-is-an-ontology): An ontology is a shared definition of the things a business cares about, how they connect, and the rules they follow, so data from many systems means one thing. — Page type: Concept
+- [What is data provenance?](https://docs.helix-db.com/learn/ontologies/what-is-data-provenance): Data provenance is the record of where each piece of data came from and how it was produced, so people and AI answers can cite and check it. — Page type: Concept
+- [What is entity resolution?](https://docs.helix-db.com/learn/ontologies/what-is-entity-resolution): Entity resolution decides when different records or mentions refer to the same real-world thing, so its facts are joined into one entity instead of scattered. — Page type: Concept
+- [How do you extract structured data from documents?](https://docs.helix-db.com/learn/ontologies/extract-structured-data-from-documents): Turn contracts, notes, and reports into typed records and facts by defining a target shape, extracting with a model, verifying each claim against its quote, and reviewing the rest. — Page type: Concept
+- [What is a semantic layer?](https://docs.helix-db.com/learn/ontologies/what-is-a-semantic-layer): A semantic layer defines business metrics and terms once, on top of the tables that hold them, so every report and AI tool computes them the same way; here is how it compares with an ontology. — Page type: Concept

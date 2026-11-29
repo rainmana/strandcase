@@ -1,0 +1,21 @@
+// Modified by the Strandcase project to remove product telemetry.
+pub mod add;
+pub mod auth;
+pub mod chef;
+pub mod cloud;
+pub mod cypher;
+pub mod delete;
+pub mod doctor;
+pub mod explorer;
+pub mod feedback;
+pub mod init;
+pub mod logs;
+pub mod prune;
+pub mod query;
+pub mod restart;
+pub mod shell;
+pub mod skills;
+pub mod start;
+pub mod status;
+pub mod stop;
+pub mod update;

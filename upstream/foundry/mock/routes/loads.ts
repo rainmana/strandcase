@@ -1,0 +1,2807 @@
+import { createHash } from "node:crypto";
+import {
+  parseAgentEnrichments,
+  parseAgentMappings,
+  parseAgentOntology,
+  ruleEvaluationRefusal,
+  type AgentBinding,
+} from "../../src/web/areas/ontology/model";
+import { CREDITS_PER_PROFILE } from "../../src/web/areas/ontology/enrichment-fields";
+import {
+  decisions as saved,
+  decisionsFor,
+  holdsOne,
+} from "../review-decisions";
+import { FOUNDRY_NODES as N } from "../../src/shared/foundry-labels";
+import { parse } from "smol-toml";
+import type {
+  DecisionApplied,
+  FoundryEnrichmentStop,
+  FoundryLoadEnrichment,
+  FoundryLoadEnrichmentStatus,
+  FoundryReviewDecision,
+  CreateLoadRequest,
+  DocumentReadOutcome,
+  FoundryLoad,
+  FoundryOntology,
+  GraphJob,
+  JobKind,
+  JobPhase,
+  JobStatus,
+  ListLoadsResponse,
+  LoadResponse,
+  LoadStatus,
+  ReadFoundryGraphRequest,
+  ReadFoundryGraphResponse,
+} from "../../src/shared/wfe";
+import { HelixDateTime, type Value } from "../graph/store";
+import stripeRows from "../fixtures/stripe-rows.json";
+import { PEOPLE, type PersonRow } from "../fixtures/sales-graph";
+import {
+  MODEL,
+  VERIFIER,
+  applyProfiles,
+  decideValue,
+  extractDocument,
+  ingestChunk,
+  joinKey,
+  markLoad,
+  releaseReview,
+  withdrawRelease,
+  type EnrichmentBinding,
+  type ExtractOntology,
+  type ProfileRow,
+  type ReleaseWrite,
+  type Row,
+  type UndoableLink,
+  type WeakLink,
+} from "../graph/extract";
+import {
+  answer,
+  compile,
+  evaluate,
+  readsOf,
+  sweepViolations,
+} from "../graph/rules";
+import { isRouted, scopeFor } from "../graph/scope";
+import { viewOf, type View } from "../graph/view";
+import {
+  fail,
+  id,
+  now,
+  ok,
+  type MockReply,
+  type MockRequest,
+  type MockRoute,
+} from "../http";
+import { PROD_STAMP, config, onReset } from "../state";
+import { tracked } from "./workflows";
+import { aiModel } from "./ai";
+import { isFoundryPro } from "./billing";
+import { storedConnector, workspaceConnectors } from "./data";
+import { slackTableRows } from "./data-sources";
+import { beforeRead, startingRefuses, tenantGraph } from "./databases";
+import {
+  dropExtractions,
+  joinLoad,
+  loadDocumentSets,
+  countRelease,
+  countWithdraw,
+  loadDocuments,
+  setExtraction,
+  loadModelReads,
+  spentAllowance,
+  wakeReads,
+} from "./documents";
+import {
+  charge,
+  enrichmentAllowed,
+  enrichmentFlagOn,
+  enrichmentKnobs,
+  fakeEnrich,
+  headroom,
+  lastTurnedOff,
+  planLookups,
+  previousResults,
+  publishResults,
+  reserve,
+  type Lookup,
+  type Person,
+  type Result,
+} from "./enrichment";
+import {
+  isScope,
+  ontologyById,
+  ontologyOf,
+  type StoredOntology,
+} from "./ontologies";
+import { generationsEnded, ontologyVersion, versionScope } from "./ontology";
+import { sourceId } from "./ontology-agent";
+
+// An ontology's loads, as the backend's foundry-graph-worker runs them. A
+// load is one write of a version
+// into the ontology's database: its id is its load job's, and everything it
+// writes carries that id as `foundry_load` (../graph/store.ts LoadGraph), so
+// several loads, of one version or several, sit side by side.
+//
+// Jobs, one live per ontology:
+// - load: ingests the version's mapped tables, then reads its documents
+//   (the uploaded documents of the version's scope, ./documents.ts
+//   joinLoad), then finishes, after reading any that joined meanwhile. It ends the load ready (and current), partial
+//   (current only when nothing else is) or failed.
+// - extract: reads documents the current load hasn't read, queued by an
+//   upload or move into a set its version reads (documentArrived), by a
+//   connector's sync writing one, or by making a load current. An API
+//   source's documents (a set with an allowance) never join a load a
+//   person's job is writing: its end owes the extract that reads them. A
+//   job no person started holds back the documents of a set whose
+//   allowance is spent (heldBack): it reads the others, then ends
+//   budget_exhausted naming the API source, as the graph worker does, and
+//   no extract is owed for them alone; a person's job reads them.
+// - delete: removes one load that is deleting, oldest first, once nothing
+//   else runs; a new load stops it and it runs again after.
+// When a job ends: retention (the current load and the newest others, five
+// in all, keep; the rest start deleting), then an extract owed to the
+// current load (an upload or set-current while a job ran), else a delete.
+//
+// The tables load a fixed set of Acme's Stripe rows (64 customers and 65
+// invoices: the three the seeded contract can name, then
+// fixtures/stripe-rows.json) for mappings that read Stripe's customers and
+// invoices (a datetime prop its mapping parses from a column, such as
+// `created`, as Helix's DateTime, as the agent writes every datetime);
+// other tables load nothing. A PDF is read as plain text, the
+// text its read gave; one whose read failed (a scanned PDF has no text) is
+// recorded failed with the read's code, for good, without a model call, and
+// one still being read waits for its read (./documents.ts wakeReads). Each
+// phase takes `loadStepMs` (one step per document). Test knobs through POST /__mock/config: `loadOutcome` "fail"
+// (the ingest fails), "sources_changed" (the tables were re-synced while the
+// load ran) or "budget_exhausted" (the spending cap stops it after one
+// document), `documentOutcome` "fail" (the model fails every document on
+// the provider's quota: the load fails, none read) or "store_fail" (the
+// database fails to store each, retryably: the load is ready),
+// `documentUnmatched` (a sentence stating a relationship no link covers,
+// such as "supplies", is an "unmatched" review), `documentLinked` (a name no
+// row holds exactly links to its first candidate that way, "adjudicated",
+// "legal_form", "part_name" or "own_name", with that link's review),
+// `documentHeld` (what becomes of a hedged claim, ../graph/extract.ts) and
+// `deleteOutcome` "fail" (a delete fails for good: delete_failed). A
+// database still starting (`startingQueries` in ./databases.ts) refuses an
+// ingest's first write: the attempt fails, and the load waits, queued with
+// the worker's words, to try again three steps later. `indexesPending` n
+// has the next n ingests find an index still building, which waits so too.
+//
+// A load of a version with an [enrichments] item looks people up at its
+// first step: it plans from the people the mappings
+// read (the Shop database's public.people, fixtures/sales-graph.ts), carrying
+// forward what the ontology's newest results found; with nobody to look up,
+// or lookups not allowed (the operators' flag off, no Pro, no credits), it
+// goes on with what it carried. Otherwise the job parks, queued, while
+// ./enrichment.ts's fake worker waits a step for a slot, then looks people
+// up a batch a step (`enrichmentStepMs`), and wakes it with the profiles to
+// apply. The tables load with them: each binds its person by email or
+// LinkedIn URL. Without consent the step is `off`, and applies nothing.
+// Stopping a queued step ends it at once, a running one after its batch.
+//
+// A load or extract that wrote ends with a sweep of the version's
+// constraints (../graph/rules.ts), which brings the load's FoundryViolation
+// records up to date. POST .../loads/{loadId}:read answers the engine's
+// reads over the load with the version's rules evaluated, refusing reads
+// that don't fit the engine's schema; `readErrors` ({"derived:covers":
+// "budget"}, or "violations") fails that part of entity reads with that
+// code (budget, hub or invalid).
+
+type Outcome = "succeed" | "fail" | "sources_changed" | "budget_exhausted";
+type Knobs = {
+  loadStepMs?: number;
+  loadOutcome?: Outcome;
+  documentOutcome?: "succeed" | "fail" | "store_fail";
+  // A name no row holds exactly links to its first candidate this way, with
+  // that link's review.
+  documentLinked?: UndoableLink;
+  // Sentences stating a relationship no link covers are "unmatched" reviews.
+  documentUnmatched?: boolean;
+  documentHeld?:
+    | "refused"
+    | WeakLink
+    | "differs"
+    | "unverified"
+    | "one_end"
+    | "no_statement"
+    | "conflict";
+  deleteOutcome?: "succeed" | "fail";
+  // What the engine says of an approval taken back (contract 4.16.0) in
+  // place of `withdrawn`: `not_written` (the load holds nothing it wrote,
+  // and nothing changes), or a refusal (`differs`, `too_large`: what it
+  // wrote stays).
+  withdrawOutcome?: "not_written" | "differs" | "too_large";
+  // The load holds each approved claim's document with other text than the
+  // one a resend sends (contract 4.17.0): the engine refuses an approval in
+  // place as `document_changed`. A new load reads the text afresh.
+  documentChanged?: boolean;
+  // What the engine says, in place, of a person's resolve of a name of a
+  // document the load holds (contract 4.22.0): `not_replayed`, the default,
+  // as for every load read before names could be settled in place (prompt
+  // 9), so the next load applies it; `written`, which takes away the
+  // document's reviews asking about the name, and, for a chosen record, the
+  // other documents' too; `unconfirmed`, its job failing before it said
+  // (`job_failed`); or another refusal.
+  nameInPlace?:
+    | "written"
+    | "not_replayed"
+    | "unconfirmed"
+    | "bound"
+    | "collides"
+    | "not_asked";
+  readErrors?: Record<string, "budget" | "hub" | "invalid">;
+  // The next n reads find every read slot taken.
+  readsBusy?: number;
+  // The next n ingests find an index still building.
+  indexesPending?: number;
+  // Reads are refused as a database whose queries are paused, in these words.
+  readsPaused?: string;
+  // ./ontologies.ts: the caller can't read the ontology's database.
+  ontologyDatabaseHidden?: boolean;
+  // How many customers only Stripe's invoices table states: a load written
+  // with it set bills them, and its version's invoices mapping creates them
+  // (`missing = "create"`), so Customer has two sources.
+  invoiceOnlyCustomers?: number;
+};
+const knobs = config as typeof config & Knobs;
+/**
+ * A workspace's month of loads (foundry.graph.monthly_usd): dev's $100, or
+ * prod's $50 with MOCK_STAMP=prod.
+ */
+export const MONTH_CAP_MICROS = PROD_STAMP ? 50_000_000 : 100_000_000;
+const STEP_MS = 1200,
+  DOCUMENT_USD_MICROS = 18_400,
+  // A load's cap (foundry.graph.max_job_usd): dev's $20, or prod's $10.
+  LOAD_CAP_MICROS = PROD_STAMP ? 10_000_000 : 20_000_000,
+  // The current load and the newest others, in all (foundry.graph.retain_loads).
+  RETAIN_LOADS = 5;
+
+/** A foundry_loads row; a deleted one stays for the month's spend. */
+type StoredLoad = {
+  id: string;
+  workspaceId: string;
+  ontologyId: string;
+  tenantId: string;
+  versionId: string;
+  clientToken: string;
+  status: LoadStatus | "deleted";
+  createdAt: string;
+  finishedAt: string | null;
+  // The ontology's decisions when it was created: what every document read
+  // into it applies.
+  decisions: FoundryReviewDecision[];
+  // Its People enrichment step, once its job planned one.
+  enrichment?: StoredEnrichment;
+};
+
+/** How a step ends: done, partial for a reason, or cancelled (publishing nothing). */
+type StepEnd =
+  | { status: "done" | "cancelled" }
+  | { status: "partial"; stoppedBy: FoundryEnrichmentStop };
+/** Where a step is: live, or how it ended. Only a partial step has a reason. */
+type StepState =
+  | { status: Exclude<FoundryLoadEnrichmentStatus, StepEnd["status"]> }
+  | StepEnd;
+
+/**
+ * A load's People enrichment step: what the WFE says of it (its int64
+ * counts as numbers here), and the worker's state.
+ */
+type StoredEnrichment = {
+  state: StepState;
+  counts: Record<
+    Exclude<
+      keyof FoundryLoadEnrichment,
+      "status" | "stoppedBy" | "credits" | "publishedAt"
+    >,
+    number
+  >;
+  credits: number;
+  publishedAt: string | null;
+  item: EnrichmentBinding;
+  // Whom it still looks up, and the results: those carried first.
+  queue: Lookup[];
+  results: Result[];
+  carriedResults: number;
+  // The profiles the load applies, once published.
+  profiles: ProfileRow[];
+  // When the worker next acts, when an unclaimed step gives up (ms), and
+  // the credits it holds back.
+  at: number;
+  claimBy: number;
+  reserved: number;
+  stop: boolean;
+  stepMs: number;
+  outcome?: (typeof enrichmentKnobs)["enrichmentOutcome"];
+};
+
+/**
+ * Whose work a job is (its requested_by_user_id): a person's (a load, a
+ * load's delete, or the extract an upload, a move or making a load current
+ * queues), or no one's (the extract a job's end owes, a connector sync's, a
+ * load without profiles, a delete a job's end chains).
+ */
+type RequestedBy = "person" | "system";
+/**
+ * Whose work a document's arrival is (model.FoundryDocumentFanOut): a
+ * person's upload, move or read ("person"), a connector sync's ("sync"), or
+ * a sync's of a set with an allowance ("allowance": SystemOnly), which is
+ * no one's either and never joins a load a person's job is writing.
+ */
+export type Arrival = "person" | "sync" | "allowance";
+
+type StoredJob = {
+  id: string;
+  loadId: string;
+  workspaceId: string;
+  ontologyId: string;
+  tenantId: string;
+  kind: JobKind;
+  requestedBy: RequestedBy;
+  versionId: string;
+  status: JobStatus;
+  phase: JobPhase;
+  // When the current step started, in ms.
+  at: number;
+  chunksDone: number;
+  documentsDone: number;
+  documentsTotal: number;
+  queue: string[];
+  usdMicros: number;
+  error: string;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  plan: {
+    stepMs: number;
+    outcome: Outcome;
+    documentOutcome: "succeed" | "fail" | "store_fail";
+    deleteOutcome: "succeed" | "fail";
+  };
+};
+
+const state = {
+  loads: [] as StoredLoad[],
+  jobs: [] as StoredJob[],
+  // The current load of each ontology, by ontology id.
+  current: new Map<string, string>(),
+  // Ontologies owed an extract of their current load once the live job ends.
+  owed: new Set<string>(),
+  // Ontologies owed a load without profiles (consent was turned off).
+  purgesOwed: new Set<string>(),
+  // What became of each release decision in each load, by load and decision
+  // id (appliedKey), and the approvals waiting to be applied.
+  applied: new Map<string, DecisionApplied>(),
+  resends: [] as { loadId: string; decisionId: string; due: number }[],
+  // What each approval a load wrote put in its graph, by load and decision
+  // id (appliedKey), which taking it back undoes.
+  written: new Map<string, ReleaseWrite>(),
+  // The loads that owe the engine their value decisions again: a resend job
+  // sends them. What each property held before a value was decided in place
+  // (`was`, by load and property), and the properties whose decision a load
+  // no longer sends (`withdrawn`, by load). The id of the decision the
+  // engine keeps for each property a job sent it (`kept`, by load and
+  // property): it keeps a decision once, by its id.
+  valuesOwed: new Set<string>(),
+  was: new Map<string, { value?: Value }>(),
+  withdrawn: new Map<string, Decided[]>(),
+  kept: new Map<string, string>(),
+};
+onReset(() => {
+  state.loads = [];
+  state.jobs = [];
+  state.applied.clear();
+  state.resends = [];
+  state.written.clear();
+  state.valuesOwed.clear();
+  state.was.clear();
+  state.withdrawn.clear();
+  state.kept.clear();
+  state.current.clear();
+  state.owed.clear();
+  state.purgesOwed.clear();
+  delete knobs.loadStepMs;
+  delete knobs.loadOutcome;
+  delete knobs.documentOutcome;
+  delete knobs.documentLinked;
+  delete knobs.documentHeld;
+  delete knobs.documentUnmatched;
+  delete knobs.deleteOutcome;
+  delete knobs.withdrawOutcome;
+  delete knobs.documentChanged;
+  delete knobs.readErrors;
+  delete knobs.readsBusy;
+  delete knobs.indexesPending;
+  delete knobs.readsPaused;
+  delete knobs.invoiceOnlyCustomers;
+  delete knobs.nameInPlace;
+});
+
+const live = (j: StoredJob) => j.status === "queued" || j.status === "running";
+const iso = (ms: number) => new Date(ms).toISOString();
+const loadsOf = (ontologyId: string) =>
+  state.loads.filter(
+    (l) => l.ontologyId === ontologyId && l.status !== "deleted",
+  );
+const jobsOf = (ontologyId: string) =>
+  state.jobs.filter((j) => j.ontologyId === ontologyId);
+const loadById = (loadId: string) =>
+  state.loads.find((l) => l.id === loadId && l.status !== "deleted");
+const versionName = (j: { ontologyId: string; versionId: string }) =>
+  `foundry-v${ontologyVersion(j.ontologyId, j.versionId)?.version ?? 0}`;
+/**
+ * Adds to a load the documents its version's scope holds now, or only
+ * `documentId` of them.
+ */
+const joinScope = (l: StoredLoad, documentId?: string) =>
+  joinLoad(
+    l.id,
+    l.workspaceId,
+    versionScope(l.ontologyId, l.versionId),
+    documentId,
+  );
+
+/** A load of the ontology that isn't deleted, as it stands now. */
+export const ontologyLoad = (ontologyId: string, loadId: string) => {
+  advanceLoads(ontologyId);
+  return loadById(loadId)?.ontologyId === ontologyId
+    ? loadById(loadId)
+    : undefined;
+};
+
+/**
+ * An ontology's loads that ended, oldest first, with their status: what a
+ * workflow's load_ready trigger looks for (./automations.ts).
+ */
+export function loadsEnded(ontologyId: string) {
+  advanceLoads(ontologyId);
+  return state.loads
+    .filter((l) => l.ontologyId === ontologyId && l.finishedAt)
+    .map((l) => ({
+      id: l.id,
+      at: Date.parse(l.finishedAt!),
+      outcome: l.status,
+    }))
+    .sort((a, b) => a.at - b.at);
+}
+
+/** An ontology's current load's id, if it has one. */
+export const currentLoadId = (ontologyId: string) =>
+  state.current.get(ontologyId);
+
+// A person's approval of a held claim applies to the current load at once,
+// as the backend's resend job does (store/foundry_resends.go): the decision joins the
+// load's own list, waits a job's step, then the review is written as its
+// fact, or stays held for a reason. What became of each decision is kept by
+// load and decision id. The mock applies only what is settled on the current
+// load: an approval saved while another load was being written is not
+// carried to it, so its card offers to approve it again. Removing an
+// approval the current load wrote takes it back (contract 4.16.0): its copy
+// becomes a withdraw, which a job's step later undoes what the release wrote
+// (withdrawRelease), so the claim is held again, unless `withdrawOutcome`
+// says otherwise.
+
+type Release = Extract<FoundryReviewDecision, { kind: "release" }>;
+type Resolve = Extract<FoundryReviewDecision, { kind: "resolve" }>;
+
+/**
+ * Joins a resolve decision just settled to the ontology's current load, in
+ * place of any the load holds of its name in its document, to be settled in
+ * place a job's step from now (contract 4.22.0).
+ */
+export function owePendingResolve(ontologyId: string, d: Resolve) {
+  const l = loadById(currentLoadId(ontologyId) || "");
+  if (!l) return;
+  l.decisions = [
+    ...l.decisions.filter(
+      (x) =>
+        !(
+          x.kind === "resolve" &&
+          x.type === d.type &&
+          x.docId === d.docId &&
+          x.normName === d.normName
+        ),
+    ),
+    d,
+  ];
+  state.applied.set(appliedKey(l.id, d.id), { status: "pending" });
+  state.resends.push({
+    loadId: l.id,
+    decisionId: d.id,
+    due: Date.now() + (knobs.loadStepMs ?? STEP_MS),
+  });
+}
+
+/**
+ * Drops a removed resolve's copy from the current load while it waits, as
+ * the backend does: it is never settled.
+ */
+export function forgetResolve(ontologyId: string, decisionId: string) {
+  const l = loadById(currentLoadId(ontologyId) || "");
+  if (
+    !l ||
+    !l.decisions.some((x) => x.kind === "resolve" && x.id === decisionId) ||
+    state.applied.get(appliedKey(l.id, decisionId))?.status !== "pending"
+  )
+    return;
+  l.decisions = l.decisions.filter(
+    (x) => !(x.kind === "resolve" && x.id === decisionId),
+  );
+  state.applied.delete(appliedKey(l.id, decisionId));
+}
+
+/**
+ * Settles a resolve in place, as the engine does by replaying the document's
+ * saved model work (`nameInPlace`): written takes away the reviews asking
+ * about the name, in its document and, for a chosen record (an alias), in
+ * every other document of the load. The facts the name held back are the
+ * next load's here: the mock reads no document again in place.
+ */
+function settleName(l: StoredLoad, d: Resolve, at: number) {
+  const said = knobs.nameInPlace ?? "not_replayed";
+  if (said === "unconfirmed") {
+    state.applied.set(appliedKey(l.id, d.id), {
+      status: "unconfirmed",
+      reason: "job_failed",
+    });
+    return;
+  }
+  if (said !== "written") {
+    state.applied.set(appliedKey(l.id, d.id), {
+      status: "refused",
+      reason: said,
+      at: iso(at),
+    });
+    return;
+  }
+  const g = tenantGraph(l.tenantId).view(l.id);
+  for (const n of [...g.nodes()].filter(
+    (n) =>
+      n.label === N.Review &&
+      n.props.type === d.type &&
+      n.props.norm_name === d.normName &&
+      ["unresolved", "ambiguous", "collision", "identifier_conflict"].includes(
+        String(n.props.reason),
+      ) &&
+      (n.props.doc_id === d.docId || d.entityKey !== undefined),
+  ))
+    g.graph.removeNode(n.id);
+  state.applied.set(appliedKey(l.id, d.id), {
+    status: "written",
+    at: iso(at),
+  });
+}
+type Withdraw = Extract<FoundryReviewDecision, { kind: "withdraw" }>;
+/** A release decision's review in a load's graph, if the load holds it. */
+function heldReview(l: StoredLoad, d: Release) {
+  const g = tenantGraph(l.tenantId).view(l.id);
+  const at = [...g.nodes()].filter(
+    (n) =>
+      n.label === N.Review &&
+      n.props.doc_id === d.docId &&
+      n.props.section === d.claimSection &&
+      n.props.start === d.claimStart &&
+      n.props.end === d.claimEnd &&
+      typeof n.props.statement === "string",
+  );
+  // By its key, or, as the engine binds a release whose key names no review
+  // of its document (contract 4.14.0), by the statement it read there.
+  return (
+    at.find((n) => n.props.claim_key === d.claimKey) ??
+    (g.find(N.Review, "claim_key", d.claimKey)
+      ? undefined
+      : at.find(
+          (n) =>
+            createHash("sha256")
+              .update(`${n.props.suggested_link}\u001f${n.props.statement}`)
+              .digest("hex") === d.statementHash,
+        ))
+  );
+}
+
+/**
+ * Why the engine would keep an approved claim held, from what the mock was
+ * told to make of hedged claims (`documentHeld`), or, applied in place
+ * (`inPlace`), of the text a resend sends (`documentChanged`): none when it
+ * writes it. A new load reads the text afresh.
+ */
+const refusal = (inPlace = false) => {
+  if (inPlace && knobs.documentChanged) return "document_changed";
+  switch (knobs.documentHeld) {
+    case "refused":
+      return "conflict";
+    // The engine's word for a name linked on less than a name is the link's.
+    case "legal_form":
+    case "part_name":
+    case "own_name":
+    case "differs":
+      return knobs.documentHeld;
+    default:
+      return undefined;
+  }
+};
+
+const appliedKey = (loadId: string, decisionId: string) =>
+  `${loadId}\u001f${decisionId}`;
+
+/**
+ * Says what a load made of a release decision of a document it just read:
+ * written when no review of it is left, refused when one is.
+ */
+function recordRelease(l: StoredLoad, d: Release, at: number, inPlace = false) {
+  state.applied.set(appliedKey(l.id, d.id), {
+    ...(heldReview(l, d)
+      ? { status: "refused", reason: refusal(inPlace) ?? "changed" }
+      : { status: "written" }),
+    at: iso(at),
+  });
+}
+
+/**
+ * Joins a release decision just settled to the ontology's current load, to
+ * be applied a job's step from now.
+ */
+export function owePendingRelease(ontologyId: string, d: Release) {
+  const l = loadById(currentLoadId(ontologyId) || "");
+  if (!l) return;
+  l.decisions = [...l.decisions.filter((x) => x.id !== d.id), d];
+  state.applied.set(appliedKey(l.id, d.id), { status: "pending" });
+  state.resends.push({
+    loadId: l.id,
+    decisionId: d.id,
+    due: Date.now() + (knobs.loadStepMs ?? STEP_MS),
+  });
+}
+
+/** Applies the approvals whose step has passed, each to the load it joined. */
+function applyReleases(ontologyId: string, now = Date.now()) {
+  // A deleted load's are dropped with whichever ontology is read next.
+  const due = state.resends.filter(
+    (r) =>
+      r.due <= now &&
+      (loadById(r.loadId)?.ontologyId ?? ontologyId) === ontologyId,
+  );
+  if (!due.length) return;
+  state.resends = state.resends.filter((r) => !due.includes(r));
+  for (const r of due) {
+    const l = loadById(r.loadId);
+    const d = l?.decisions.find(
+      (x): x is Release | Withdraw | Resolve =>
+        x.id === r.decisionId &&
+        (x.kind === "release" || x.kind === "withdraw" || x.kind === "resolve"),
+    );
+    // Taken back, or its load deleted, before it was applied.
+    if (!l || !d) continue;
+    if (d.kind === "resolve") {
+      settleName(l, d, r.due);
+      continue;
+    }
+    if (d.kind === "withdraw") {
+      takeBack(l, d, r.due);
+      continue;
+    }
+    const review = heldReview(l, d);
+    if (review && !refusal(true)) {
+      const def = ontologyVersion(l.ontologyId, l.versionId)?.definition;
+      const w = releaseReview(
+        tenantGraph(l.tenantId).view(l.id),
+        review.id,
+        versionName(l),
+        holdsOne(def, String(review.props.suggested_link)) ? d : undefined,
+      );
+      if (w) state.written.set(appliedKey(l.id, d.id), w);
+      countRelease(l.id, d.docId);
+    }
+    recordRelease(l, d, r.due, true);
+  }
+}
+
+/**
+ * Carries out a withdraw, as the engine does before it reads any document:
+ * what the approval wrote is undone and its claim held again (`withdrawn`);
+ * with nothing it wrote in the load, `not_written`; `withdrawOutcome` may
+ * refuse it instead, and then what it wrote stays.
+ */
+function takeBack(l: StoredLoad, d: Withdraw, at: number) {
+  const key = appliedKey(l.id, d.id),
+    w = state.written.get(key),
+    forced = knobs.withdrawOutcome;
+  let applied: DecisionApplied;
+  if (forced === "differs" || forced === "too_large")
+    applied = { status: "refused", reason: forced };
+  else if (!w || forced === "not_written") applied = { status: "not_written" };
+  else {
+    withdrawRelease(tenantGraph(l.tenantId).view(l.id), w);
+    state.written.delete(key);
+    countWithdraw(l.id, d.docId);
+    applied = { status: "withdrawn" };
+  }
+  state.applied.set(key, { ...applied, at: iso(at) });
+}
+
+/**
+ * What became of a decision in the ontology's current load: unset for one
+ * that load's list doesn't hold, and for a reject; a resolve the load read
+ * when it was made has the empty status.
+ */
+export function appliedOf(ontologyId: string, d: FoundryReviewDecision) {
+  const l = loadById(currentLoadId(ontologyId) || "");
+  if (d.kind === "reject" || !l?.decisions.some((x) => x.id === d.id))
+    return undefined;
+  const applied = state.applied.get(appliedKey(l.id, d.id)) ?? {
+    status: "" as const,
+  };
+  // The mock writes an approval only in a job's step it records, so it may
+  // have written one exactly when it says so (the backend's takes_back).
+  return d.kind === "release" && applied.status === "written"
+    ? { ...applied, takesBack: true }
+    : applied;
+}
+
+/**
+ * Takes a removed release decision back from the current load's list. One
+ * that load wrote becomes a withdraw (contract 4.16.0), carried out a job's
+ * step from now; any other leaves the list, as nothing of it is in the load,
+ * and a later approval of its document must not send it again.
+ */
+export function forgetRelease(ontologyId: string, decisionId: string) {
+  const l = loadById(currentLoadId(ontologyId) || "");
+  if (!l?.decisions.some((x) => x.id === decisionId && x.kind === "release"))
+    return;
+  const key = appliedKey(l.id, decisionId);
+  if (state.applied.get(key)?.status === "written") {
+    l.decisions = l.decisions.map((x) =>
+      x.id === decisionId && x.kind === "release"
+        ? { ...x, kind: "withdraw" }
+        : x,
+    );
+    state.applied.set(key, { status: "pending" });
+    state.resends.push({
+      loadId: l.id,
+      decisionId,
+      due: Date.now() + (knobs.loadStepMs ?? STEP_MS),
+    });
+    return;
+  }
+  l.decisions = l.decisions.filter((x) => x.id !== decisionId);
+  state.applied.delete(key);
+}
+
+/**
+ * The current load's withdraws, which the decisions list shows with what
+ * became of each while that load is current.
+ */
+export function currentWithdraws(ontologyId: string): Withdraw[] {
+  const l = loadById(currentLoadId(ontologyId) || "");
+  return (l?.decisions ?? []).filter(
+    (x): x is Withdraw => x.kind === "withdraw",
+  );
+}
+// A value a person chose applies to the current load at once, as the
+// backend's does (store/foundry_resends.go): the decision joins the load's
+// own list as pending, and a resend job sends the load its decisions. The
+// job takes two steps; with another job live it waits for that job's end.
+// When it ends, each decided property holds its value, each property whose
+// decision was removed goes back to what it held, and the decisions that
+// waited are applied. A job that fails (`loadOutcome` "fail") leaves them
+// unconfirmed. A property review stays in the load: it was written when its
+// document was read. A decision made, changed or removed while another load
+// was current reaches a load when it becomes current by a job's end. As the
+// engine does, the job keeps a decision once, by its id: one sent again
+// under an id it holds sets nothing, whatever its value, which is why a
+// changed value is a new decision (`mock/routes/reviews.ts` `save`).
+
+type Chosen = Extract<FoundryReviewDecision, { kind: "prop" }>;
+/** A property a value decision decides. */
+type Decided = Pick<Chosen, "type" | "entityKey" | "prop">;
+const sameProperty = (a: Decided, b: Decided) =>
+  a.type === b.type && a.entityKey === b.entityKey && a.prop === b.prop;
+const propertyKey = (loadId: string, d: Decided) =>
+  [loadId, d.type, d.entityKey, d.prop].join("\u001f");
+
+/** Has a load owe its decisions, and queues the resend when nothing is in its way. */
+function oweValues(l: StoredLoad) {
+  state.valuesOwed.add(l.id);
+  if (currentLoadId(l.ontologyId) !== l.id) return;
+  // A live job's end queues it; a queued resend sends the list as it then is.
+  if (jobsOf(l.ontologyId).some(live)) return;
+  create(l.ontologyId, l, "resend", "person");
+}
+
+/**
+ * Joins a value decision just settled to the ontology's current load, in
+ * place of any the load holds for its property, to be sent by a resend job.
+ */
+export function owePendingValue(ontologyId: string, d: Chosen) {
+  const l = loadById(currentLoadId(ontologyId) || "");
+  if (!l) return;
+  l.decisions = [
+    ...l.decisions.filter((x) => !(x.kind === "prop" && sameProperty(x, d))),
+    d,
+  ];
+  state.applied.set(appliedKey(l.id, d.id), { status: "pending" });
+  oweValues(l);
+}
+
+/**
+ * Takes a removed value decision out of every load's list, under its id or
+ * the one its property's decision had before its value changed: each owes
+ * the engine its decisions again, and the current one is sent them at once.
+ */
+export function forgetValue(ontologyId: string, decisionId: string) {
+  const removed = (saved.get(ontologyId) || []).find(
+    (x): x is Chosen => x.id === decisionId && x.kind === "prop",
+  );
+  if (!removed) return;
+  for (const l of loadsOf(ontologyId)) {
+    const d = l.decisions.find(
+      (x): x is Chosen => x.kind === "prop" && sameProperty(x, removed),
+    );
+    if (!d) continue;
+    l.decisions = l.decisions.filter((x) => x !== d);
+    state.applied.delete(appliedKey(l.id, d.id));
+    state.withdrawn.set(l.id, [...(state.withdrawn.get(l.id) || []), d]);
+    oweValues(l);
+  }
+}
+
+/**
+ * Brings the ontology's current load the value decisions saved while another
+ * load was current: each it lacks, or holds under the id its property's
+ * decision had before a person chose another value, joins its list as
+ * pending, and the load owes its decisions.
+ */
+function carryValues(ontologyId: string) {
+  const l = loadById(currentLoadId(ontologyId) || "");
+  if (!l) return;
+  for (const d of saved.get(ontologyId) || []) {
+    if (d.kind !== "prop") continue;
+    const held = l.decisions.find(
+      (x) => x.kind === "prop" && sameProperty(x, d),
+    );
+    if (held?.id === d.id) continue;
+    l.decisions = [...l.decisions.filter((x) => x !== held), d];
+    state.applied.set(appliedKey(l.id, d.id), { status: "pending" });
+    state.valuesOwed.add(l.id);
+  }
+}
+
+/** What a resend job does when it ends: the load's decisions, sent. */
+function sendValues(l: StoredLoad, at: number) {
+  state.valuesOwed.delete(l.id);
+  const g = tenantGraph(l.tenantId).view(l.id);
+  const { datetimes } = ontologyOfVersion(
+    (ontologyVersion(l.ontologyId, l.versionId)?.definition ||
+      {}) as Definition,
+  );
+  const entity = (d: Decided) =>
+    [...g.nodes()].find(
+      (n) =>
+        n.label === d.type &&
+        (n.props.entity_key ?? n.props.norm_name) === d.entityKey,
+    );
+  // A decision the load no longer sends is withdrawn: its property holds
+  // what it held before, or what its evidence gives.
+  for (const d of state.withdrawn.get(l.id) || []) {
+    if (l.decisions.some((x) => x.kind === "prop" && sameProperty(x, d)))
+      continue;
+    const was = state.was.get(propertyKey(l.id, d)),
+      node = entity(d);
+    state.was.delete(propertyKey(l.id, d));
+    state.kept.delete(propertyKey(l.id, d));
+    if (node && was?.value !== undefined) node.props[d.prop] = was.value;
+    else
+      decideValue(
+        g,
+        d.type,
+        d.entityKey,
+        d.prop,
+        l.decisions,
+        datetimes.has(`${d.type}.${d.prop}`),
+      );
+  }
+  state.withdrawn.delete(l.id);
+  for (const d of l.decisions) {
+    if (d.kind !== "prop") continue;
+    const waits =
+      state.applied.get(appliedKey(l.id, d.id))?.status === "pending" ||
+      state.applied.get(appliedKey(l.id, d.id))?.status === "unconfirmed";
+    if (!waits) continue;
+    const node = entity(d),
+      key = propertyKey(l.id, d);
+    // A decision under an id the engine holds is not news: nothing is set.
+    if (state.kept.get(key) !== d.id) {
+      if (node && !state.was.has(key))
+        state.was.set(
+          key,
+          d.prop in node.props ? { value: node.props[d.prop]! } : {},
+        );
+      decideValue(
+        g,
+        d.type,
+        d.entityKey,
+        d.prop,
+        l.decisions,
+        datetimes.has(`${d.type}.${d.prop}`),
+      );
+      state.kept.set(key, d.id);
+    }
+    state.applied.set(appliedKey(l.id, d.id), {
+      status: "applied",
+      at: iso(at),
+    });
+  }
+}
+
+/** A resend job that failed: what waited for it is not confirmed as sent. */
+function failValues(l: StoredLoad) {
+  state.valuesOwed.delete(l.id);
+  for (const d of l.decisions)
+    if (
+      d.kind === "prop" &&
+      state.applied.get(appliedKey(l.id, d.id))?.status === "pending"
+    )
+      state.applied.set(appliedKey(l.id, d.id), {
+        status: "unconfirmed",
+        reason: "job_failed",
+      });
+}
+
+/** The version of an ontology's current load, if it has one. */
+export const currentLoadVersionId = (ontologyId: string) =>
+  loadById(currentLoadId(ontologyId) || "")?.versionId;
+
+/**
+ * For ./access.ts: an ontology's current load when it can be read (ready or
+ * partial), and whether it applied People enrichment's profiles: every load
+ * of a version that enriches has a step.
+ */
+export function servableLoad(ontologyId: string) {
+  advanceLoads(ontologyId);
+  const l = loadById(currentLoadId(ontologyId) || "");
+  return l && (l.status === "ready" || l.status === "partial")
+    ? { loadId: l.id, versionId: l.versionId, enrichment: !!l.enrichment }
+    : undefined;
+}
+
+/** The properties a load's decisions settled, by type. */
+export const loadPropDecisions = (loadId: string) =>
+  (loadById(loadId)?.decisions || []).flatMap((d) =>
+    d.kind === "prop" ? [{ type: d.type, prop: d.prop }] : [],
+  );
+
+/** The ontology's live job, of any kind. */
+export const liveJob = (ontologyId: string) => {
+  advanceLoads(ontologyId);
+  return jobsOf(ontologyId).find(live);
+};
+
+/** What GET ontologies says of its loads. */
+export function ontologyLoads(
+  ontologyId: string,
+): Pick<FoundryOntology, "currentLoad" | "lastLoad" | "activeJob"> {
+  advanceLoads(ontologyId);
+  const current = loadById(currentLoadId(ontologyId) || ""),
+    last = jobsOf(ontologyId).find((j) => j.kind === "load"),
+    active = jobsOf(ontologyId).find(live);
+  return {
+    currentLoad: current
+      ? {
+          id: current.id,
+          version: versionName(current),
+          finishedAt: current.finishedAt,
+        }
+      : null,
+    lastLoad: last
+      ? { jobId: last.id, status: last.status, finishedAt: last.finishedAt }
+      : null,
+    activeJob: active
+      ? {
+          kind: active.kind,
+          loadId: active.loadId,
+          phase: active.phase,
+          progress: progressOf(active),
+        }
+      : null,
+  };
+}
+
+// Acme's Stripe rows, as the customers and invoices tables hold them.
+const STRIPE = "conn_acme_stripe";
+// The `datetime` props the version's invoices mapping fills from a column of
+// the table with `parse = "datetime"` (RFC 3339, as the WFE's Stripe sync
+// writes `created`), by prop: the column each reads.
+function invoiceInstants(mappingsToml: string): [string, string][] {
+  const parsed = parseAgentMappings(mappingsToml);
+  if (!parsed.ok) return [];
+  const m = parsed.value.find(
+    (x) =>
+      x.rows.kind === "source" &&
+      x.rows.source === sourceId(STRIPE, "invoices"),
+  );
+  return (m?.bindings.find((b) => b.type === "Invoice")?.props || []).flatMap(
+    ([prop, f]): [string, string][] =>
+      f.parse === "datetime" && !f.transform.length ? [[prop, f.field]] : [],
+  );
+}
+const customers = [
+  ["cus_GLOBEX01", "Globex Corporation", "ap@globex.example", "usd"],
+  ["cus_INITECH2", "Initech LLC", "billing@initech.example", "eur"],
+  ["cus_HOOLI003", "Hooli Inc", "finance@hooli.example", "usd"],
+  ...(stripeRows.customers as [string, string, string, string][]),
+];
+// Each invoice: its id, customer, amount due, status and `created`, as the
+// WFE's Stripe sync writes it (RFC 3339, to the millisecond).
+const invoices = [
+  ["in_1001", "cus_GLOBEX01", 1200000, "paid", "2026-01-05T09:00:00.000Z"],
+  ["in_1002", "cus_GLOBEX01", 1200000, "open", "2026-01-06T16:00:00.000Z"],
+  ["in_1003", "cus_INITECH2", 104200, "paid", "2026-01-07T23:00:00.000Z"],
+  ["in_1004", "cus_HOOLI003", 54000, "void", "2026-01-09T06:00:00.000Z"],
+  ...(stripeRows.invoices as [string, string, number, string, string][]),
+] as const;
+
+type Definition = { ontology_toml?: unknown; mappings_toml?: unknown };
+function ontologyOfVersion(def: Definition): ExtractOntology & {
+  links: Map<string, { from: string; to: string }>;
+  datetimes: Set<string>;
+} {
+  let doc: {
+    types?: Record<
+      string,
+      {
+        names?: string[];
+        identifiers?: Record<string, string>;
+        props?: Record<string, unknown>;
+      }
+    >;
+    links?: Record<
+      string,
+      { from?: string; to?: string; cardinality?: string }
+    >;
+  } = {};
+  try {
+    doc = parse(String(def.ontology_toml || "")) as typeof doc;
+  } catch {
+    // An unreadable draft loads nothing.
+  }
+  const types = doc.types || {};
+  return {
+    types: new Set(Object.keys(types)),
+    datetimes: new Set(
+      Object.entries(types).flatMap(([t, v]) =>
+        Object.entries(v.props || {}).flatMap(([p, ty]) =>
+          ty === "datetime" ? [`${t}.${p}`] : [],
+        ),
+      ),
+    ),
+    names: new Map(
+      Object.entries(types).flatMap(([t, v]) =>
+        v.names?.length ? [[t, v.names[0]!] as const] : [],
+      ),
+    ),
+    identifiers: new Map(
+      Object.entries(types).map(([t, v]) => [t, v.identifiers || {}]),
+    ),
+    links: new Map(
+      Object.entries(doc.links || {}).map(([l, v]) => [
+        l,
+        { from: String(v.from || ""), to: String(v.to || "") },
+      ]),
+    ),
+    oneValued: new Set(
+      Object.entries(doc.links || {})
+        .filter(([, v]) => v.cardinality === "one")
+        .map(([l]) => l),
+    ),
+  };
+}
+
+/**
+ * The customers only the invoices table states, as the `invoiceOnlyCustomers`
+ * knob asks, each with an invoice billing it. Their ids sort before the
+ * customers table's, so they come first in a read of Customer.
+ */
+const invoiceOnlyRows = (n: number) =>
+  Array.from({ length: n }, (_, i) => {
+    const no = String(i + 1).padStart(4, "0");
+    return { customer: `cus_0${no}`, invoice: `in_0${no}` };
+  });
+
+function ingest(j: StoredJob) {
+  const def = (ontologyVersion(j.ontologyId, j.versionId)?.definition ||
+    {}) as Definition;
+  const extra = invoiceOnlyRows(knobs.invoiceOnlyCustomers || 0);
+  if (extra.length)
+    def.mappings_toml = String(def.mappings_toml || "").replace(
+      /(\[mappings\.invoices\.bind\.customer\][^[]*missing = )"report"/,
+      '$1"create"',
+    );
+  const mappings = String(def.mappings_toml || "");
+  const { names, identifiers } = ontologyOfVersion(def);
+  const stripe = workspaceConnectors(j.workspaceId).find(
+    (c) => c.id === STRIPE,
+  );
+  const table = (name: string) => {
+    const synced = stripe?.tables?.find((t) => t.name === name);
+    const source = sourceId(STRIPE, name);
+    return synced && mappings.includes(source)
+      ? { source, snapshot: synced.syncedAt || j.createdAt }
+      : undefined;
+  };
+  const g = tenantGraph(j.tenantId).view(j.loadId),
+    ontologyVersionName = versionName(j);
+  const people = table("customers"),
+    bills = table("invoices"),
+    instants = invoiceInstants(mappings);
+  const chunk = (
+    t: { source: string; snapshot: string },
+    mapping: string,
+    rows: Row[],
+  ) => {
+    if (
+      ingestChunk(
+        g,
+        { ...t, mapping, ontologyVersion: ontologyVersionName },
+        rows,
+      )
+    )
+      j.chunksDone += 1;
+  };
+  if (people)
+    chunk(
+      people,
+      "customers",
+      customers.map(([key, name, email, currency]) => ({
+        type: "Customer",
+        key,
+        name,
+        props: { customer_id: key, company_name: name, email, currency },
+        names: names.has("Customer") ? [names.get("Customer")!] : [],
+        identifiers: identifiers?.get("Customer"),
+      })),
+    );
+  if (bills)
+    chunk(bills, "invoices", [
+      ...extra.map(({ customer }) => ({
+        type: "Customer",
+        key: customer,
+        name: customer,
+        props: { customer_id: customer },
+      })),
+      ...invoices.map(([key, customer, amount, status, created]) => ({
+        type: "Invoice",
+        key,
+        name: key,
+        props: {
+          invoice_id: key,
+          amount_due: amount,
+          status,
+          // The table's only datetime column; text that isn't an instant
+          // loads nothing (the agent reports the row).
+          ...Object.fromEntries(
+            instants.flatMap(([prop, field]) => {
+              const at =
+                field === "created" ? HelixDateTime.parse(created) : undefined;
+              return at ? [[prop, at]] : [];
+            }),
+          ),
+        },
+        links: [{ link: "billed_to", toType: "Customer", toKey: customer }],
+      })),
+      ...extra.map(({ customer, invoice }) => ({
+        type: "Invoice",
+        key: invoice,
+        name: invoice,
+        props: { invoice_id: invoice, amount_due: 1000, status: "open" },
+        links: [{ link: "billed_to", toType: "Customer", toKey: customer }],
+      })),
+    ]);
+  // public.people, through the mapping that reads it: each binding's
+  // entities, the ends of its links first.
+  const m = peopleMapping(mappings),
+    synced = workspaceConnectors(j.workspaceId)
+      .find((c) => c.id === SHOP)
+      ?.tables?.find((t) => t.name === "people");
+  if (m && synced) {
+    const ends = new Set(m.links.map((l) => l.to));
+    const rowOf = (b: AgentBinding, r: PersonRow): Row | undefined => {
+      const key = bindingKey(b, r);
+      if (key === undefined || b.identify.kind !== "key") return undefined;
+      const props = Object.fromEntries(
+        [...b.identify.fields, ...b.props].flatMap(([prop, f]) => {
+          const v = column(r, f.field, f.transform);
+          return v === undefined ? [] : [[prop, v]];
+        }),
+      );
+      const named = names.get(b.type);
+      return {
+        type: b.type,
+        key,
+        name: String((named && props[named]) || key),
+        props,
+        names: named ? [named] : [],
+        identifiers: identifiers?.get(b.type),
+      };
+    };
+    const rows: Row[] = [];
+    for (const b of m.bindings.filter((b) => ends.has(b.alias)))
+      for (const r of PEOPLE) {
+        const x = rowOf(b, r);
+        if (x && !rows.some((y) => y.type === x.type && y.key === x.key))
+          rows.push(x);
+      }
+    for (const b of m.bindings.filter((b) => !ends.has(b.alias)))
+      for (const r of PEOPLE) {
+        const x = rowOf(b, r);
+        if (!x) continue;
+        x.links = m.links
+          .filter((l) => l.from === b.alias)
+          .flatMap((l) => {
+            const to = m.bindings.find((t) => t.alias === l.to),
+              y = to && rowOf(to, r);
+            return y ? [{ link: l.link, toType: y.type, toKey: y.key }] : [];
+          });
+        rows.push(x);
+      }
+    chunk(
+      {
+        source: sourceId(SHOP, "people"),
+        snapshot: synced.syncedAt || j.createdAt,
+      },
+      m.name,
+      rows,
+    );
+  }
+  // Slack's tables, through the mappings that read them, the tables others
+  // link to first: each row as its last sync wrote it, its key as the engine
+  // stores it (its mapping's row_key, else the table's primary key).
+  for (const c of workspaceConnectors(j.workspaceId)) {
+    const src = c.kind === "slack" ? storedConnector(c.id)?.source : undefined;
+    if (!src) continue;
+    const parsed = parseAgentMappings(mappings);
+    for (const table of SLACK_TABLE_ORDER) {
+      const synced = c.tables?.find((t) => t.name === table),
+        m = parsed.ok
+          ? parsed.value.find(
+              (x) =>
+                x.rows.kind === "source" &&
+                x.rows.source === sourceId(c.id, table),
+            )
+          : undefined;
+      if (!synced?.syncedAt || !m) continue;
+      const keyFields = m.rowKey.length ? m.rowKey : synced.primaryKey || [];
+      const text = (r: Record<string, unknown>, f: { field: string }) => {
+        const v = r[f.field];
+        return v === null || v === undefined || v === "" ? undefined : v;
+      };
+      const keyOf = (b: AgentBinding, r: Record<string, unknown>) => {
+        if (b.identify.kind !== "key") return undefined;
+        const parts = b.identify.fields.map(([, f]) => text(r, f));
+        return parts.every((p) => p !== undefined)
+          ? parts.map(String).join("/")
+          : undefined;
+      };
+      const rows = slackTableRows(src, synced.syncedAt)[table]!.flatMap(
+        (r): Row[] =>
+          m.bindings
+            .filter((b) => b.missing === "create")
+            .flatMap((b) => {
+              const key = keyOf(b, r);
+              if (key === undefined || b.identify.kind !== "key") return [];
+              const props = Object.fromEntries(
+                [...b.identify.fields, ...b.props].flatMap(([prop, f]) => {
+                  const v = text(r, f);
+                  return v === undefined ? [] : [[prop, v as Value]];
+                }),
+              );
+              return [
+                {
+                  type: b.type,
+                  key,
+                  rowKey: joinKey(
+                    keyFields.map((f) => String(r[f] ?? "").trim()),
+                  ),
+                  name: key,
+                  props,
+                  links: m.links
+                    .filter((l) => l.from === b.alias)
+                    .flatMap((l) => {
+                      const to = m.bindings.find((t) => t.alias === l.to),
+                        toKey = to && keyOf(to, r);
+                      return !to || toKey === undefined
+                        ? []
+                        : [{ link: l.link, toType: to.type, toKey }];
+                    }),
+                },
+              ];
+            }),
+      );
+      chunk(
+        {
+          source: sourceId(c.id, table),
+          snapshot: synced.syncedAt,
+        },
+        m.name,
+        rows,
+      );
+    }
+  }
+  // The profiles its enrichment step published, beside the tables.
+  const e = loadById(j.loadId)?.enrichment;
+  if (e?.profiles.length) {
+    const applied = applyProfiles(
+      g,
+      { ontologyVersion: ontologyVersionName },
+      e.item,
+      e.profiles,
+    );
+    if (applied) Object.assign(e.counts, applied);
+  }
+}
+
+// ---------------------------------------------------------------- People enrichment
+
+const SHOP = "conn_acme_shop";
+/** Slack's tables in the order a load ingests them: those others link to first. */
+const SLACK_TABLE_ORDER = [
+  "users",
+  "channels",
+  "channel_days",
+  "messages",
+  "channel_members",
+];
+
+/** The version's mapping of public.people, if it has one. */
+function peopleMapping(mappingsToml: string) {
+  const parsed = parseAgentMappings(mappingsToml);
+  return parsed.ok
+    ? parsed.value.find(
+        (m) =>
+          m.rows.kind === "source" &&
+          m.rows.source === sourceId(SHOP, "people"),
+      )
+    : undefined;
+}
+/** A row's value of a column, transformed; undefined for none. */
+function column(r: PersonRow, field: string, transform: string[] = []) {
+  const v = r[field as keyof PersonRow];
+  if (v === null || v === undefined || v === "") return undefined;
+  return transform.includes("lower") ? v.toLowerCase() : v;
+}
+/** The key a binding gives a row's entity, or undefined without one. */
+function bindingKey(b: AgentBinding, r: PersonRow) {
+  if (b.identify.kind !== "key") return undefined;
+  const parts = b.identify.fields.map(([, f]) =>
+    column(r, f.field, f.transform),
+  );
+  return parts.every((p) => p !== undefined) ? parts.join("/") : undefined;
+}
+
+/**
+ * Plans a load's People enrichment step, as the graph worker's prepare
+ * does; undefined for a version without an [enrichments] item. Ends at once
+ * (and the load goes on) without consent, with nobody to look up, off Pro or
+ * without credits; otherwise it is queued for the worker.
+ */
+function prepareEnrichment(
+  j: StoredJob,
+  l: StoredLoad,
+  due: number,
+): StoredEnrichment | undefined {
+  const def = (ontologyVersion(j.ontologyId, j.versionId)?.definition ||
+    {}) as Definition;
+  const items = parseAgentEnrichments(String(def.mappings_toml || "")),
+    ontology = parseAgentOntology(String(def.ontology_toml || ""));
+  const item = items.ok ? items.value[0] : undefined;
+  const type =
+    item && ontology.ok
+      ? ontology.value.types.find((t) => t.name === item.type)
+      : undefined;
+  if (!item || !type || !ontology.ok) return undefined;
+  const link = ontology.value.links.find(
+      (x) => x.name === item.workHistory?.link,
+    ),
+    to = ontology.value.types.find((t) => t.name === link?.to);
+  const e: StoredEnrichment = {
+    state: { status: "off" },
+    counts: {
+      people: 0,
+      noName: 0,
+      noClue: 0,
+      shared: 0,
+      skipped: 0,
+      carried: 0,
+      toLookUp: 0,
+      lookedUp: 0,
+      found: 0,
+      held: 0,
+      notFound: 0,
+      uncertain: 0,
+      applied: 0,
+      unmatched: 0,
+    },
+    credits: 0,
+    publishedAt: null,
+    item: {
+      type: type.name,
+      names: type.names,
+      clues: item.clues,
+      props: item.props,
+      workHistory:
+        item.workHistory && link && to
+          ? {
+              link: link.name,
+              to: to.name,
+              match: item.workHistory.match,
+              key: to.key.length === 1 && to.key[0] === item.workHistory.match,
+              props: item.workHistory.props,
+            }
+          : undefined,
+    },
+    queue: [],
+    results: [],
+    carriedResults: 0,
+    profiles: [],
+    at: due,
+    claimBy: due,
+    reserved: 0,
+    stop: false,
+    stepMs: enrichmentKnobs.enrichmentStepMs ?? STEP_MS,
+    outcome: enrichmentKnobs.enrichmentOutcome,
+  };
+  if (!enrichmentAllowed(j.workspaceId)) {
+    e.publishedAt = iso(due);
+    return e;
+  }
+  // Who the mappings make a person of the type, with their clues.
+  const m = peopleMapping(String(def.mappings_toml || ""));
+  const own = m?.bindings.find(
+    (b) =>
+      b.type === type.name &&
+      b.missing === "create" &&
+      b.identify.kind === "key",
+  );
+  const fieldOf = (prop?: string) =>
+    prop
+      ? [
+          ...(own?.identify.kind === "key" ? own.identify.fields : []),
+          ...(own?.props || []),
+        ].find(([p]) => p === prop)?.[1]
+      : undefined;
+  const people: Person[] = own
+    ? PEOPLE.flatMap((r) => {
+        const key = bindingKey(own, r),
+          value = (prop?: string) => {
+            const f = fieldOf(prop);
+            return f ? column(r, f.field, f.transform) : undefined;
+          };
+        return key === undefined
+          ? []
+          : [
+              {
+                key,
+                name: type.names
+                  .map((n) => value(n) || "")
+                  .join(" ")
+                  .trim(),
+                email: value(item.clues.email),
+                linkedin: value(item.clues.linkedinUrl),
+              },
+            ];
+      })
+    : [];
+  const plan = planLookups(people, previousResults(j.ontologyId), due);
+  Object.assign(e.counts, plan.counts, { toLookUp: plan.calls.length });
+  e.results = plan.carried;
+  e.carriedResults = plan.carried.length;
+  e.queue = plan.calls;
+  const end: StepEnd | undefined = !plan.calls.length
+    ? { status: "done" }
+    : !enrichmentFlagOn()
+      ? { status: "partial", stoppedBy: "flag" }
+      : !isFoundryPro(j.workspaceId)
+        ? { status: "partial", stoppedBy: "pro" }
+        : headroom(j.workspaceId, l.id) < CREDITS_PER_PROFILE
+          ? { status: "partial", stoppedBy: "cap" }
+          : undefined;
+  if (end) {
+    endEnrichment(j, l, e, due, end);
+    return e;
+  }
+  Object.assign(e, {
+    state: { status: "queued" },
+    at: due + e.stepMs,
+    claimBy: due + 3 * e.stepMs,
+  });
+  return e;
+}
+
+const enrichmentLive = (e?: StoredEnrichment) =>
+  e?.state.status === "queued" || e?.state.status === "running";
+
+/**
+ * Ends a step: publishes its results (done or partial; cancelled publishes
+ * nothing), lets its credits go and wakes the load's job at `at`. A parked
+ * job stays queued, due at `at`, until the graph worker picks it up again,
+ * as the WFE's wake leaves it.
+ */
+function endEnrichment(
+  j: StoredJob | undefined,
+  l: StoredLoad,
+  e: StoredEnrichment,
+  at: number,
+  end: StepEnd,
+) {
+  if (end.status === "cancelled") {
+    Object.assign(e, { state: end, queue: [], profiles: [] });
+  } else {
+    e.state = end;
+    e.profiles = publishResults(l.ontologyId, e.results);
+    // Duplicates publish held: count again. Every earlier result reused is
+    // carried, a no match too.
+    const own = e.results.slice(e.carriedResults),
+      count = (outcome: string) =>
+        own.filter((r) => r.outcome === outcome).length;
+    Object.assign(e.counts, {
+      carried: e.carriedResults,
+      found: count("accepted"),
+      held: count("held"),
+      notFound: count("not_found"),
+      uncertain: count("uncertain"),
+    });
+  }
+  e.publishedAt = iso(at);
+  e.reserved = 0;
+  reserve(l.workspaceId, l.id, 0);
+  if (j && live(j)) j.at = at;
+}
+
+/**
+ * The enrichment worker's clock for a parked load: claims the step after a
+ * step's wait (never with "busy", which gives up at `claimBy`), then looks
+ * up a batch a step, within the credits it reserved. True once it woke the
+ * job.
+ */
+function lookUp(j: StoredJob, l: StoredLoad, e: StoredEnrichment): boolean {
+  const BATCH = 2;
+  while (enrichmentLive(e)) {
+    if (Date.now() < e.at) return false;
+    const at = e.at;
+    e.at += e.stepMs;
+    if (e.stop) {
+      endEnrichment(j, l, e, at, { status: "partial", stoppedBy: "stopped" });
+      break;
+    }
+    if (e.state.status === "queued") {
+      if (e.outcome === "busy") {
+        if (at >= e.claimBy)
+          endEnrichment(j, l, e, at, { status: "partial", stoppedBy: "busy" });
+        continue;
+      }
+      // The worker checks the flag and Pro again as it claims the step.
+      if (!enrichmentFlagOn()) {
+        endEnrichment(j, l, e, at, { status: "partial", stoppedBy: "flag" });
+        break;
+      }
+      if (!isFoundryPro(l.workspaceId)) {
+        endEnrichment(j, l, e, at, { status: "partial", stoppedBy: "pro" });
+        break;
+      }
+      e.state = { status: "running" };
+      e.reserved = Math.min(
+        e.queue.length * CREDITS_PER_PROFILE,
+        headroom(l.workspaceId, l.id),
+      );
+      reserve(l.workspaceId, l.id, e.reserved);
+      continue;
+    }
+    const n = Math.min(
+      BATCH,
+      e.queue.length,
+      Math.floor(e.reserved / CREDITS_PER_PROFILE),
+    );
+    if (!n) {
+      endEnrichment(j, l, e, at, { status: "partial", stoppedBy: "cap" });
+      break;
+    }
+    let credits = 0;
+    for (const person of e.queue.splice(0, n)) {
+      const { credits: spent, ...result } = fakeEnrich(person);
+      credits += spent;
+      e.results.push({ ...result, checkedAt: iso(at) });
+      e.counts.lookedUp += 1;
+      if (result.outcome === "accepted") e.counts.found += 1;
+    }
+    charge(l.workspaceId, l.id, credits);
+    e.credits += credits;
+    e.reserved -= n * CREDITS_PER_PROFILE;
+    reserve(l.workspaceId, l.id, e.reserved);
+    if (e.outcome && e.outcome !== "busy" && e.queue.length) {
+      endEnrichment(j, l, e, at, { status: "partial", stoppedBy: e.outcome });
+      break;
+    }
+    if (!e.queue.length) endEnrichment(j, l, e, at, { status: "done" });
+  }
+  return true;
+}
+
+/**
+ * Stops a load's lookups, as the WFE does: a queued step ends at once, a
+ * running one after its batch, and an ended one stays as it is. The load, or
+ * undefined for a load with no step.
+ */
+export function stopLoadEnrichment(
+  ontologyId: string,
+  loadId: string,
+): FoundryLoad | undefined {
+  advanceLoads(ontologyId);
+  const l = loadById(loadId);
+  const e = l?.ontologyId === ontologyId ? l.enrichment : undefined;
+  if (!l || !e) return undefined;
+  if (!enrichmentLive(e)) return toLoad(l);
+  e.stop = true;
+  if (e.state.status === "queued")
+    endEnrichment(
+      jobsOf(ontologyId).find((j) => j.loadId === l.id && live(j)),
+      l,
+      e,
+      Date.now(),
+      { status: "partial", stoppedBy: "stopped" },
+    );
+  return toLoad(l);
+}
+
+/** Consent was turned off: the workspace's live steps end, publishing nothing. */
+export function cancelEnrichment(workspaceId: string) {
+  for (const l of state.loads.filter(
+    (x) => x.workspaceId === workspaceId && enrichmentLive(x.enrichment),
+  )) {
+    advanceLoads(l.ontologyId);
+    if (enrichmentLive(l.enrichment))
+      endEnrichment(
+        jobsOf(l.ontologyId).find((j) => j.loadId === l.id && live(j)),
+        l,
+        l.enrichment!,
+        Date.now(),
+        { status: "cancelled" },
+      );
+  }
+}
+
+/**
+ * Whether a load of the ontology that isn't deleting, current or not,
+ * applied profiles, or will once its tables load (its step published some):
+ * turning consent off purges it, as the WFE does for every load with an
+ * applied file. A live step's profiles don't count: turning consent off
+ * cancels it first.
+ */
+export function ontologyHasProfiles(ontologyId: string) {
+  advanceLoads(ontologyId);
+  return loadsOf(ontologyId).some(
+    (l) => l.status !== "deleting" && !!l.enrichment?.profiles.length,
+  );
+}
+
+/**
+ * Whether a load holds profiles its workspace has since withdrawn: it
+ * published some, and consent was turned off after it was created (the
+ * WFE's purged step). It can't be made current, and is deleted once a clean
+ * load is current.
+ */
+function purgedProfiles(l: StoredLoad) {
+  const off = lastTurnedOff(l.workspaceId);
+  return !!off && l.createdAt < off && !!l.enrichment?.profiles.length;
+}
+
+/**
+ * Whether the ontology's purge is done: it is gone, or no purge is owed and
+ * its current load (if any) holds no withdrawn profiles.
+ */
+export function purgeLoaded(ontologyId: string) {
+  advanceLoads(ontologyId);
+  const current = loadById(currentLoadId(ontologyId) || "");
+  return (
+    !ontologyById(ontologyId) ||
+    (!state.purgesOwed.has(ontologyId) && !(current && purgedProfiles(current)))
+  );
+}
+
+/**
+ * Purges the ontology's withdrawn profiles as the WFE's sweeper does, now
+ * or once its live job ends (which may make a load holding some current):
+ * a current load holding them is loaded again without them, and the other
+ * loads holding them are deleted once a clean load is current. A purge
+ * isn't refused for the month's spend.
+ */
+export function queuePurgeLoad(ontologyId: string) {
+  advanceLoads(ontologyId);
+  state.purgesOwed.add(ontologyId);
+  if (jobsOf(ontologyId).some(live)) return;
+  retain(ontologyId);
+  chain(ontologyId, Date.now());
+}
+/** Loads the current version again without profiles if the current load holds withdrawn ones; true if it did. */
+function purge(ontologyId: string, at: number) {
+  const current = loadById(currentLoadId(ontologyId) || "");
+  if (!current || !purgedProfiles(current)) return false;
+  const l: StoredLoad = {
+    ...current,
+    id: id("load"),
+    clientToken: id("purge"),
+    status: "writing",
+    createdAt: iso(at),
+    finishedAt: null,
+    decisions: decisionsFor(ontologyId),
+    enrichment: undefined,
+  };
+  state.loads.unshift(l);
+  joinScope(l);
+  create(ontologyId, l, "load", "system", at);
+  return true;
+}
+
+function read(j: StoredJob, documentId: string, at: string) {
+  const doc = loadDocuments(j.loadId).find((d) => d.id === documentId);
+  if (!doc) return;
+  const empty = {
+    sections: 0,
+    entities: 0,
+    mentions: 0,
+    facts: 0,
+    attributes: 0,
+    reviews: 0,
+  };
+  // Never sent to the engine: the stage records a PDF whose text couldn't
+  // be read with its read's code, for good (the read says why).
+  if (doc.refused) {
+    setExtraction(j.loadId, doc.id, {
+      status: "failed",
+      error: { code: doc.refused, retryable: false },
+      ...empty,
+      usdMicros: "0",
+      finishedAt: at,
+    });
+    return;
+  }
+  if (j.plan.documentOutcome !== "succeed") {
+    // "fail" as on 2026-11-14: the provider's quota ran out, and every call
+    // fails. "store_fail": the database refused what was read.
+    setExtraction(j.loadId, doc.id, {
+      status: "failed",
+      error:
+        j.plan.documentOutcome === "fail"
+          ? { code: "model", retryable: true, modelFailure: "quota" }
+          : { code: "store", retryable: true },
+      ...empty,
+      usdMicros: "0",
+      finishedAt: at,
+    });
+    return;
+  }
+  const def = (ontologyVersion(j.ontologyId, j.versionId)?.definition ||
+    {}) as Definition;
+  const ontology = ontologyOfVersion(def);
+  // What the version's routes let the set it joined the load with fill.
+  const scope = scopeFor(
+    String(def.mappings_toml || ""),
+    doc.setId,
+    ontology.links,
+  );
+  const outcome = extractDocument(
+    tenantGraph(j.tenantId).view(j.loadId),
+    {
+      id: doc.id,
+      name: doc.name,
+      text: doc.text,
+      markdown: doc.markdown,
+      ontologyVersion: versionName(j),
+    },
+    ontology,
+    scope,
+    loadById(j.loadId)?.decisions || [],
+    knobs.documentLinked,
+    knobs.documentHeld,
+    {
+      model: aiModel(j.workspaceId, "extract") || MODEL,
+      verifier: aiModel(j.workspaceId, "verify") || VERIFIER,
+    },
+    knobs.documentUnmatched,
+  );
+  if (outcome.kind === "already_ingested") return;
+  if (outcome.kind === "duplicate") {
+    setExtraction(j.loadId, doc.id, {
+      status: "duplicate",
+      duplicateOf: outcome.of,
+      ...empty,
+      usdMicros: "0",
+      finishedAt: at,
+    });
+    return;
+  }
+  // The names it matched to no record are no part of a document's row.
+  const { unresolved, ...counts } = outcome.counts;
+  // Stored, not read: no model call, nothing spent.
+  if (outcome.kind === "out_of_scope") {
+    setExtraction(j.loadId, doc.id, {
+      status: "out_of_scope",
+      ...counts,
+      usdMicros: "0",
+      finishedAt: at,
+    });
+    return;
+  }
+  // What the load made of each approval it copied of this document.
+  const l = loadById(j.loadId);
+  for (const d of l?.decisions || [])
+    if (d.kind === "release" && d.docId === doc.id)
+      recordRelease(l!, d, Date.parse(at));
+  j.usdMicros += DOCUMENT_USD_MICROS;
+  setExtraction(
+    j.loadId,
+    doc.id,
+    {
+      status: "extracted",
+      ...counts,
+      // What it made of the name decisions it met (contract 4.22.0), as
+      // the backend keeps them on the document's row: none, left out.
+      ...(outcome.kind === "ingested" && outcome.carried
+        ? { resolvedCarried: outcome.carried }
+        : {}),
+      ...(outcome.kind === "ingested" && outcome.names.length
+        ? { names: outcome.names }
+        : {}),
+      usdMicros: String(DOCUMENT_USD_MICROS),
+      finishedAt: at,
+    },
+    unresolved,
+  );
+}
+
+/**
+ * Documents a load hasn't read: never read into it, or failed in a way a
+ * load retries (the WFE's waiting(L)).
+ */
+const waiting = (loadId: string) =>
+  loadDocuments(loadId)
+    .filter(
+      (d) =>
+        !d.extraction ||
+        (d.extraction.status === "failed" && d.extraction.error?.retryable),
+    )
+    .map((d) => d.id);
+/**
+ * The documents of a load that a job no person started holds back unsent,
+ * by id, each with the API source whose spent allowance holds it
+ * (./documents.ts spentAllowance), as the graph worker holds them; a
+ * person's job holds none.
+ */
+function heldBack(loadId: string, by: RequestedBy) {
+  return new Map(
+    by === "person"
+      ? []
+      : loadDocuments(loadId).flatMap((d) => {
+          const held = spentAllowance(d.setId);
+          return held ? [[d.id, held] as const] : [];
+        }),
+  );
+}
+/** A job's load's documents waiting, but those it holds back (heldBack). */
+function sendable(j: StoredJob) {
+  const held = heldBack(j.loadId, j.requestedBy);
+  return waiting(j.loadId).filter((d) => !held.has(d));
+}
+// Documents uploaded while a job ran, which it reads before it finishes.
+const unread = (j: StoredJob) =>
+  loadDocuments(j.loadId)
+    .filter((d) => !d.extraction)
+    .map((d) => d.id);
+
+/** What the workspace's jobs created this UTC month spent, in µ$. */
+export const monthSpend = (workspaceId: string) => {
+  const month = new Date().toISOString().slice(0, 7);
+  return state.jobs
+    .filter(
+      (j) => j.workspaceId === workspaceId && j.createdAt.startsWith(month),
+    )
+    .reduce((n, j) => n + j.usdMicros, 0);
+};
+
+/**
+ * Retention: the current load and the newest others keep; the rest delete.
+ * Once a clean load is current (or none is), the loads holding withdrawn
+ * profiles delete too.
+ */
+function retain(ontologyId: string) {
+  const kept = new Set<string>();
+  const current = loadById(currentLoadId(ontologyId) || "");
+  if (current) kept.add(current.id);
+  const finished = loadsOf(ontologyId).filter((l) =>
+    ["ready", "partial", "failed"].includes(l.status),
+  );
+  for (const l of finished) if (kept.size < RETAIN_LOADS) kept.add(l.id);
+  const clean = !current || !purgedProfiles(current);
+  const targeted = new Set(
+    jobsOf(ontologyId)
+      .filter(live)
+      .map((j) => j.loadId),
+  );
+  for (const l of finished)
+    if (
+      (!kept.has(l.id) || (clean && l !== current && purgedProfiles(l))) &&
+      !targeted.has(l.id)
+    )
+      l.status = "deleting";
+}
+
+/**
+ * Once no job is live: the extract owed to the current load, else a delete
+ * of the oldest load that is deleting. Jobs start at `at`, the moment the
+ * one before ended.
+ */
+function chain(ontologyId: string, at: number) {
+  if (jobsOf(ontologyId).some(live)) return;
+  if (state.purgesOwed.delete(ontologyId) && purge(ontologyId, at)) return;
+  const o = ontologyById(ontologyId);
+  const owed = state.owed.delete(ontologyId);
+  const current = loadById(currentLoadId(ontologyId) || "");
+  if (owed && current) joinScope(current);
+  // Only documents it may send: one held back once is not tried again.
+  const held = current ? heldBack(current.id, "system") : new Map();
+  if (
+    o &&
+    owed &&
+    current &&
+    waiting(current.id).some((d) => !held.has(d)) &&
+    monthSpend(o.workspaceId) < MONTH_CAP_MICROS
+  ) {
+    create(ontologyId, current, "extract", "system", at);
+    return;
+  }
+  // The value decisions the current load has yet to be sent.
+  carryValues(ontologyId);
+  if (current && state.valuesOwed.has(current.id)) {
+    create(ontologyId, current, "resend", "system", at);
+    return;
+  }
+  const deleting = loadsOf(ontologyId)
+    .filter((l) => l.status === "deleting")
+    .at(-1);
+  if (deleting) create(ontologyId, deleting, "delete", "system", at);
+}
+
+/** The model of a load's version's rules over what the load holds. */
+function rulesOf(
+  l: Pick<StoredLoad, "ontologyId" | "versionId" | "tenantId" | "id">,
+  view?: View,
+) {
+  const def = (ontologyVersion(l.ontologyId, l.versionId)?.definition ||
+    {}) as Definition;
+  return evaluate(
+    tenantGraph(l.tenantId).view(l.id),
+    compile(view ? view.ontologyToml : String(def.ontology_toml || "")),
+  );
+}
+
+/**
+ * Ends a job: its load's status, retention, and what runs next. A load job
+ * the model left documents unread of ends partial, or failed when it read
+ * none, saying how many and why, as the graph worker's does.
+ */
+function finish(j: StoredJob, status: JobStatus, at: number, error = "") {
+  // A load the model left documents unread of: a person's replaces the
+  // current load (FoundryGraphJobOutcome.ModelUnread).
+  let modelUnread = false;
+  if (j.kind === "load" && status === "succeeded") {
+    const u = loadModelReads(j.loadId);
+    const n = [...u.failed.values()].reduce((n, c) => n + c, 0);
+    if (n) {
+      const f = unreadFailure(u.failed),
+        why = unreadWhy(f);
+      modelUnread = true;
+      if (u.read === 0) {
+        status = "failed";
+        error = `none of the load's documents could be read (${n} ${n === 1 ? "document" : "documents"}): ${why}; start a new load to read them`;
+      } else {
+        status = "budget_exhausted";
+        error = `${n} ${n === 1 ? "document wasn't" : "documents weren't"} read: ${why}; ${REREADS.has(f) ? "Helix reads them again on its own while the load is current" : "the next load reads them"}`;
+      }
+    }
+  }
+  Object.assign(j, { status, error, finishedAt: iso(at) });
+  // What it wrote is swept: the load's violation records come up to date.
+  if (j.kind !== "delete" && status !== "failed") {
+    sweepViolations(rulesOf(j), "draft");
+    markLoad(tenantGraph(j.tenantId).view(j.loadId), versionName(j));
+  }
+  const l = loadById(j.loadId);
+  if (l && j.kind === "load") {
+    l.finishedAt = iso(at);
+    if (status === "succeeded") {
+      l.status = "ready";
+      state.current.set(j.ontologyId, l.id);
+    } else if (status === "budget_exhausted") {
+      l.status = "partial";
+      if (modelUnread || !loadById(currentLoadId(j.ontologyId) || ""))
+        state.current.set(j.ontologyId, l.id);
+    } else l.status = "failed";
+  }
+  retain(j.ontologyId);
+  chain(j.ontologyId, at);
+}
+
+// Moves a job along the clock, a step at a time.
+function advance(j: StoredJob) {
+  const step = j.plan.stepMs;
+  while (live(j)) {
+    // Parked while the enrichment worker looks people up.
+    const l = j.kind === "load" ? loadById(j.loadId) : undefined;
+    if (l?.enrichment && enrichmentLive(l.enrichment)) {
+      if (!lookUp(j, l, l.enrichment)) return;
+      continue;
+    }
+    const due = j.at + step;
+    if (j.status === "running" && j.phase === "documents" && !j.queue.length) {
+      j.phase = "finishing";
+      continue;
+    }
+    if (Date.now() < due) return;
+    j.at = due;
+    switch (j.status === "queued" ? "queued" : j.phase) {
+      case "queued":
+        // A job picked up again keeps when it first started.
+        Object.assign(j, {
+          status: "running",
+          startedAt: j.startedAt || iso(due),
+        });
+        if (j.kind === "extract") {
+          j.queue = sendable(j);
+          j.documentsTotal = j.queue.length;
+        }
+        break;
+      case "provisioning": {
+        // A version with People enrichment plans its step, and parks when
+        // there are people to look up.
+        const l = loadById(j.loadId);
+        if (j.kind === "load" && l && !l.enrichment) {
+          l.enrichment = prepareEnrichment(j, l, due);
+          if (l.enrichment?.state.status === "queued") {
+            j.status = "queued";
+            break;
+          }
+        }
+        j.phase = "ingest";
+        break;
+      }
+      case "ingest":
+        if (startingRefuses(j.tenantId)) {
+          Object.assign(j, {
+            status: "queued",
+            error: "the database refused a write; Helix will retry",
+            at: due + 2 * step,
+          });
+          break;
+        }
+        if (knobs.indexesPending) {
+          knobs.indexesPending -= 1;
+          Object.assign(j, {
+            status: "queued",
+            error: "the database is still indexing its data; Helix will retry",
+            at: due + 2 * step,
+          });
+          break;
+        }
+        if (j.plan.outcome === "fail")
+          return finish(
+            j,
+            "failed",
+            due,
+            "the version's mappings don't fit its tables: customers has no column id",
+          );
+        if (j.plan.outcome === "sources_changed")
+          return finish(
+            j,
+            "failed",
+            due,
+            "the tables were synced again while this load was written; start a new load",
+          );
+        markLoad(tenantGraph(j.tenantId).view(j.loadId), versionName(j));
+        ingest(j);
+        j.queue = sendable(j);
+        j.documentsTotal = j.queue.length;
+        j.phase = "documents";
+        break;
+      case "documents": {
+        read(j, j.queue.shift()!, iso(due));
+        markLoad(tenantGraph(j.tenantId).view(j.loadId), versionName(j));
+        j.documentsDone += 1;
+        const spent =
+          j.usdMicros >= LOAD_CAP_MICROS ||
+          (j.plan.outcome === "budget_exhausted" && j.queue.length > 0);
+        if (spent)
+          return finish(
+            j,
+            "budget_exhausted",
+            due,
+            `the load spent its $${(LOAD_CAP_MICROS / 1e6).toFixed(2)} cap`,
+          );
+        break;
+      }
+      case "finishing": {
+        // A resend sends what its load holds, and reads no new document.
+        if (j.kind === "resend") {
+          const l = loadById(j.loadId);
+          if (j.plan.outcome === "fail") {
+            if (l) failValues(l);
+            return finish(j, "failed", due, "the agent stopped answering");
+          }
+          if (l) sendValues(l, due);
+          return finish(j, "succeeded", due);
+        }
+        // Documents uploaded while it ran are read into the load before it
+        // finishes, when that load is (or now becomes) current.
+        const current =
+          j.kind === "load" || currentLoadId(j.ontologyId) === j.loadId;
+        const held = heldBack(j.loadId, j.requestedBy);
+        const late = current ? unread(j).filter((d) => !held.has(d)) : [];
+        if (late.length) {
+          j.queue = late;
+          j.documentsTotal += late.length;
+          j.phase = "documents";
+          break;
+        }
+        // What it held back waits for next month or a person's load.
+        const stop = waiting(j.loadId)
+          .map((d) => held.get(d))
+          .find(Boolean);
+        if (stop)
+          return finish(
+            j,
+            "budget_exhausted",
+            due,
+            `the API source ${JSON.stringify(stop.source)} spent its $${(stop.max / 1e6).toFixed(2)} of this month's extraction by work no one started; its newest pieces wait for next month or a load a person starts`,
+          );
+        return finish(j, "succeeded", due);
+      }
+      case "deleting": {
+        const l = loadById(j.loadId);
+        if (j.plan.deleteOutcome === "fail") {
+          if (l) l.status = "delete_failed";
+          return finish(
+            j,
+            "failed",
+            due,
+            "the database refused the delete; try again",
+          );
+        }
+        tenantGraph(j.tenantId).dropLoad(j.loadId);
+        dropExtractions(j.loadId);
+        if (l) l.status = "deleted";
+        return finish(j, "succeeded", due);
+      }
+    }
+  }
+}
+
+/** Brings an ontology's jobs up to now, chained ones included. */
+export function advanceLoads(ontologyId: string) {
+  // PDFs read since: their sets' readers read them now.
+  wakeReads();
+  applyReleases(ontologyId);
+  for (let seen = -1; seen !== state.jobs.length; ) {
+    seen = state.jobs.length;
+    jobsOf(ontologyId).forEach(advance);
+  }
+}
+beforeRead.push((tenantId) => {
+  const ontologies = new Set(
+    state.jobs.filter((j) => j.tenantId === tenantId).map((j) => j.ontologyId),
+  );
+  ontologies.forEach(advanceLoads);
+});
+
+function create(
+  ontologyId: string,
+  load: StoredLoad,
+  kind: JobKind,
+  requestedBy: RequestedBy,
+  at = Date.now(),
+): StoredJob {
+  const j: StoredJob = {
+    id: kind === "load" ? load.id : id(kind),
+    loadId: load.id,
+    workspaceId: load.workspaceId,
+    ontologyId,
+    tenantId: load.tenantId,
+    kind,
+    requestedBy,
+    versionId: load.versionId,
+    status: "queued",
+    phase:
+      kind === "extract" || kind === "resend"
+        ? "documents"
+        : kind === "delete"
+          ? "deleting"
+          : "provisioning",
+    at,
+    chunksDone: 0,
+    documentsDone: 0,
+    documentsTotal: 0,
+    queue: [],
+    usdMicros: 0,
+    error: "",
+    createdAt: iso(at),
+    startedAt: null,
+    finishedAt: null,
+    plan: {
+      stepMs: knobs.loadStepMs ?? STEP_MS,
+      outcome: knobs.loadOutcome ?? "succeed",
+      documentOutcome: knobs.documentOutcome ?? "succeed",
+      deleteOutcome: knobs.deleteOutcome ?? "succeed",
+    },
+  };
+  state.jobs.unshift(j);
+  return j;
+}
+
+/**
+ * A document finished uploading into a set, moved into one or was written
+ * by a connector's sync, `by` saying whose work that is: what the ontology
+ * does about it, as the WFE's fan-out does, or undefined when neither its
+ * live job's load nor its current load reads the set (their versions'
+ * scopes don't name it). It alone joins the first of those loads, when
+ * that one reads the set; a live job reads it, or its end queues the
+ * extract that does (OWED); with none live, an extract of the current load
+ * reads it (QUEUED, the requester's work) unless that load holds it already
+ * (HELD) or the month's budget is spent (NO_BUDGET). A document of a set
+ * with an allowance never joins a load a person's job is writing: that
+ * person never pays for it, and the job's end owes the extract that reads
+ * it, no one's work. A PDF whose text is still being read (`reading`) only
+ * joins (READING): the read's end has it read (./documents.ts wakeReads). A
+ * caller who may not write the ontology's database changes nothing
+ * (SKIPPED).
+ */
+export function documentArrived(
+  ontologyId: string,
+  documentId: string,
+  setId: string,
+  canWrite: boolean,
+  reading = false,
+  by: Arrival = "person",
+): DocumentReadOutcome | undefined {
+  advanceLoads(ontologyId);
+  const o = ontologyById(ontologyId);
+  if (!o) return undefined;
+  const running = jobsOf(ontologyId).find(live);
+  const readers = [
+    running && running.kind !== "delete" ? loadById(running.loadId) : undefined,
+    loadById(currentLoadId(ontologyId) || ""),
+  ].filter((l): l is StoredLoad => !!l);
+  if (
+    !readers.some((l) =>
+      versionScope(l.ontologyId, l.versionId).includes(setId),
+    )
+  )
+    return undefined;
+  if (!canWrite) return "FOUNDRY_DOCUMENT_READ_OUTCOME_SKIPPED";
+  const personWrites =
+    running?.kind !== "delete" && running?.requestedBy === "person";
+  if (!(by === "allowance" && personWrites)) joinScope(readers[0]!, documentId);
+  if (reading) return "FOUNDRY_DOCUMENT_READ_OUTCOME_READING";
+  if (running) {
+    state.owed.add(ontologyId);
+    return "FOUNDRY_DOCUMENT_READ_OUTCOME_OWED";
+  }
+  const current = readers[0]!;
+  if (!waiting(current.id).includes(documentId))
+    return "FOUNDRY_DOCUMENT_READ_OUTCOME_HELD";
+  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS)
+    return "FOUNDRY_DOCUMENT_READ_OUTCOME_NO_BUDGET";
+  create(ontologyId, current, "extract", by === "person" ? "person" : "system");
+  return "FOUNDRY_DOCUMENT_READ_OUTCOME_QUEUED";
+}
+
+/**
+ * An ontology is deleted: its live job and generation stop, nothing is
+ * current, and every load is deleted from the database (at once here; the WFE drains them
+ * with delete jobs).
+ */
+export function ontologyDeleted(ontologyId: string) {
+  advanceLoads(ontologyId);
+  generationsEnded(ontologyId);
+  for (const l of loadsOf(ontologyId))
+    if (enrichmentLive(l.enrichment))
+      endEnrichment(undefined, l, l.enrichment!, Date.now(), {
+        status: "cancelled",
+      });
+  state.purgesOwed.delete(ontologyId);
+  for (const j of jobsOf(ontologyId).filter(live))
+    Object.assign(j, {
+      status: "cancelled",
+      error: "the ontology was deleted",
+      finishedAt: now(),
+    });
+  state.current.delete(ontologyId);
+  state.owed.delete(ontologyId);
+  for (const l of loadsOf(ontologyId)) {
+    tenantGraph(l.tenantId).dropLoad(l.id);
+    dropExtractions(l.id);
+    l.status = "deleted";
+  }
+}
+
+const progressOf = (j: StoredJob) => ({
+  chunksDone: j.chunksDone,
+  documentsDone: j.documentsDone,
+  documentsTotal: j.documentsTotal,
+});
+
+const toJob = (j: StoredJob): GraphJob => ({
+  id: j.id,
+  kind: j.kind,
+  loadId: j.loadId,
+  versionId: j.versionId,
+  status: j.status,
+  phase: j.phase,
+  progress: progressOf(j),
+  usdMicros: String(j.usdMicros),
+  error: j.error,
+  createdAt: j.createdAt,
+  startedAt: j.startedAt,
+  finishedAt: j.finishedAt,
+});
+
+// As the WFE: the newest 20 jobs, with the count and spend of every job.
+export const LISTED_JOBS = 20;
+// The few words for a model failure class, as the WFE's ai.UnreadReason.
+const UNREAD_REASONS: Record<string, string> = {
+  quota: "provider quota",
+  auth: "provider account",
+  permission: "provider account",
+  not_found: "provider account",
+  private_host: "provider account",
+  model_changed: "provider account",
+  unavailable: "provider busy",
+  rate_limited: "provider busy",
+  timeout: "provider busy",
+  context_too_long: "too long for the model",
+  truncated: "too long for the model",
+  refused: "model declined",
+  "": "model failed",
+};
+const unreadReason = (f: string) => UNREAD_REASONS[f] ?? "model error";
+// Why, as the WFE's ai.UnreadMessage says it.
+const unreadWhy = (f: string) =>
+  ({
+    "provider quota": "the model provider's quota or credit ran out",
+    "provider account": "the model provider refused the account or its models",
+    "provider busy": "the model provider was busy",
+    "too long for the model": "they were too long for the model",
+    "model declined": "the model declined them",
+    "model error": "the model rejected the request",
+  })[unreadReason(f)] || "the model failed";
+// The class a load's unread documents are told by, as the WFE's
+// ai.UnreadFailure: the most common of those Helix re-reads (ai.Rereads),
+// else the most common; a tie to the first by name.
+const REREADS = new Set([
+  "",
+  "quota",
+  "auth",
+  "permission",
+  "not_found",
+  "unavailable",
+  "rate_limited",
+  "timeout",
+]);
+const unreadFailure = (failed: Map<string, number>) =>
+  [...failed].sort(
+    (a, b) =>
+      Number(REREADS.has(b[0])) - Number(REREADS.has(a[0])) ||
+      b[1] - a[1] ||
+      a[0].localeCompare(b[0]),
+  )[0]?.[0] || "";
+
+/**
+ * A load's documents the model left unread, as the WFE answers it: none
+ * when it failed none; with a re-read 15 minutes after the load ended for a
+ * current ready or partial load whose provider is to blame.
+ */
+function loadUnread(l: StoredLoad, current: boolean) {
+  const u = loadModelReads(l.id);
+  const failed = [...u.failed.values()].reduce((n, c) => n + c, 0);
+  if (!failed) return undefined;
+  const live = state.jobs.some(
+    (j) =>
+      j.loadId === l.id && (j.status === "queued" || j.status === "running"),
+  );
+  const f = unreadFailure(u.failed),
+    reason = unreadReason(f);
+  const passes = [...u.failed.keys()].some((c) => REREADS.has(c));
+  return {
+    documents: failed + (live ? 0 : u.unrecorded),
+    modelFailure: f,
+    reason,
+    rereadAt:
+      passes &&
+      current &&
+      !live &&
+      l.finishedAt &&
+      (l.status === "ready" || l.status === "partial")
+        ? iso(Date.parse(l.finishedAt) + 15 * 60_000)
+        : null,
+  };
+}
+
+const toLoad = (l: StoredLoad): FoundryLoad => {
+  const jobs = state.jobs.filter((j) => j.loadId === l.id);
+  const current = currentLoadId(l.ontologyId) === l.id;
+  return {
+    unread: loadUnread(l, current),
+    id: l.id,
+    versionId: l.versionId,
+    version: versionName(l),
+    status: l.status as LoadStatus,
+    current: currentLoadId(l.ontologyId) === l.id,
+    createdAt: l.createdAt,
+    finishedAt: l.finishedAt,
+    jobs: jobs.slice(0, LISTED_JOBS).map(toJob),
+    jobCount: jobs.length,
+    usdMicros: String(jobs.reduce((n, j) => n + j.usdMicros, 0)),
+    // As protojson writes it: int64 counts as strings, stoppedBy (proto3
+    // optional) only on a partial step, and no step for a version that
+    // enriches no one.
+    enrichment: l.enrichment
+      ? {
+          ...l.enrichment.state,
+          ...Object.fromEntries(
+            Object.entries(l.enrichment.counts).map(([k, v]) => [k, String(v)]),
+          ),
+          credits: String(l.enrichment.credits),
+          publishedAt: l.enrichment.publishedAt,
+        }
+      : null,
+  };
+};
+
+/**
+ * A load read alone, as the WFE answers GetFoundryLoad: with what it made
+ * of its documents, by set, when it holds any. The list has none, and nor
+ * has the answer to a call that changes a load.
+ */
+const toLoadAlone = (l: StoredLoad): FoundryLoad => {
+  const mappings = String(
+    (
+      ontologyVersion(l.ontologyId, l.versionId)?.definition as
+        | Definition
+        | undefined
+    )?.mappings_toml || "",
+  );
+  const documentSets = loadDocumentSets(l.id, (setId) =>
+    isRouted(mappings, setId),
+  );
+  return documentSets.length ? { ...toLoad(l), documentSets } : toLoad(l);
+};
+
+/**
+ * The load a grantee reads, as it may see it: which version it holds and
+ * when it was written, without its jobs, their spend, its People
+ * enrichment step or what it made of its documents.
+ */
+const granteeLoad = (l: StoredLoad): FoundryLoad => ({
+  ...toLoad(l),
+  current: true,
+  jobs: [],
+  jobCount: 0,
+  usdMicros: "0",
+  enrichment: null,
+});
+
+const BASE =
+  "/v1/workspaces/{workspaceId}/foundry/ontologies/{ontologyId}/loads" as const;
+
+/**
+ * Queues a load of `versionId` on `o` with `clientToken`, as the WFE's
+ * create-load does once the request is read: the same token returns its
+ * load; a version that is missing or can't be loaded, a live load or
+ * extract, or a spent month is refused. A person's work. The new ontology
+ * worker's first draft (loadWhenReady) queues its load this way too.
+ */
+export function queueLoad(
+  o: StoredOntology,
+  versionId: string,
+  clientToken: string,
+): StoredLoad | MockReply {
+  advanceLoads(o.id);
+  const again = state.loads.find(
+    (l) => l.ontologyId === o.id && l.clientToken === clientToken,
+  );
+  if (again) return again;
+  const v = ontologyVersion(o.id, versionId);
+  if (!v) return fail("NOT_FOUND", "ontology version not found");
+  const def = v.definition as { format?: string; status?: string };
+  if (def.format !== "agent_bundle")
+    return fail(
+      "FAILED_PRECONDITION",
+      "only an ontology agent draft can be loaded; generate one",
+    );
+  if (def.status !== "done")
+    return fail(
+      "FAILED_PRECONDITION",
+      `this draft ended as ${def.status}; only a finished draft can be loaded`,
+    );
+  const evaluation = ruleEvaluationRefusal(v.definition);
+  if (evaluation) return fail("FAILED_PRECONDITION", evaluation);
+  const running = jobsOf(o.id).find(live);
+  if (running && running.kind !== "delete")
+    return fail(
+      "FAILED_PRECONDITION",
+      "a load or extract of this ontology is already queued or running",
+    );
+  if (monthSpend(o.workspaceId) >= MONTH_CAP_MICROS)
+    return fail(
+      "FAILED_PRECONDITION",
+      `the workspace has spent this month's $${(MONTH_CAP_MICROS / 1e6).toFixed(2)} of loads`,
+    );
+  // A new load stops a delete; the load stays deleting and its delete
+  // runs again once the new load ends.
+  if (running)
+    Object.assign(running, {
+      status: "cancelled",
+      error: "stopped for a new load; it runs again after",
+      finishedAt: now(),
+    });
+  const l: StoredLoad = {
+    id: id("load"),
+    workspaceId: o.workspaceId,
+    ontologyId: o.id,
+    tenantId: o.tenantId,
+    versionId: v.id,
+    clientToken,
+    status: "writing",
+    createdAt: now(),
+    finishedAt: null,
+    decisions: decisionsFor(o.id),
+  };
+  state.loads.unshift(l);
+  joinScope(l);
+  create(o.id, l, "load", "person");
+  return l;
+}
+
+/**
+ * The :read route's answer, for req's caller (a grantee through its grants),
+ * of readsJson over the load req.params names (workspaceId, ontologyId,
+ * loadId): what the dashboards' preview and publish read too.
+ */
+/**
+ * Why a day to answer or read as of is refused, as the backend's
+ * ontologyagent.ParseValidAt words it, or undefined for a day it takes: a
+ * calendar date, YYYY-MM-DD, not after today (UTC).
+ */
+export function validAtRefusal(day: string): string | undefined {
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(day)
+    ? new Date(`${day}T00:00:00Z`)
+    : undefined;
+  if (
+    !at ||
+    Number.isNaN(at.getTime()) ||
+    at.toISOString().slice(0, 10) !== day
+  )
+    return `valid_at "${day}" is not a date, YYYY-MM-DD`;
+  const today = now().slice(0, 10);
+  return day > today
+    ? `valid_at ${day} is after today (${today}, UTC): no load records the future`
+    : undefined;
+}
+
+// What can only show the load as it is now, by read kind: under a valid_at
+// every read but view and evidence fails current_only, as the engine's do.
+const CURRENT_ONLY: Record<string, string> = {
+  entity: "an entity read gives what rules derive now",
+  pattern: "a pattern reads facts and rules as they hold now",
+  explain: "a proof is of what rules derive now",
+  violations: "violation records are as the load holds them now",
+  query: "a query reads the load as it is now",
+};
+
+export function readLoad(req: MockRequest, readsJson: unknown): MockReply {
+  const s = ontologyOf(req);
+  if (!isScope(s)) return s;
+  // A grantee reads its granted load whatever the database's project.
+  if (knobs.ontologyDatabaseHidden && !req.grantee)
+    return fail("PERMISSION_DENIED", "permission denied");
+  if (req.grantee && req.params.loadId !== req.grantee.load?.loadId)
+    return fail("NOT_FOUND", "load not found");
+  const reads = readsOf(readsJson);
+  if (typeof reads === "string") return fail("INVALID_ARGUMENT", reads);
+  const validAt = (req.body as { validAt?: string } | undefined)?.validAt || "";
+  const dayRefusal = validAt ? validAtRefusal(validAt) : undefined;
+  if (dayRefusal) return fail("INVALID_ARGUMENT", dayRefusal);
+  advanceLoads(s.o.id);
+  const l = loadsOf(s.o.id).find((x) => x.id === req.params.loadId);
+  if (!l) return fail("NOT_FOUND", "load not found");
+  if (l.status === "deleting" || l.status === "delete_failed")
+    return fail("FAILED_PRECONDITION", "the load is being deleted");
+  if (knobs.readsBusy) {
+    knobs.readsBusy -= 1;
+    return fail(
+      "RESOURCE_EXHAUSTED",
+      "the workspace already runs 4 graph reads; try again when one ends",
+    );
+  }
+  if (knobs.readsPaused) return fail("FAILED_PRECONDITION", knobs.readsPaused);
+  // A database still starting reaches the WFE only as a failed read.
+  if (startingRefuses(l.tenantId))
+    return fail("UNAVAILABLE", "the graph reader failed; try again");
+  // Of a load it holds only some of, a grantee reads what its sources
+  // fill (../graph/view.ts).
+  const def = (ontologyVersion(l.ontologyId, l.versionId)?.definition ||
+    {}) as Definition;
+  const view = req.grantee?.load?.partial
+    ? viewOf(
+        req.grantee.visibility(s.o.id),
+        String(def.ontology_toml || ""),
+        String(def.mappings_toml || ""),
+      )
+    : undefined;
+  const model = rulesOf(l, view);
+  return ok({
+    resultJson: JSON.stringify({
+      asked_at: now().slice(0, 10),
+      ...(validAt ? { valid_at: validAt } : {}),
+      results: reads.map((r) => {
+        const kind = Object.keys(r)[0] || "";
+        return validAt && CURRENT_ONLY[kind]
+          ? {
+              error: {
+                code: "current_only",
+                message: `${CURRENT_ONLY[kind]}, so it can't answer as of ${validAt} (valid_at)`,
+              },
+            }
+          : answer(model, r, { errors: knobs.readErrors, view });
+      }),
+      stats: { instances: model.facts.size, wall_ms: 1 },
+    }),
+  } satisfies ReadFoundryGraphResponse);
+}
+
+export const loadRoutes: MockRoute[] = [
+  {
+    method: "POST",
+    path: BASE,
+    handle: (req) => {
+      const s = ontologyOf(req, true);
+      if (!isScope(s)) return s;
+      const body = (req.body || {}) as Partial<CreateLoadRequest>;
+      const clientToken = body.clientToken || "";
+      if (!clientToken || clientToken.length > 128)
+        return fail(
+          "INVALID_ARGUMENT",
+          "clientToken must be 1 to 128 characters",
+        );
+      const l = queueLoad(s.o, body.versionId || "", clientToken);
+      return "clientToken" in l
+        ? ok({ load: toLoad(l) } satisfies LoadResponse)
+        : l;
+    },
+  },
+  {
+    method: "GET",
+    path: BASE,
+    handle: (req) => {
+      const s = ontologyOf(req);
+      if (!isScope(s)) return s;
+      advanceLoads(s.o.id);
+      const granted = req.grantee?.load?.loadId;
+      return ok({
+        loads: granted
+          ? loadsOf(s.o.id)
+              .filter((l) => l.id === granted)
+              .map(granteeLoad)
+          : loadsOf(s.o.id).map(toLoad),
+      } satisfies ListLoadsResponse);
+    },
+  },
+  {
+    method: "GET",
+    path: `${BASE}/{id}`,
+    handle: (req) => {
+      const s = ontologyOf(req);
+      if (!isScope(s)) return s;
+      advanceLoads(s.o.id);
+      const granted = req.grantee?.load?.loadId;
+      const l = loadsOf(s.o.id).find((x) => x.id === req.params.id);
+      if (!l || (granted && l.id !== granted))
+        return fail("NOT_FOUND", "load not found");
+      return ok({
+        load: granted ? granteeLoad(l) : toLoadAlone(l),
+      } satisfies LoadResponse);
+    },
+  },
+  {
+    method: "POST",
+    path: `${BASE}/{id}:set-current`,
+    handle: (req) => {
+      const s = ontologyOf(req, true);
+      if (!isScope(s)) return s;
+      advanceLoads(s.o.id);
+      const l = loadsOf(s.o.id).find((x) => x.id === req.params.id);
+      if (!l) return fail("NOT_FOUND", "load not found");
+      if (l.status !== "ready" && l.status !== "partial")
+        return fail(
+          "FAILED_PRECONDITION",
+          "only a ready or partial load can be made current",
+        );
+      // Its profiles were deleted when People enrichment was turned off
+      // (the WFE's FoundryLoadPurged).
+      if (purgedProfiles(l))
+        return fail(
+          "FAILED_PRECONDITION",
+          "this load holds People enrichment profiles the workspace no longer allows; load the version again",
+        );
+      state.current.set(s.o.id, l.id);
+      // The documents its scope holds that it misses are read into it: now,
+      // or after the live job.
+      joinScope(l);
+      if (waiting(l.id).length) {
+        if (jobsOf(s.o.id).some(live)) state.owed.add(s.o.id);
+        else if (monthSpend(s.o.workspaceId) < MONTH_CAP_MICROS)
+          create(s.o.id, l, "extract", "person");
+      }
+      return ok({ load: toLoad(l) } satisfies LoadResponse);
+    },
+  },
+  {
+    method: "POST",
+    path: `${BASE}/{loadId}:read`,
+    handle: (req) =>
+      tracked(
+        req,
+        req.params.ontologyId,
+        (): MockReply =>
+          readLoad(
+            req,
+            (req.body as Partial<ReadFoundryGraphRequest> | undefined)
+              ?.readsJson,
+          ),
+        (body) => ({
+          read: {
+            loadId: req.params.loadId!,
+            readsJson: String(
+              (req.body as Partial<ReadFoundryGraphRequest>).readsJson,
+            ),
+            resultJson: (body as ReadFoundryGraphResponse).resultJson || "",
+          },
+        }),
+      ),
+  },
+  {
+    method: "DELETE",
+    path: `${BASE}/{id}`,
+    handle: (req) => {
+      const s = ontologyOf(req, true);
+      if (!isScope(s)) return s;
+      advanceLoads(s.o.id);
+      const l = loadsOf(s.o.id).find((x) => x.id === req.params.id);
+      if (!l) return fail("NOT_FOUND", "load not found");
+      if (currentLoadId(s.o.id) === l.id)
+        return fail(
+          "FAILED_PRECONDITION",
+          "the current load can't be deleted; make another load current first",
+        );
+      if (
+        l.status === "writing" ||
+        jobsOf(s.o.id).some((j) => live(j) && j.loadId === l.id)
+      )
+        return fail(
+          "FAILED_PRECONDITION",
+          "a job is writing this load; delete it once the job ends",
+        );
+      if (l.status !== "deleting") l.status = "deleting";
+      if (!jobsOf(s.o.id).some(live)) create(s.o.id, l, "delete", "person");
+      return ok({ load: toLoad(l) } satisfies LoadResponse);
+    },
+  },
+];

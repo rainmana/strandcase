@@ -1,0 +1,384 @@
+# Modified by Strandcase contributors to remove product analytics and disable upstream reporting.
+
+# Helix Foundry on one machine, with nothing to set up first:
+#   docker compose up -d --wait
+# from the repository's root (its compose.yaml includes this file) or from
+# here, then open http://localhost:3000 (that name: the site answers no
+# other host). local/README.md says what runs and what may be overridden.
+#
+# The first start writes this install's secrets into the `secrets` volume
+# (init-secrets, below), and every start reads them from there. Keep that
+# volume: its connector key seals every database password and API key given
+# to Foundry. `docker compose down -v` deletes it with the data.
+#
+# The site serves the browser; foundry's MCP and HTTP Ask, for your own
+# agents and the Assistant's helper on this computer, are published on this
+# machine's loopback (127.0.0.1:8081, or FOUNDRY_MCP_PORT). foundry (Foundry's API, its
+# directory and its workers), the ontology agent and the S3-compatible store
+# share one network namespace (the `pod` service), as they share a pod in the
+# cloud: the agent
+# serves foundry on 127.0.0.1, and documents are PUT from the browser to the
+# store at the same http://localhost:8333 foundry presigns them for.
+name: helix-foundry
+
+# One Foundry release's images, each pinned by its tag and its multi-arch
+# index digest. A bump reads both from one
+# `docker buildx imagetools inspect <image>:<new tag>` (its first Digest,
+# the manifest list's, never a platform's) and changes them together: with
+# the old digest, the new tag still pulls the old image. FOUNDRY_*IMAGE runs
+# any other reference as given, plain tags included, such as ones built from
+# source; `docker compose build` needs FOUNDRY_SITE_IMAGE and FOUNDRY_IMAGE
+# set, since site and foundry have `build:` and a build tag cannot contain a
+# digest.
+x-images:
+  site: &site-image ${FOUNDRY_SITE_IMAGE:-ghcr.io/helixdb/foundry-site:0.1.6@sha256:b9f7554be5074976193cc8413ebb8ecb4e0416edf5d9b2855a3ea986dbd0a6b3}
+  foundry: &foundry-image ${FOUNDRY_IMAGE:-ghcr.io/helixdb/foundry:0.1.5@sha256:d3cd111cbdb78092503b9de2d317d866db633099afaaecd3d07156ae3afbe0be}
+  agent: &agent-image ${FOUNDRY_AGENT_IMAGE:-ghcr.io/helixdb/ontology-agent:0.1.4@sha256:9ca5906bc02d0a14ac7caa8c5297bb236bc7f15638df703a4b40c3049e208b63}
+  helix: &helix-image ${FOUNDRY_HELIX_IMAGE:-ghcr.io/helixdb/helixdb:v0.0.18@sha256:cf22560c123d7090c19aea9e710f7b05733a80edbab324e2e75abc07fb0a7137}
+  ollama: &ollama-image ollama/ollama:0.40.10@sha256:4c5b27871a3239a717048f9b93057680a51b60c8119a7016aebb57f938e25e35
+
+# Every service starts once init-secrets has.
+x-secrets-first: &secrets-first
+  init-secrets: { condition: service_completed_successfully }
+
+services:
+  # Before anything else, every start: writes the secrets the volume lacks,
+  # once (foundry init-secrets, in the foundry image), and never again. An
+  # install from before this file (set up with setup.sh) keeps its own: the
+  # FOUNDRY_* secrets its local/.env sets are written rather than new ones,
+  # so MySQL's password and the key that sealed its credentials still match.
+  # Each file is foundry's (65532) and only foundry's, but for the site's
+  # token, which the site's user's group (node, 1000) reads too, and MySQL's
+  # password, its group's (mysql, 999). No network: it makes them from the
+  # kernel's randomness, and never prints one.
+  init-secrets:
+    image: *foundry-image
+    user: "0:0"
+    command:
+      - init-secrets
+      - --dir
+      - /secrets
+      - --owner
+      - "65532:65532"
+      - --reader
+      - site-token=1000
+      - --reader
+      - mysql-password=999
+    environment:
+      FOUNDRY_LOCAL_TOKEN: ${FOUNDRY_LOCAL_TOKEN:-}
+      FOUNDRY_S3_SECRET: ${FOUNDRY_S3_SECRET:-}
+      FOUNDRY_MYSQL_PASSWORD: ${FOUNDRY_MYSQL_PASSWORD:-}
+      FOUNDRY_CONNECTOR_KEY: ${FOUNDRY_CONNECTOR_KEY:-}
+    volumes: ["secrets:/secrets"]
+    network_mode: none
+    healthcheck: { disable: true }
+    restart: "no"
+
+  site:
+    image: *site-image
+    build: ..
+    environment:
+      HELIX_WFE_ORIGIN: http://pod:8081
+      FOUNDRY_ORIGIN: http://localhost:3000
+      FOUNDRY_LOCAL_TOKEN_FILE: /secrets/site-token
+      # These switches disable reporting in the legacy upstream site image.
+      FOUNDRY_TELEMETRY: "off"
+      DO_NOT_TRACK: "1"
+    volumes: ["secrets:/secrets:ro"]
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      <<: *secrets-first
+      foundry: { condition: service_healthy }
+    restart: unless-stopped
+
+  # Owns the shared network namespace; restarting the others leaves it be.
+  # 8081 is foundry's REST listener, published on loopback only: its MCP and
+  # HTTP Ask (the owner's token), and the routes the Assistant's helper calls
+  # (agent-host/, with tokens of its own), each answering only for loopback,
+  # host.docker.internal and the site's host, and refusing cross-origin
+  # requests. FOUNDRY_MCP_PORT moves it when 8081 is taken here.
+  pod:
+    image: registry.k8s.io/pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a
+    ports: ["127.0.0.1:8333:8333", "127.0.0.1:${FOUNDRY_MCP_PORT:-8081}:8081"]
+    # Connectors reach a database on this machine as host.docker.internal,
+    # on Linux as on Docker Desktop.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: *secrets-first
+    restart: unless-stopped
+
+  foundry:
+    image: *foundry-image
+    build: ../backend
+    network_mode: service:pod
+    environment:
+      # The secrets, and MySQL's password in the DSN, from the volume
+      # (local.secrets_dir).
+      HELIX_DB_DSN: helix@tcp(mysql:3306)/helix?parseTime=true&multiStatements=true
+      HELIX_LOCAL__SECRETS_DIR: /secrets
+      # Where the browser reaches the site, its FOUNDRY_ORIGIN: the links
+      # agents are given start here.
+      HELIX_LOCAL__SITE_ORIGIN: http://localhost:3000
+      # The port pod publishes foundry's REST listener on here: the
+      # Assistant's helper's pair command names it.
+      HELIX_LOCAL__MCP_PORT: ${FOUNDRY_MCP_PORT:-8081}
+      # The install's AI provider, when FOUNDRY_AI_PROVIDER names one (in
+      # this shell or local/.env; local/.env.example): drafts, document reads
+      # and questions run on it until an owner chooses another in Settings ›
+      # AI models. With none named, foundry finds one as it starts, and
+      # again as Settings › AI models opens: Claude on the ANTHROPIC_API_KEY,
+      # else OpenAI on the OPENAI_API_KEY, of the shell that started it;
+      # else an Ollama with a model that calls tools (the bundled one, then
+      # this computer's); else LM Studio on this computer. none is none at
+      # all: model work waits for an owner's choice. An empty
+      # FOUNDRY_AI_PROVIDER passes none of the other FOUNDRY_AI_* (foundry
+      # refuses settings without a provider). An empty value is unset; each
+      # task's model falls back to FOUNDRY_AI_MODEL.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      HELIX_FOUNDRY__AI__DEFAULT__PROVIDER: ${FOUNDRY_AI_PROVIDER:-}
+      HELIX_FOUNDRY__AI__DEFAULT__API_KEY: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_API_KEY:-}}
+      HELIX_FOUNDRY__AI__DEFAULT__BASE_URL: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_BASE_URL:-}}
+      HELIX_FOUNDRY__AI__DEFAULT__REGION: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_REGION:-}}
+      HELIX_FOUNDRY__AI__DEFAULT__ENDPOINT: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_ENDPOINT:-}}
+      HELIX_FOUNDRY__AI__DEFAULT__API: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_API:-}}
+      HELIX_FOUNDRY__AI__DEFAULT__CONTEXT_TOKENS: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_CONTEXT_TOKENS:-}}
+      HELIX_FOUNDRY__AI__DEFAULT__MODELS__DRAFT: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_DRAFT_MODEL:-${FOUNDRY_AI_MODEL:-}}}
+      HELIX_FOUNDRY__AI__DEFAULT__MODELS__ASK: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_ASK_MODEL:-${FOUNDRY_AI_MODEL:-}}}
+      HELIX_FOUNDRY__AI__DEFAULT__MODELS__EXTRACT: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_EXTRACT_MODEL:-${FOUNDRY_AI_MODEL:-}}}
+      HELIX_FOUNDRY__AI__DEFAULT__MODELS__VERIFY: ${FOUNDRY_AI_PROVIDER:+${FOUNDRY_AI_VERIFY_MODEL:-${FOUNDRY_AI_MODEL:-}}}
+      # Review advice: the install's verify model suggests a choice for the
+      # review cards the rules leave undecided, on its own monthly budget in
+      # US dollars, spent on the install's model and key (never on Ollama,
+      # nor on a server taking one call at a time). false turns it off.
+      HELIX_FOUNDRY__REVIEWS__ADVISE__ENABLED: ${FOUNDRY_REVIEW_ADVICE:-true}
+      HELIX_FOUNDRY__REVIEWS__ADVISE__MONTHLY_USD: ${FOUNDRY_REVIEW_ADVICE_MONTHLY_USD:-10}
+    volumes: ["work:/work", "secrets:/secrets:ro"]
+    # As the chart's pods: time for a load or question in flight to finish or
+    # be handed back uncounted (the graph worker waits up to about 115 s).
+    stop_grace_period: 2m
+    depends_on:
+      <<: *secrets-first
+      mysql: { condition: service_healthy }
+      storage: { condition: service_healthy }
+      helix: { condition: service_started }
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8083/readyz"]
+      interval: 5s
+      retries: 60
+    restart: unless-stopped
+
+  ontology-agent:
+    image: *agent-image
+    network_mode: service:pod
+    # foundry's user, as in the cloud pod: it reads the owner-only files
+    # foundry writes to /work.
+    user: "65532:65532"
+    command:
+      - serve
+      - --files-root
+      - /work
+      - --max-concurrent-turns
+      - "2"
+      - --max-concurrent-reads
+      - "8"
+      - --max-concurrent-asks
+      - "4"
+      # Under the stop grace below, as in the chart.
+      - --drain-secs
+      - "100"
+      # A model server on this machine or its network (Ollama, an
+      # OpenAI-compatible server) may be http and on a private address.
+      - --allow-private-model-hosts
+      - --max-concurrent-titles
+      - "4"
+      - --max-concurrent-probes
+      - "1"
+    # No keys: foundry sends each call's key with it, over loopback.
+    volumes: ["work:/work:ro"]
+    stop_grace_period: 2m
+    depends_on: *secrets-first
+    restart: unless-stopped
+
+  storage:
+    image: chrislusf/seaweedfs:4.47@sha256:ce9e796f1fe6f06968f4c04bdaf8f678dad9c8acdfef3d244133d71bfa6bf882
+    network_mode: service:pod
+    entrypoint: ["/bin/sh", "-c"]
+    # One identity, for foundry, written at start from the secret in the
+    # volume (it runs as root, which reads it). Only the S3 API listens
+    # beyond loopback (for uploads); the master, volume and filer servers,
+    # which check no credentials, do not. Volumes of 1 GB, as many as the
+    # disk holds: with the default 30 GB the first collection to grow can
+    # take every slot and leave the bucket none.
+    command:
+      - >-
+        secret=$$(cat /secrets/s3-secret) && [ -n "$$secret" ]
+        && printf '{"identities":[{"name":"foundry","credentials":[{"accessKey":"foundry","secretKey":"%s"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' "$$secret" > /tmp/s3.json
+        && exec weed server -dir=/data -ip=127.0.0.1 -ip.bind=127.0.0.1
+        -s3 -s3.ip.bind=0.0.0.0 -s3.port=8333 -s3.config=/tmp/s3.json
+        -s3.allowedOrigins=http://localhost:3000
+        -master.volumeSizeLimitMB=1024 -volume.max=0
+    volumes: ["storage:/data", "secrets:/secrets:ro"]
+    # It takes about 20 s to stop (its filer waits up to 10 s for its gRPC
+    # streams first), past Compose's default 10 s: time to shut down rather
+    # than be killed, so `docker compose down` leaves a store a backup can
+    # copy.
+    stop_grace_period: 1m
+    depends_on: *secrets-first
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8333"]
+      interval: 5s
+      retries: 60
+    restart: unless-stopped
+
+  # Its password from the volume: the image reads MYSQL_PASSWORD_FILE as
+  # root and again as mysql, whose group the file is.
+  mysql:
+    image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+    environment:
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+      MYSQL_DATABASE: helix
+      MYSQL_USER: helix
+      MYSQL_PASSWORD_FILE: /secrets/mysql-password
+    command:
+      [
+        "--character-set-server=utf8mb4",
+        "--collation-server=utf8mb4_unicode_ci",
+      ]
+    volumes: ["mysql:/var/lib/mysql", "secrets:/secrets:ro"]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'mysqladmin ping -h 127.0.0.1 -uhelix -p"$$(cat /secrets/mysql-password)" --silent',
+        ]
+      interval: 5s
+      retries: 60
+    depends_on: *secrets-first
+    restart: unless-stopped
+
+  # Acme Corp, the sample company's PostgreSQL database (acme/acme.sql,
+  # written by scripts/sample-company.mjs): the first ontology's Use the
+  # sample connects to it as to any database, at acme-db:5432 as
+  # acme_reader, who can only select. Its data is made up and starts
+  # afresh with the container (no volume); it publishes no port.
+  acme-db:
+    image: postgres:17.11-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+    environment:
+      POSTGRES_DB: acme
+      POSTGRES_USER: acme
+      POSTGRES_PASSWORD: acme
+    volumes: ["./acme/acme.sql:/docker-entrypoint-initdb.d/acme.sql:ro"]
+    tmpfs: ["/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U acme -d acme"]
+      interval: 2s
+      retries: 30
+    depends_on: *secrets-first
+    restart: unless-stopped
+
+  # HelixDB: the public helix-db image, one database on a local volume. It
+  # keeps no tenants apart, so every ontology's loads share it; the engine
+  # scopes each read and write to its load. It checks no key, and has no
+  # shell for a health check.
+  helix:
+    image: *helix-image
+    environment:
+      HELIX_DATA_DIR: /var/lib/helix
+      # This legacy stack downloads the upstream database image.
+      HELIX_TELEMETRY_LEVEL: "off"
+      DO_NOT_TRACK: "1"
+    volumes: ["helix:/var/lib/helix"]
+    depends_on: *secrets-first
+    restart: unless-stopped
+
+  # Ollama, with the ollama profile (docker compose --profile ollama up -d,
+  # or COMPOSE_PROFILES=ollama). In the pod's network namespace and
+  # listening on its loopback only (the image's own OLLAMA_HOST is 0.0.0.0),
+  # so the agent reaches it at http://127.0.0.1:11434 and no other container
+  # does: its API takes no key. Without FOUNDRY_AI_PROVIDER, foundry finds
+  # it once its model is pulled (at start, or as Settings › AI models
+  # opens). It loads models with the window the install's default asks for
+  # (FOUNDRY_AI_CONTEXT_TOKENS, else drafting's 65536, the AI models card's
+  # default), so a call never reloads the model; runs one call
+  # and keeps one model loaded at a time, for 10 minutes after the last call;
+  # and runs no cloud models, so nothing it is sent leaves this machine.
+  # compose.gpu.yaml gives it the NVIDIA GPUs.
+  ollama:
+    image: *ollama-image
+    profiles: [ollama]
+    network_mode: service:pod
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+      OLLAMA_CONTEXT_LENGTH: ${FOUNDRY_AI_CONTEXT_TOKENS:-65536}
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+      OLLAMA_KEEP_ALIVE: 10m
+      OLLAMA_NO_CLOUD: "1"
+    volumes: ["ollama:/root/.ollama"]
+    # Killed first when memory runs out: a model call fails, and HelixDB and
+    # MySQL keep running.
+    oom_score_adj: 500
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      retries: 60
+    depends_on: *secrets-first
+    restart: unless-stopped
+
+  # Once each start, with the ollama profile: pulls FOUNDRY_OLLAMA_MODEL
+  # unless the volume has it (or has another build of it than
+  # FOUNDRY_OLLAMA_DIGEST), fails unless it is FOUNDRY_OLLAMA_DIGEST when
+  # that is set, and loads it so the first call doesn't wait. So the model
+  # never changes under the install by itself: `docker compose exec ollama
+  # ollama pull <model>` updates it (and a pinned digest must follow). The
+  # image has no curl: the API is read over bash's /dev/tcp.
+  ollama-pull:
+    image: *ollama-image
+    profiles: [ollama]
+    network_mode: service:pod
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+      MODEL: ${FOUNDRY_OLLAMA_MODEL:-qwen3.5:4b}
+      DIGEST: ${FOUNDRY_OLLAMA_DIGEST:-}
+    entrypoint: ["bash", "-c"]
+    command:
+      - |
+        set -eu
+        api() {
+          exec 3<>/dev/tcp/127.0.0.1/11434
+          printf '%s %s HTTP/1.0\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %s\r\n\r\n%s' "$$1" "$$2" "$${#3}" "$$3" >&3
+          cat <&3
+          exec 3<&-
+        }
+        # The digest the server lists for the model: one model per line.
+        case $$MODEL in *:*) name=$$MODEL ;; *) name=$$MODEL:latest ;; esac
+        listed() {
+          api GET /api/tags "" | tr '{' '\n' | grep -F "\"name\":\"$$name\"" |
+            grep -o '"digest":"[0-9a-f]*"' | cut -d '"' -f 4 || true
+        }
+        want=$${DIGEST#sha256:}
+        have=$$(listed)
+        if [ -z "$$have" ] || { [ -n "$$want" ] && [ "$$have" != "$$want" ]; }; then
+          ollama pull "$$MODEL"
+          have=$$(listed)
+        fi
+        if [ -n "$$want" ] && [ "$$have" != "$$want" ]; then
+          echo "$$MODEL is sha256:$$have, not FOUNDRY_OLLAMA_DIGEST's sha256:$$want: set FOUNDRY_OLLAMA_DIGEST in local/.env to the new one, or empty it." >&2
+          exit 1
+        fi
+        api POST /api/generate "{\"model\":\"$$MODEL\"}" | grep -q '"done":true' ||
+          { echo "Ollama couldn't load $$MODEL." >&2; exit 1; }
+        echo "$$MODEL (sha256:$$have) is ready."
+    depends_on:
+      <<: *secrets-first
+      ollama: { condition: service_healthy }
+    restart: "no"
+
+volumes:
+  # This install's secrets (init-secrets): keep it with the data.
+  secrets:
+  work:
+  storage:
+  mysql:
+  helix:
+  ollama:

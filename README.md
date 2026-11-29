@@ -1,143 +1,65 @@
-# GitHub Repository Template
+# Strandcase
 
-> A professional starter kit for building consistent GitHub repositories with reusable documentation templates, security policies, GitHub Actions workflows, and best practices for software and cybersecurity projects.
+Strandcase is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). The goal is one local installation for people investigating relationships between sources, people, systems, and documents. HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
 
----
+**Engineering preview.** The executable contains Foundry’s schema viewer and the native HelixDB server. The viewer opens Foundry Definition v1 and agent-bundle JSON files. It uses Foundry’s own parsers, graph layout and interactive canvas. The database stores a graph on disk. The viewer and database run as separate modes of the same executable. A second desktop mode opens the complete UI of a running local Foundry site. The official Go MCP server also runs natively using separately installed MySQL and SeaweedFS. Full Foundry workflows still require additional services. Published installers and binary downloads are pending license decisions. [Compatibility and implementation plan](docs/PARITY.md) · [License decisions](docs/LICENSING.md) · [MCP compatibility](docs/MCP.md)
 
-## Overview
+## Run the preview
 
-This repository provides a standardized structure for creating consistent, professional, and well-documented GitHub repositories.
+| Command | What opens |
+| --- | --- |
+| `strandcase` | Tauri desktop schema viewer. Select **Open ontology** to read a local export. The initial view uses Foundry’s Acme billing fixture. |
+| `strandcase foundry --port 3000` | A Tauri window on the full Foundry site at `http://localhost:3000`. Start the local site and backend first. |
+| `strandcase web --port 8787` | The same viewer at `http://127.0.0.1:8787`. Files stay in the browser. Port `0` chooses a free port and prints the address. |
+| `strandcase serve --data-dir ./case-data` | A persistent HelixDB instance. HTTP defaults to `127.0.0.1:6969` and gRPC to `127.0.0.1:6970`. Use `serve --help` for options. |
 
-It includes reusable documentation templates, security policies, GitHub Actions workflows, repository configurations, and recommended best practices for software engineering, DevSecOps, cloud, and cybersecurity projects.
+Closing the desktop window ends the viewer. Ctrl-C stops either server. Processes and data directories belong to the current OS user. The browser listener serves only the compiled viewer assets. The separate database listener gives local OS processes direct read/write access to that instance. Use a private user account for sensitive work.
 
-The goal is to reduce repetitive work while maintaining a consistent, high-quality standard across all repositories.
+## Build from source
 
----
+Use the Rust toolchain pinned in [rust-toolchain.toml](upstream/helix-db/rust-toolchain.toml), Node 24, pnpm 10.17.0 and a C/C++ toolchain with CMake. Desktop builds use the native webview on each OS. Linux needs GTK 3 and WebKitGTK 4.1 development packages. Windows needs the MSVC C++ tools, NASM and WebView2. macOS needs Xcode command line tools. The workflow contains the runner setup. [Three-platform build](.github/workflows/build.yml)
 
-## Features
-
-- Reusable repository templates
-- Standardized README structure
-- GitHub Actions workflows
-- Security policies
-- Documentation templates
-- Markdown linting configuration
-- Dependabot configuration
-- Professional repository structure
-- Ready-to-use repository files
-
----
-
-## Repository Structure
-
-```text
-.
-├── .github/
-│   ├── workflows/
-│   └── dependabot.yml
-├── assets/
-│   ├── banners/
-│   ├── badges/
-│   ├── logos/
-│   └── screenshots/
-├── docs/
-│   └── screenshots/
-├── templates/
-│   ├── README_TEMPLATE.md
-│   ├── AUTHOR_TEMPLATE.md
-│   ├── CONTRIBUTING_TEMPLATE.md
-│   ├── SECURITY_TEMPLATE.md
-│   ├── ISSUE_TEMPLATE.md
-│   └── PULL_REQUEST_TEMPLATE.md
-├── README.md
-├── LICENSE
-├── CODE_OF_CONDUCT.md
-├── CONTRIBUTING.md
-├── SECURITY.md
-├── markdownlint.json
-└── .gitignore
+```sh
+pnpm --dir upstream/foundry install --frozen-lockfile --ignore-scripts
+node desktop/build-ui.mjs
+cargo build --locked --release --manifest-path desktop/Cargo.toml
 ```
 
----
+The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. It embeds its web assets. Running it requires no Node, pnpm, Docker, cloud account, or container registry. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web` and `serve`.
 
-## Included Files
+### Native packages
 
-### Repository Files
+The build matrix assembles a Debian package on Linux, an app bundle on macOS and a per-user NSIS installer on Windows. The macOS bundle targets macOS 13 or later for the Safari 16 web assets. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. CI extracts the Debian package, opens the macOS app bundle or installs the Windows package, then runs graph and web smoke tests against the packaged executable. Linux checks the rendered sample. macOS and Windows check for an app window when the runner has an interactive desktop.
 
-- README.md
-- LICENSE
-- CODE_OF_CONDUCT.md
-- CONTRIBUTING.md
-- SECURITY.md
-- .gitignore
-- markdownlint.json
+Pull requests and pushes to `main` retain the dependency reports. After approving distribution of a particular revision, a maintainer can run **Strandcase build** manually on that revision and select **Retain tested native packages after license approval**. The run provides a Debian package, a compressed macOS app and a Windows installer as Actions artifacts. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
 
-### GitHub Configuration
+To package a locally compiled release, generate the reports from the repository root, then run the same bundler used by CI. Replace `deb` with `app` or `nsis` on the matching OS.
 
-- GitHub Actions workflows
-- Dependabot configuration
-- Issue template
-- Pull request template
+```sh
+python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt > license-inventory.json
+cd desktop
+npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
+  --ci --no-binary-patching --bundles deb \
+  --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt"}}}'
+```
 
-### Documentation Templates
+## Verification
 
-- README template
-- Author template
-- Contributing template
-- Security template
+```sh
+python native/smoke.py desktop/target/release/strandcase
+python desktop/smoke_web.py desktop/target/release/strandcase
+python scripts/inventory.py > license-inventory.json
+```
 
----
+Use the executable’s `.exe` suffix on Windows. The graph test writes a node pair and edge, shuts down the engine, reopens the same directory and queries the edge. The web test checks the embedded resources and loopback binding. With Playwright Chromium installed, `node desktop/test-ui.mjs PATH_TO_BINARY` opens both upstream export formats, checks recovery from a bad file and records off-origin requests. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable. [MCP probe for a separately running Foundry owner endpoint](docs/MCP.md)
 
-## How to Use
+## Provenance
 
-1. Create a new repository using **Use this template**.
-2. Review the available templates in the `templates/` directory.
-3. Replace the generated `README.md` with the contents of `templates/README_TEMPLATE.md`.
-4. Customize the repository files according to your project.
-5. Remove any templates or workflows that are not required.
-6. Add project-specific documentation.
-7. Configure branch protection rules.
-8. Publish your repository.
+Both upstream histories are parents of the combined import. The source lives in [upstream/foundry](upstream/foundry) and [upstream/helix-db](upstream/helix-db). Nested upstream workflows, legacy installers and Dockerfiles are retained as source history and reference material. Strandcase builds from the top-level workflow and manifests described above.
 
----
+| Source | Import revision |
+| --- | --- |
+| Helix Foundry | [17144c453f39d2ad3bace1f499543dda01791dfa](https://github.com/HelixDB/helix-foundry/commit/17144c453f39d2ad3bace1f499543dda01791dfa) |
+| HelixDB | [76904050cc5d8ef925e182e518bc01c30208628f](https://github.com/HelixDB/helix-db/commit/76904050cc5d8ef925e182e518bc01c30208628f) |
 
-## Roadmap
-
-Planned future improvements include:
-
-- Additional README templates for different project types
-- Docker project template
-- Python project template
-- Node.js project template
-- Terraform project template
-- DevSecOps laboratory template
-- Repository publishing checklist
-- Documentation style guide
-
----
-
-## Contributing
-
-Contributions, suggestions, and improvements are welcome.
-
-Please read the `CONTRIBUTING.md` guidelines before submitting changes.
-
----
-
-## Author
-
-**Roberto Delgado**
-
-*Cybersecurity Engineer*
-
-Cybersecurity professional focused on cloud and infrastructure security, DevSecOps, vulnerability management, and security automation.
-
-This repository is part of my technical portfolio, featuring hands-on projects that demonstrate secure engineering practices across cloud environments, Infrastructure as Code, container security, CI/CD, and security automation.
-
-> **Practical cybersecurity. Secure automation. Continuous learning.**
-
----
-
-## License
-
-This project is licensed under the MIT License. See the `LICENSE` file for details.
+Original license and attribution files remain alongside their sources. Strandcase contributions use Apache-2.0. See the [license](LICENSE), [Foundry attribution](NOTICE), [modification record](CHANGES.md), and [third-party review](docs/LICENSING.md).

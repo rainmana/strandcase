@@ -1,0 +1,392 @@
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import {
+  CONTRACT,
+  dataTree,
+  expect,
+  file,
+  loadVersion3,
+  makeContractsCurrent,
+  mock,
+  openAdvanced,
+  postToWfe,
+  signIn,
+  signInToNewWorkspace,
+  test,
+  uploadInData,
+} from "./support/mock";
+
+// Every main page in both themes: a screenshot of each for review, saved in
+// test-results/themes/<page>.<theme>.png, and a check that its text keeps
+// WCAG AA contrast against what it sits on. The theme is switched in place,
+// as the account menu does, so what draws its own colors must follow.
+
+const O = "/ontology/ont_acme_contracts",
+  X = "/explore/ont_acme_contracts";
+const THEMES = ["light", "dark"] as const;
+
+/**
+ * Text whose color is under 4.5:1 (3:1 when large) against the backgrounds
+ * under it. Hidden, screen-reader-only, disabled and decorative text is left
+ * out, and so is text over a canvas, an image or a gradient, whose
+ * background the page can't read.
+ */
+function lowContrastText() {
+  const parse = (c: string) => {
+    const m = /rgba?\(([^)]+)\)/.exec(c);
+    if (!m) return null;
+    const p = m[1]
+      .split(/[\s,/]+/)
+      .filter(Boolean)
+      .map(Number);
+    return [p[0], p[1], p[2], p[3] ?? 1];
+  };
+  const channel = (v: number) =>
+    (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  const luminance = (c: number[]) =>
+    0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2]);
+  const over = (top: number[], under: number[]) =>
+    [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]));
+  const failures: string[] = [];
+  for (const el of document.querySelectorAll<HTMLElement>("body *")) {
+    const own = [...el.childNodes].some(
+      (n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim(),
+    );
+    if (!own || el.closest("[aria-hidden=true], :disabled, svg, option"))
+      continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility !== "visible") continue;
+    // The backgrounds under the text, down to the first opaque one.
+    const layers: number[][] = [];
+    let unknown = false;
+    for (let e: HTMLElement | null = el; e; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      if (Number(s.opacity) < 1) unknown = true;
+      if (s.backgroundImage !== "none") unknown = true;
+      const bg = parse(s.backgroundColor);
+      if (bg && bg[3] > 0) layers.push(bg);
+      if (bg && bg[3] >= 1) break;
+    }
+    if (unknown || !layers.length || layers.at(-1)![3] < 1) continue;
+    const ground = layers
+      .reverse()
+      .reduce((under, top) => over(top, under), [0, 0, 0]);
+    const fg = parse(style.color);
+    if (!fg) continue;
+    const ink = over(fg, ground);
+    const [hi, lo] = [luminance(ink), luminance(ground)].sort((a, b) => b - a);
+    const ratio = (hi + 0.05) / (lo + 0.05);
+    const size = parseFloat(style.fontSize),
+      bold = Number(style.fontWeight) >= 700;
+    const needed = size >= 24 || (size >= 18.66 && bold) ? 3 : 4.5;
+    if (ratio < needed)
+      failures.push(
+        `"${el.textContent!.trim().slice(0, 40)}" ${style.color} on rgb(${ground.map(Math.round)}): ${ratio.toFixed(2)}`,
+      );
+  }
+  return failures;
+}
+
+async function settle(page: Page) {
+  await page.waitForLoadState("networkidle");
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
+}
+
+test("every main page in both themes", async ({ page }, info) => {
+  test.setTimeout(240_000);
+  // Animations off: what is checked is where they end.
+  await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
+  await mock.configure({ loadStepMs: 100, askStepMs: 100, agentStepMs: 100 });
+  const failures: string[] = [];
+  const shoot = async (name: string) => {
+    for (const theme of THEMES) {
+      await page.evaluate((t) => {
+        localStorage.setItem("foundry.theme", t);
+        document.documentElement.dataset.theme = t;
+      }, theme);
+      // A frame for the canvas and the components that follow the theme.
+      await page.evaluate(
+        () => new Promise((done) => requestAnimationFrame(() => done(null))),
+      );
+      await page.screenshot({
+        path: join(info.project.outputDir, "themes", `${name}.${theme}.png`),
+        fullPage: true,
+      });
+      for (const failure of await page.evaluate(lowContrastText))
+        failures.push(`${name} (${theme}): ${failure}`);
+    }
+  };
+  const visit = async (name: string, path: string) => {
+    await page.goto(path);
+    await settle(page);
+    await shoot(name);
+  };
+
+  await visit("sign-in", "/login");
+  await visit("sign-in-error", "/login?error=missing_flow_cookie");
+  await signIn(page);
+
+  // A current agent draft, a document and a load, so every page has data.
+  await makeContractsCurrent(page);
+  await uploadInData(page, [file("contract.md", CONTRACT)]);
+  await loadVersion3(page);
+  const load = new URL(page.url()).pathname;
+
+  await visit("data", "/data");
+  await visit("data-connection", "/data/connections/conn_acme_stripe");
+  await visit(
+    "data-table",
+    "/data/connections/conn_acme_stripe/tables/customers",
+  );
+  await page.goto("/data");
+  await dataTree(page).getByRole("link", { name: "contract.md" }).click();
+  await expect(page.getByLabel("Document text")).toBeVisible();
+  await settle(page);
+  await shoot("data-document");
+  await visit("data-add", "/data?add=1");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "PostgreSQL" })
+    .click();
+  await shoot("data-add-postgres");
+
+  await visit("ontologies", "/ontology");
+  await visit("ontology-new", "/ontology/new");
+  // Its company researched: the company, its pages, and its first question
+  // with its guess and chips.
+  await page.getByLabel("Company website").fill("globex.com");
+  await page.getByRole("button", { name: "Research" }).click();
+  await expect(page.locator(".on-focus-count")).toBeVisible();
+  await settle(page);
+  await shoot("ontology-new-company");
+  await page.goto("/ontology/new?step=review");
+  await openAdvanced(page);
+  await settle(page);
+  await shoot("ontology-new-review");
+  await visit("ontology-schema", O);
+  await visit("versions", `${O}#versions`);
+  await visit("version-agent", `${O}/versions/ver_seed_2`);
+  await visit("version-agent-types", `${O}/versions/ver_seed_2?tab=types`);
+  await visit("version-foundry", `${O}/versions/ver_seed_1`);
+  await visit("generation", `${O}/generations/gen_seed_4`);
+  await visit("generate", `${O}/generate`);
+  await visit("loads", `${O}#loads`);
+  await visit("load", load);
+
+  await visit("connections", `${O}/connections`);
+  await page.getByRole("link", { name: "contract.md" }).first().click();
+  await settle(page);
+  await shoot("document");
+
+  await page.goto(X);
+  await expect(
+    page.getByRole("application", { name: /^Graph of contracts: [1-9]/ }),
+  ).toBeVisible({ timeout: 30_000 });
+  await settle(page);
+  await shoot("explorer");
+
+  await visit("records", `${X}/records?type=Customer`);
+  await page
+    .getByRole("grid", { name: "Customer records" })
+    .getByRole("row")
+    .nth(1)
+    .click();
+  await shoot("records-drawer");
+  await page.getByRole("link", { name: "Open its page" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Globex Corporation",
+  );
+  await settle(page);
+  await shoot("entity");
+
+  // Founder's page: a new chat, then a chat with the Analyst's answer
+  // inline, then that answer's Analyst thread, read only.
+  await visit("ask", "/ask/ont_acme_contracts");
+  const form = page
+    .getByRole("main")
+    .getByRole("form", { name: "Message Founder" });
+  await form
+    .getByRole("textbox", { name: "Message" })
+    .fill("Which customers have unpaid or overdue invoices?");
+  await form.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Answer" })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(
+    page.getByText(
+      "That's the answer, from the current load of Customer contracts.",
+    ),
+  ).toBeVisible({ timeout: 20_000 });
+  await settle(page);
+  await shoot("ask-thread");
+  await page.getByRole("link", { name: "Open the full answer" }).click();
+  await expect(page).toHaveURL(/\?thread=/);
+  await expect(page.getByRole("region", { name: "Answer" })).toBeVisible();
+  await settle(page);
+  await shoot("ask-analyst-thread");
+
+  // Founder's dock (Founder's page has none), with an answer and its step
+  // opened.
+  await page.goto(O);
+  await expect(
+    page.getByRole("button", { name: "Founder", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+j");
+  const dock = page.getByRole("complementary", { name: "Founder" });
+  await dock
+    .getByRole("textbox", { name: "Message" })
+    .fill("What ontologies do I have?");
+  await dock.getByRole("textbox", { name: "Message" }).press("Enter");
+  await expect(dock.getByText(/^This workspace has \d+ ontolog/)).toBeVisible({
+    timeout: 20_000,
+  });
+  // The dock holds the page's thread: its newest step.
+  await dock.getByText("Listed the ontologies").last().click();
+  await settle(page);
+  await shoot("assistant");
+  await page.keyboard.press("ControlOrMeta+j");
+
+  // Automations: the overview and its templates, a new one's conversation,
+  // a template's draft on the canvas, one with a run, its settings.
+  await mock.configure({ automationStepMs: 100, agentStepMs: 60 });
+  await visit("automations-empty", "/workflows");
+  await visit("automation-new-chat", "/workflows/new");
+  await visit("automation-new", "/workflows/new?template=check-documents");
+  const A = "/v1/workspaces/ws_acme/foundry/automations";
+  const made = (
+    await postToWfe(page, A, {
+      name: "Morning summary",
+      clientToken: "theme",
+      specJson: JSON.stringify({
+        v: 1,
+        nodes: [
+          {
+            id: "start",
+            kind: "trigger",
+            config: { kind: "manual" },
+            position: { x: 0, y: 0 },
+          },
+          {
+            id: "ask",
+            kind: "assistant",
+            config: { instruction: "Summarise overdue invoices." },
+            position: { x: 0, y: 150 },
+          },
+          {
+            id: "tell",
+            kind: "notify",
+            config: { message: "Summary" },
+            position: { x: 0, y: 300 },
+          },
+        ],
+        edges: [
+          { from: "start", to: "ask" },
+          { from: "ask", to: "tell" },
+        ],
+      }),
+    })
+  ).automation;
+  await visit("automation-unapproved", `/workflows/${made.id}`);
+  await postToWfe(page, `${A}/${made.id}:approve`, {
+    expectedRevision: made.revision,
+  });
+  const ran = (
+    await postToWfe(page, `${A}/${made.id}:run`, { clientToken: "theme" })
+  ).run;
+  await page.goto(`/workflows/${made.id}/runs/${ran.id}`);
+  await expect(
+    page.getByRole("main").getByText("Succeeded", { exact: true }).first(),
+  ).toBeVisible({ timeout: 20_000 });
+  await settle(page);
+  await shoot("automation-run");
+  await visit("automation", `/workflows/${made.id}`);
+  await visit("automation-settings", `/workflows/${made.id}?tab=settings`);
+  await visit("automations", "/workflows");
+
+  await visit("settings", "/settings");
+  await visit("members", "/settings/members");
+  await visit("access", "/settings/access?tab=people");
+  await page.getByRole("button", { name: "Sources for Eve Adler" }).click();
+  await shoot("access-sources");
+  await page.keyboard.press("Escape");
+  await visit("slack", "/settings/slack");
+  // Helix's Slack app added, lacking new permissions, with a Slack
+  // connection through it, its callouts, and the form binding one.
+  await page.getByRole("button", { name: "Add to Slack" }).click();
+  await page.waitForURL(/\/mock\/slack\/authorize\?/);
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(page).toHaveURL(/\/settings\/slack$/);
+  await visit("slack-data-form", "/data?add=slack");
+  const slackConnection = (
+    await postToWfe(page, "/v1/workspaces/ws_acme/foundry/connectors", {
+      name: "Acme Slack",
+      config: { slack: { historyDays: 30, helixApp: { noticeVersion: 1 } } },
+    })
+  ).connector.id;
+  await mock.configure({
+    slackScopesOld: true,
+    slackEventsLimited: true,
+    slackLossyDays: 2,
+  });
+  await visit("slack-installed", "/settings/slack");
+  // The shared bot, its key refused: the mode cards and its error.
+  await page.getByRole("radio", { name: "Shared bot" }).check();
+  await page
+    .getByRole("dialog", { name: /^Turn on the shared bot/ })
+    .getByRole("button", { name: "Turn on" })
+    .click();
+  await expect(page.getByRole("heading", { name: "Shared bot" })).toBeVisible();
+  await mock.configure({ slackBotBroken: true });
+  await visit("slack-bot", "/settings/slack");
+  await visit("slack-connection", `/data/connections/${slackConnection}`);
+  // A Foundry on someone's computer asking to be linked through Helix's relay.
+  await visit(
+    "relay-link",
+    `/relay/link?${new URLSearchParams({
+      state: "s".repeat(16),
+      code_challenge: "c".repeat(43),
+      redirect_uri: "http://localhost:3999/settings/slack",
+      name: "Ada’s laptop",
+    })}`,
+  );
+  // A partner app asking to read the workspace, then the apps connected.
+  await mock.configure({ partnerAppInstalled: true });
+  await visit(
+    "partner-authorize",
+    `/oauth/authorize#${new URLSearchParams({
+      client_id: "hlxpc_" + "northwind-insights".padEnd(43, "0"),
+      redirect_uri: "https://northwind.example/helix/callback",
+      scope: "foundry.read foundry.ask",
+      state: "partner-state",
+      code_challenge: "c".repeat(43),
+    })}`,
+  );
+  await visit("connected-apps", "/settings/apps");
+  await visit("billing", "/settings/billing");
+  await page.getByRole("button", { name: "Switch to Max" }).click();
+  await shoot("billing-switch");
+  await page.keyboard.press("Escape");
+
+  await visit("palette", "/");
+  await page.keyboard.press("ControlOrMeta+k");
+  await page
+    .getByRole("dialog", { name: "Search your workspace" })
+    .getByRole("combobox")
+    .fill("theme");
+  await shoot("palette");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Account" }).click();
+  await shoot("account-menu");
+  await page.keyboard.press("Escape");
+
+  // A new workspace's onboarding, Get started: its two cards and the
+  // sample's link.
+  await page.context().clearCookies();
+  await signInToNewWorkspace(page);
+  await settle(page);
+  await shoot("get-started");
+
+  expect(failures).toEqual([]);
+});

@@ -1,0 +1,210 @@
+---
+title: "Filtering"
+description: "Narrow traversal streams with predicates and exact search candidate sets"
+sidebarTitle: "Filtering"
+pageType: "Guide"
+---
+
+<div className="flex flex-wrap gap-2"><Badge color="blue" size="sm">Guide</Badge></div>
+
+HelixDB filters in two places:
+
+- A **source predicate** such as `nWithLabelWhere` / `n_with_label_where` selects the
+  initial candidates. Scoped to a label, it can read a
+  [secondary index](/database/helix-db/query-guides/secondary-indexes#which-predicates-use-an-index),
+  so filter here whenever you can.
+- **`.where(...)`** filters the current stream at any later point in a traversal, for
+  example after following an edge.
+
+Both take the same predicates: `SourcePredicate` is an alias of `Predicate` in every
+SDK, and Go's `Source…` constructors build the same values as its `Pred…` constructors.
+For search candidate sets, see [Filter search candidates](#filter-search-candidates); to
+sort and page, see [Ordering and pagination](/database/helix-db/query-guides/ordering-and-pagination).
+
+## Predicates
+
+| Intent | Rust and Python | TypeScript | Go |
+| --- | --- | --- | --- |
+| Equal, not equal | `eq`, `neq` | `eq`, `neq` | `PredEq`, `PredNeq` |
+| Compare | `gt`, `gte`, `lt`, `lte` | `gt`, `gte`, `lt`, `lte` | `PredGt`, `PredGte`, `PredLt`, `PredLte` |
+| Inclusive range | `between` | `between` | `PredBetween` |
+| Set membership | `is_in`, `is_in_param` | `isIn`, `isInParam` | `PredIsIn` |
+| Property exists | `has_key` | `hasKey` | `PredHasKey` |
+| Null or missing; present and not null | `is_null`, `is_not_null` | `isNull`, `isNotNull` | `PredIsNull`, `PredIsNotNull` |
+| Prefix, suffix, substring | `starts_with`, `ends_with`, `contains`, `contains_param` | `startsWith`, `endsWith`, `contains`, `containsParam` | `PredStartsWith`, `PredEndsWith`, `PredContains`, `PredContainsExpr` |
+| Compare two expressions | `compare` | `compare` | `PredCompare` |
+| Boolean composition | `and`, `or`, `not` (Python: `and_`, `or_`, `not_`) | `and`, `or`, `not` | `PredAnd`, `PredOr`, `PredNot` |
+
+- Comparisons take a literal or a typed parameter expression.
+- `startsWith`, `endsWith`, and `contains` take literal strings only. For a parameter
+  substring, use `containsParam` (`PredContainsExpr` in Go).
+- `isIn` takes a literal list. For a list parameter, use `isInParam`, or pass the
+  parameter to `PredIsIn` in Go.
+- `compare` takes an expression on each side, so it can compare two properties:
+  `compare(Expr.prop("spent"), CompareOp.Gt, Expr.prop("budget"))`.
+
+## Filter a stream
+
+<CodeGroup>
+
+```rust Rust
+g()
+    .n_with_label("User")
+    .where_(Predicate::gte("score", 100))
+    .value_map(Some(vec!["$id", "name", "score"]))
+```
+
+```ts TypeScript
+import { Predicate, g } from "@helix-db/helix-db";
+
+g()
+  .nWithLabel("User")
+  .where(Predicate.gte("score", 100))
+  .valueMap(["$id", "name", "score"])
+```
+
+```go Go
+helix.G().
+	NWithLabel("User").
+	Where(helix.PredGte("score", int64(100))).
+	ValueMap("$id", "name", "score")
+```
+
+```python Python
+(
+    g()
+    .n_with_label("User")
+    .where(Predicate.gte("score", 100))
+    .value_map(["$id", "name", "score"])
+)
+```
+
+```json JSON
+{
+  "request_type": "read",
+  "query_name": "ranked_users",
+  "query": {
+    "read": {
+      "entries": [{
+        "query": {
+          "name": "users",
+          "root": {
+            "value_map": {
+              "input": {
+                "where": {
+                  "input": {
+                    "nodes_where": {
+                      "predicate": {
+                        "eq": {
+                          "left": { "property": "$label" },
+                          "right": { "constant": { "string": "User" } }
+                        }
+                      }
+                    }
+                  },
+                  "predicate": {
+                    "gte": {
+                      "left": { "property": "score" },
+                      "right": { "constant": { "i64": 100 } }
+                    }
+                  }
+                }
+              },
+              "properties": ["$id", "name", "score"]
+            }
+          }
+        }
+      }],
+      "returns": ["users"]
+    }
+  }
+}
+```
+
+```cypher Cypher
+MATCH (u:User)
+WHERE u.score >= 100
+RETURN id(u) AS id, u.name AS name, u.score AS score
+```
+
+```sql SQL
+SELECT id(u) AS id, u.name AS name, u.score AS score
+FROM User u
+WHERE u.score >= 100
+```
+
+</CodeGroup>
+
+## Null, missing, and type rules
+
+A missing property reads as `null`:
+
+| Predicate | Missing property | Stored `null` |
+| --- | --- | --- |
+| `eq(property, null)`, `isNull` | Matches | Matches |
+| `isNotNull` | No match | No match |
+| `hasKey` | No match | Matches |
+
+- `neq` against a non-null value matches a missing property:
+  `neq("status", "archived")` also returns nodes without a `status`. Add
+  `isNotNull("status")` to exclude them.
+- `not` matches a missing property only when the inner predicate does not:
+  `not(gt("age", 30))` matches it, `not(isNull("age"))` does not.
+- Comparisons across types are false (a string never equals or orders against a number;
+  a date-time never equals a string), so `neq` across types is true.
+- `i64`, `f64`, and `f32` compare by exact numeric value: `5` equals `5.0`, but `f32`
+  `0.1` does not equal `f64` `0.1`, because a stored `f32` keeps its widened value.
+- `between` includes both bounds and is false when the minimum exceeds the maximum.
+- `startsWith`, `endsWith`, and `contains` are case-sensitive and match strings only.
+  `contains` is a substring test, not array membership.
+- `isIn` compares each list element with the same rules as `eq`.
+
+## Filter steps
+
+These steps are shorthand for common predicates:
+
+| Step | Rust and Python | TypeScript | Go | Keeps |
+| --- | --- | --- | --- | --- |
+| Property equals a literal | `has(property, value)` | `has` | `Has` | Rows where `eq(property, value)` holds |
+| Label | `has_label(label)` | `hasLabel` | `HasLabel` | Elements with that label |
+| Property exists | `has_key(property)` | `hasKey` | `HasKey` | Elements that store the property, even as `null` |
+| In an earlier result | `within(name)` | `within` | `Within` | Rows whose current element is in the named entry's result |
+| Not in an earlier result | `without(name)` | `without` | `Without` | Rows whose current element is not in the named entry's result |
+| Edge-named filters | `edge_has(property, value)`, `edge_has_label(label)` | `edgeHas`, `edgeHasLabel` | `EdgeHas`, `EdgeHasLabel` | Same as `has` and `hasLabel` on the current element |
+
+- `within` and `without` match by kind and ID, so a node never matches an edge.
+- On a node stream, `edgeHas` tests the node, not the edge that reached it. To filter by
+  an edge property, step onto the edges and back:
+  `outE("FOLLOWS").where(Predicate.gte("since", "2026-01-01")).outN()`.
+
+## Filter search candidates
+
+To restrict vector or full-text search to a candidate set, build the traversal that
+decides membership and search within it. Do not filter search results afterward with
+`.where(...)`: excluded high-ranking hits still consume the top `k`. See
+[Prefiltered search](/database/helix-db/query-guides/prefiltering).
+
+### Vector prefiltering
+
+See [Vector prefiltering](/database/helix-db/query-guides/prefiltering#vector-prefiltering).
+
+### Full-text search prefiltering
+
+See [Full-text search prefiltering](/database/helix-db/query-guides/prefiltering#full-text-search-prefiltering).
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Ordering and pagination" icon="arrow-down-wide-short" href="/database/helix-db/query-guides/ordering-and-pagination">
+    Sort the filtered stream and return it one page at a time.
+  </Card>
+  <Card title="Typed parameters" icon="sliders" href="/database/helix-db/query-guides/parameters">
+    Move request-specific filter values out of the AST.
+  </Card>
+  <Card title="Secondary indexes" icon="gauge-high" href="/database/helix-db/query-guides/secondary-indexes">
+    Back equality and range predicates with an index.
+  </Card>
+  <Card title="Prefiltered search" icon="filter" href="/database/helix-db/query-guides/prefiltering">
+    Rank only the records a traversal reaches.
+  </Card>
+</CardGroup>

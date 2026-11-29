@@ -1,0 +1,11 @@
+# Informational: a historical upstream diagnostic log records the same AWS access-key
+# identifier on seven lines. Its companion signing secret is explicitly redacted on
+# each line. The current tree does not contain that identifier. Key status is unknown.
+# An identifier alone cannot sign a request. Only these immutable occurrences are accepted.
+2020b730486ffd2fbb9fcc552e987bf829799da7:helix-cli/cli-testing-logs.txt:aws-access-token:337
+2020b730486ffd2fbb9fcc552e987bf829799da7:helix-cli/cli-testing-logs.txt:aws-access-token:338
+2020b730486ffd2fbb9fcc552e987bf829799da7:helix-cli/cli-testing-logs.txt:aws-access-token:342
+2020b730486ffd2fbb9fcc552e987bf829799da7:helix-cli/cli-testing-logs.txt:aws-access-token:343
+2020b730486ffd2fbb9fcc552e987bf829799da7:helix-cli/cli-testing-logs.txt:aws-access-token:371
+2020b730486ffd2fbb9fcc552e987bf829799da7:helix-cli/cli-testing-logs.txt:aws-access-token:4
+2020b730486ffd2fbb9fcc552e987bf829799da7:helix-cli/cli-testing-logs.txt:aws-access-token:5

@@ -1,0 +1,78 @@
+PostgreSQL mark from Devicon v2.17.0 (MIT).
+Source: https://github.com/devicons/devicon/tree/v2.17.0
+Original file: icons/postgresql/postgresql-original.svg. See LICENSE.
+
+Amazon S3 SVG supplied by the user, from Terence Eden / SuperTiny.
+Source: https://icon-icons.com/icon/amazon/130997
+License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+Pasted markup was normalized to valid XML and the white background rectangle was removed.
+
+MySQL wordmark supplied by the user as MySQL-Logo.wine.svg.
+Source: https://www.logo.wine/logo/MySQL
+Only the viewBox was tightened to remove empty canvas around the artwork.
+
+Product names and marks belong to their respective owners.
+
+Neon light-background color logomark from its official brand kit, unmodified artwork.
+Source: https://neon.com/brand/neon-logomark-light-color.svg
+Brand guidelines: https://neon.com/brand
+
+Supabase color logomark from its official brand kit, unmodified artwork.
+Source: https://supabase.com/brand-assets.zip (supabase-logo-icon.svg)
+Brand guidelines: https://supabase.com/brand-assets
+
+PlanetScale mark from Simple Icons (CC0), using its official black #1a1a1a.
+Brand guidelines: https://planetscale.com/brand
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Stripe mark from Simple Icons (CC0), using Stripe's brand color #635BFF.
+Brand guidelines: https://stripe.com/newsroom/brand-assets
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+WorkOS color logomark from its official logo kit, unmodified artwork.
+Source: https://workos.com (WorkOS Logos.zip, SVG/WorkOS_Logomark_Color.svg)
+
+PostHog color logomark supplied by the user as posthog.svg, unmodified.
+Brand guidelines: https://posthog.com/handbook/company/brand-assets
+
+GitHub mark from Simple Icons v16.35.0 (CC0), using GitHub's #181717.
+Brand guidelines: https://github.com/logos
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Linear mark from Simple Icons v16.35.0 (CC0), using Linear's brand color #5E6AD2.
+Brand guidelines: https://linear.app/brand
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Cal.com lettering from the icon Cal.com's app serves for light backgrounds, unmodified paths in its #292929; only the viewBox was tightened to the letters.
+Source: https://app.cal.com/cal-com-icon-white.svg
+Brand guidelines: https://cal.com/brand
+
+Granola spiral mark from svgl (MIT), its light-background logo in Granola's #1E1E1E, the same spiral as Granola's favicon (https://www.granola.ai/favicon/favicon.svg). The clip path around the full canvas was removed.
+Source: https://svgl.app/library/granola-light.svg (https://github.com/pheralb/svgl)
+
+Slack mark from Simple Icons 15.22.0 (CC0), using Slack's aubergine #4A154B. Simple Icons dropped it in 16.0.0 at Salesforce's request; 15.22.0 is its last release with it.
+Brand guidelines: https://slack.com/brand-guidelines
+Source: https://github.com/simple-icons/simple-icons/blob/15.22.0/icons/slack.svg
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Notion mark from Simple Icons v16.35.0 (CC0), using Notion's #000000, as Simple Icons takes it from https://www.notion.so.
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Google "G" from Simple Icons v16.35.0 (CC0), using Google's blue #4285F4.
+Brand guidelines: https://about.google/brand-resource-center/brand-elements/
+Source: https://github.com/simple-icons/simple-icons
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+Databuddy logomark from its brand assets, unmodified: `databuddy.svg` is its black logomark and `databuddy-dark.svg` its white one.
+Source: https://www.databuddy.cc/brand/logomark/black.svg and https://www.databuddy.cc/brand/logomark/white.svg
+
+Attio logomark from its brand page, unmodified artwork in black #000.
+Source: https://attio.com/brand/v1/attio-logomark.svg
+Brand guidelines: https://attio.com/brand
+
+Dark variants (`<name>-dark.svg`, shown in the dark theme by `logoUrl` in `src/web/kit/SourceLogo.tsx`): the same artwork with its near-black or dark-blue parts made white, as the brands show on dark backgrounds. `planetscale-dark.svg` fills the mark with white, `mysql-wordmark-dark.svg` makes the blue wordmark white and keeps the orange dolphin, `posthog-dark.svg` makes the black hedgehog white, and `github-dark.svg`, `calcom-dark.svg`, `granola-dark.svg`, `slack-dark.svg` (its aubergine) `notion-dark.svg` and `attio-dark.svg` make the mark white, and `databuddy-dark.svg` is Databuddy's own white logomark.

@@ -1,0 +1,58 @@
+---
+title: "helix delete"
+sidebarTitle: "delete"
+description: "Remove an instance from helix.toml and clean up its local state"
+pageType: "Reference"
+---
+
+<div className="flex flex-wrap gap-2"><Badge color="gray" size="sm">Reference</Badge></div>
+
+Delete an instance from `helix.toml` and clean up any local runtime state for it. Works for local
+instances and Helix Cloud links; a Cloud database itself is never deleted.
+
+## Usage
+
+```bash
+helix delete <INSTANCE> [OPTIONS]
+```
+
+## Arguments
+
+| Argument | Description |
+| --- | --- |
+| `INSTANCE` | Instance to delete. Required. |
+
+## Options
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `-y`, `--yes` | Skip confirmation prompts. Required in non-TTY environments. | Off |
+
+## Behavior
+
+- For local instances, Helix-owned containers, networks, disk-mode and disk-cache volumes, and the per-instance directory under `.helix/` are deleted. Cleanup errors are ignored: with Docker or Podman stopped, the instance leaves `helix.toml` but its volumes stay. Start the runtime and run `helix prune <instance>`, which works for removed instances.
+- For Helix Cloud instances, only the `[enterprise.<name>]` block in `helix.toml` is removed — the database itself is untouched.
+- Remote S3 object-store data is not deleted.
+- The CLI refuses to delete the last instance in `helix.toml` (`Cannot delete the final instance '<instance>'`); add a replacement first.
+- Rewrites `helix.toml`, removing its comments; see [Commands that rewrite helix.toml](/cli/configuration#commands-that-rewrite-the-file).
+- In a TTY, `helix delete` prints a warning and asks for confirmation. Without a TTY, or with `--json`, it refuses to run without `--yes`:
+
+  ```text
+  refusing to delete '<instance>' without confirmation
+  ```
+
+## Examples
+
+```bash
+# Delete a local instance (TTY)
+helix delete staging
+
+# Delete non-interactively
+helix delete staging --yes
+```
+
+## Related
+
+- [`helix prune`](/cli/command-reference/prune) — clean up local state but keep the instance in `helix.toml`.
+- [`helix add`](/cli/command-reference/add) — add a replacement instance.
+- [CLI configuration](/cli/configuration) — the `helix.toml` format.

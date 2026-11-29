@@ -1,0 +1,471 @@
+// The ontology agent, one turn at a time, and the graph builds of approved versions.
+//
+// The messages carry the same JSON the `ontology-agent turn` CLI reads and writes, so the CLI
+// and this service share one contract. Its JSON Schemas are in `schema/`:
+// `turn_request.json`, `event.json` and `turn_result.json` for a turn,
+// `ingest_{request,event,result}.json`, `extract_{request,event,result}.json` and
+// `delete_load_{request,event,result}.json` for a graph build, `clues_{request,event}.json`
+// for People enrichment's Clues, `read_{request,result}.json` for a read,
+// `compare_{request,result}.json` for a comparison of two loads,
+// `audit_{request,result}.json` for an audit of a page of a load's documents,
+// `ask_{request,event,result}.json` for a question, `title_{request,result}.json` for a
+// title, `probe_{request,result}.json` for a probe, `catalog.json` for the models Helix prices,
+// and `schema/VERSION` holds the contract version they describe.
+//
+// Turn, Ask, Extract, Title and Probe run on the models their request names (`models`, or a
+// probe's `endpoint` and `checks`). The endpoint's API key never goes in the JSON: it travels
+// in the call's `x-foundry-model-key` metadata, which the server takes out before it reads the
+// request. A provider that needs a key, called without one, is INVALID_ARGUMENT, and so is a
+// key that isn't 1 to 512 printable ASCII characters; a server replaying its response store
+// needs none and ignores one. A provider kind this build doesn't call (GetInfo's `providers`
+// lists those it does) is FAILED_PRECONDITION `provider_not_supported`, and so is a model
+// priced from Helix's table that the table doesn't hold.
+//
+// The server takes and sends messages of up to 32 MiB; a client must raise its own limit to
+// match (gRPC's default is 4 MiB), since a result carries the session state (up to 1 MiB),
+// the draft and any approved bundle.
+syntax = "proto3";
+
+package ontology_agent.v1;
+
+// Runs turns of the ontology agent. The server keeps no state between turns.
+service Agent {
+  // Runs one turn. The stream carries every event as it happens, then exactly one result,
+  // last. A turn that runs always ends with a result: a failed model call, an exhausted
+  // budget or an unreachable source is a status in the result, not a gRPC error.
+  //
+  // The errors come before any event. INVALID_ARGUMENT: `request_json` is not a
+  // TurnRequest (the message has the JSON error), a file source's path resolves outside
+  // the server's files root, or its models or key don't fit (see above). FAILED_PRECONDITION:
+  // the provider or model (see above). RESOURCE_EXHAUSTED: the server runs as many turns as
+  // it allows at once. UNAVAILABLE: the server is shutting down.
+  //
+  // Retry the last two with the same `request_id`. Cancelling the call, or dropping the
+  // connection, stops the turn before its next model call. A retry of the same request
+  // replays the model calls the server already recorded, at no cost, when it runs with a
+  // response store.
+  rpc Turn(TurnRequest) returns (stream TurnEvent);
+
+  // What this server runs: its contract, prompt and tools versions, the provider kinds it
+  // calls, and its build.
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse);
+  // Writes a generation's title from its goal: the model's text when it ended its turn, or how
+  // the call failed, with what it cost; a failed model call is a result, not a gRPC error.
+  //
+  // The errors: INVALID_ARGUMENT, `request_json` is not a TitleRequest, or its goal or
+  // `request_id` is empty, or its models or key don't fit (see above). FAILED_PRECONDITION:
+  // the provider or model (see above), or the server replays its response store, which holds
+  // no titles. RESOURCE_EXHAUSTED: the server writes as many titles as it allows at once.
+  // UNAVAILABLE: the server is shutting down.
+  rpc Title(TitleRequest) returns (TitleResponse);
+  // Assesses a workflow run: how much what an agent read of an ontology made its answer to
+  // one request, the answer's claims and the calls that bear on them, what the ontology
+  // lacked and what would close it. One structured call of the request's model, whose failure
+  // is a result, not a gRPC error. The errors are Title's: INVALID_ARGUMENT for a request_json
+  // that is not an AssessRequest or fails its checks (an empty request id or output, more than
+  // 1000 calls, or two calls with one seq), RESOURCE_EXHAUSTED for as many assessments as the
+  // server runs at once.
+  rpc Assess(AssessRequest) returns (AssessResponse);
+  // Checks whether an endpoint's models can do what each role needs, with the roles' real
+  // tools and schemas: a model the price table lacks fails its check `unpriced` with no call,
+  // and each check's failure is a result, not a gRPC error. The errors are Title's, a
+  // request that can't run (an empty `request_id`, no checks or a role twice, a spend that
+  // isn't a number of dollars) also INVALID_ARGUMENT. Cancelling the call stops every check.
+  rpc Probe(ProbeRequest) returns (ProbeResponse);
+
+  // Revises immutable draft items without writing a load. Its own limit is two calls;
+  // no graph write lock is acquired. Invalid JSON is INVALID_ARGUMENT, capacity is
+  // RESOURCE_EXHAUSTED, and shutdown or a graph that failed in a way a retry may clear (a
+  // connection, a timeout, an error answer) is UNAVAILABLE: retry those. Edit, evidence,
+  // budget and invalid-load refusals are results. All calls are dry runs against the load;
+  // the caller alone persists a new version.
+  rpc Revise(ReviseRequest) returns (ReviseResponse);
+
+  // Creates a load, one write of an approved version into a graph named by `load`, and fills
+  // it from the tables through the version's mappings: a create pass, a resolve pass, then a
+  // sweep of the created entities. Every node and edge it writes carries `foundry_load`. The
+  // stream carries every event as it happens, then exactly one result, last; a load that runs
+  // always ends with a result.
+  //
+  // The errors come before any event. INVALID_ARGUMENT: `request_json` is not an
+  // IngestRequest (the message has the JSON error, such as an empty `load`), or it can't run
+  // (the message says why: a file path that resolves outside the server's files root, an
+  // ontology that doesn't compile, an empty `database`). ABORTED: another Ingest, Extract or
+  // DeleteLoad is writing to the same `database`. RESOURCE_EXHAUSTED: the server runs as many
+  // calls as it allows at once. UNAVAILABLE: the server is shutting down.
+  //
+  // Cancelling the call stops the load before its next chunk; a write in flight always
+  // finishes, and the result (`cancelled`) is still sent. The database stays busy (ABORTED)
+  // until then. A retry of the same request skips the chunks already stored.
+  rpc Ingest(IngestRequest) returns (stream IngestEvent);
+
+  // Extracts documents into a load Ingest created, resolving the names they state against
+  // the load's entities. Each document's model output is streamed as an `artifact` event
+  // before its commit; sending it back with a later request replays it with no model call.
+  // The errors, cancelling and retries are as for Ingest, cancelling stopping before the next
+  // document's commit or sweep page, and the errors of the request's models and key (see
+  // above). A request with `fold` moves the load in place to its version first, when the change
+  // only adds (a `fold` event says what came of it); `asked_apart` asks a moved load's new
+  // links in calls of their own, and a document's `fill` fills one the load holds with them,
+  // as a later transaction of it (a `filled` event says what came of it).
+  rpc Extract(ExtractRequest) returns (stream ExtractEvent);
+
+  // Removes one load from a graph: its edges, then its nodes, `batch` per request, then its
+  // marker. Deleting the load's nodes also deletes every edge attached to them, edges the
+  // graph's own data attached included; nothing without the load's `foundry_load` is touched.
+  // The stream carries every event as it happens, then exactly one result, last.
+  //
+  // The errors come before any event. INVALID_ARGUMENT: `request_json` is not a
+  // DeleteLoadRequest (the message has the JSON error, such as an empty `load` or a `batch`
+  // of 0 or over 5,000), or an empty `database`. ABORTED, RESOURCE_EXHAUSTED and UNAVAILABLE
+  // are as for Ingest.
+  //
+  // Cancelling the call stops it between requests; the request in flight always finishes, and
+  // the result (`cancelled`) is still sent. The call is idempotent: a retry goes on from
+  // whatever is left, and a load already gone is `done` with nothing deleted.
+  rpc DeleteLoad(DeleteLoadRequest) returns (stream DeleteLoadEvent);
+
+  // People enrichment's Clues: the people a load of an approved version could look up. It
+  // reads the tables and runs only the create passes of the mappings that make the people its
+  // `[enrichments]` item enriches (and of the mappings they look up), as the load would,
+  // with no graph, and streams each person's clues and name as the load's identifier index
+  // holds them, so a profile found by them binds the person they name. The stream carries
+  // `clues_started`, the people in `clues` pages of at most 1,000, then exactly one of `done`
+  // (with counts), `no_enrichment`, `invalid_mappings` or `source_unavailable`, which ends it.
+  //
+  // The errors come before any event. INVALID_ARGUMENT: `request_json` is not a CluesRequest
+  // (the message has the JSON error), or it can't run (a file path that resolves outside the
+  // server's files root, a Postgres variable the server doesn't admit, an ontology that
+  // doesn't compile, a `max_request_bytes` too small for any chunk). RESOURCE_EXHAUSTED: the
+  // server runs as many calls as it allows at once. UNAVAILABLE: the server is shutting down,
+  // also after events when it stops a running call; retry it. ABORTED doesn't apply: Clues
+  // takes no write lock.
+  //
+  // Cancelling the call stops it before its next chunk of rows. It writes nothing, so a retry
+  // simply runs again.
+  rpc Clues(CluesRequest) returns (stream CluesEvent);
+
+  // Reads one load with its version's rules applied as they are read: an entity's derived
+  // facts, flags and live violations, a pattern's facts, why a fact holds, a page of stored
+  // violation records, the evidence for a fact, an entity or one of its properties (its rows,
+  // then documents' quotes of it), or a typed query's rows, counts or aggregates. An answer
+  // over a rule whose `not` reads a property few or none of its type's entities have in the
+  // load says so (`unfilled`). It writes nothing. Each read has its own result, an answer or an error code (`budget`, `hub`,
+  // `too_broad`, `unknown_entity`, `not_visible`, `current_only` (under `valid_at`, every read
+  // but `evidence` and `view`), `invalid`); the result is at most 4 MiB.
+  //
+  // The errors come before any result. INVALID_ARGUMENT: `request_json` is not a ReadRequest
+  // (the message has the JSON error), or it can't run (no reads or more than 20, an empty
+  // `database`, a `valid_at` after `asked_at`, an ontology that doesn't compile, a Helix URL
+  // that isn't one).
+  // FAILED_PRECONDITION: `load_unknown` (the graph holds no such load, or it is being
+  // deleted) or `load_mismatch` (the load was created with another version), as the message
+  // starts. RESOURCE_EXHAUSTED: the server runs as many reads as it allows at once.
+  // UNAVAILABLE: the graph failed, or the server is shutting down. Retry the last two.
+  //
+  // Cancelling the call stops the read: its evaluation and its graph requests.
+  rpc Read(ReadRequest) returns (ReadResponse);
+
+  // Compares two loads of one version, kind by kind: each entity type, each link, rows' and
+  // documents' evidence, and open violation records, by key and a digest of what each holds,
+  // with each load's count and hash and up to `max_keys` keys that differ. It writes nothing;
+  // it reads both loads whole. What checks a load brought up to new data in place (Ingest's
+  // `reload: "diff"`) against a fresh load of the same data.
+  //
+  // The errors are Read's: INVALID_ARGUMENT (`request_json` is not a CompareRequest, an empty
+  // `database`, an ontology that doesn't compile, a Helix URL that isn't one),
+  // FAILED_PRECONDITION `load_unknown` or `load_mismatch` (either load), RESOURCE_EXHAUSTED
+  // (it shares Read's limit), and UNAVAILABLE. Cancelling the call stops it.
+  rpc Compare(CompareRequest) returns (CompareResponse);
+
+  // Audits one page of a load's documents (1 to 1,000 ids) for what their reviews say the
+  // ontology and mappings lack: relationships no link of a document set's routes covers, by
+  // their suggested link's canonical form; names that resolved to no one entity, with what
+  // they resolve to now; and clashes (a name several stored entities share, identifiers that
+  // identify different entities, entities a document names that resolve to one). Each finding
+  // has a fingerprint, the same across versions, loads and pages, and its backing (reviews,
+  // documents, up to 20 examples), which the caller sums over a load's pages; a relationship
+  // whose canonical form names a link the set's routes lack proposes adding it (`route`), and
+  // nothing else proposes anything. It writes nothing and calls no model.
+  //
+  // The result is `done` with the findings, `load_unknown` or `load_mismatch`. A call reads
+  // for at most 60 s: past it, `done` says which kinds it didn't finish (`mined: cut`), with
+  // what it found by then, and the page is audited again. INVALID_ARGUMENT: `request_json` is
+  // not an AuditRequest, an empty `database`, no `doc_ids` and no `rows`, more than 1,000 ids
+  // or one twice, `rows` showing more errors than they count, an
+  // ontology or mappings that don't parse, a Helix URL that isn't one. RESOURCE_EXHAUSTED: an
+  // audit is running (a server runs one at a time, apart from Read's limit). UNAVAILABLE: the
+  // graph failed, or the server is shutting down. Cancelling the call stops it.
+  //
+  // Since 4.4.0 a relationship whose links its set's routes already list proposes drafting the
+  // first one's description (`draft`, brief `description`), and `rows` (the load's ingest
+  // report's row errors and its sources' drift, sent with one call of a run) adds `row_errors`
+  // and `source_drift` findings, each proposing to map its mapping again (brief `mapping`);
+  // without `rows` the result says `rows: unmeasured`. A call may then send no `doc_ids`.
+  // `done` says what a relationship no link covers needs, summed over the pages, before a
+  // person may have a new link drafted for it (`new_link_support`): a thinner one stays a
+  // finding.
+  //
+  // Since 4.8.0 a suggested link is gathered under the longest name of the ontology's links it
+  // starts with, word for word, a link's own or the relationship it is named for (its name
+  // before its first `__`): `date_of_death_no_link_covers_this_period` counts with
+  // `date_of_death` as one finding, `date_of_death`, which proposes describing
+  // `date_of_death__per__time`. No edit distance, no model. A relationship no link has, that a
+  // shorter link's name begins (`country_of_residence` under `country`), is gathered there too:
+  // `spellings` shows the forms the reports took (canonical, not as written), the person who sees
+  // the draft is the check on that, and a route on such reports says so (`gathered`). A
+  // fingerprint holds the canonical name, so adding a link can move reports to a finding of
+  // another fingerprint.
+  rpc Audit(AuditRequest) returns (AuditResponse);
+
+  // Checks a self-healing draft before a person sees it (4.4.0), held to the target its
+  // proposal carries. The draft may only add what its brief asks for: one that removes, loosens
+  // or strays is `disallowed` at no cost, with the question a loosening becomes. Then 1 to 200 of the load's documents extract three
+  // times, each into a memory store of its own over the same sample of rows (at most 50,000,
+  // each source object counted once): a mapping the rows refuse loads nothing and is that
+  // mapping's one row error, and the others load. The arms are the base replaying the
+  // documents' artifacts ($0; `replay_missed` if they lack a call), the draft asking only the
+  // calls it changed, and the base asking every call again (the noise). The result is `done`
+  // with what each arm counted, what the draft did to each link's facts (`shifts`, for the
+  // person approving it), the conflicts of mappings the base refused, which the gate can't judge
+  // (`exempt_conflicts`, for that person too) and the gate (`pass`, or the first guard that failed),
+  // `budget_exhausted` once the paid arms reach `max_usd` (a soft cap: calls in flight finish
+  // and are charged past it), or `failed`, saying what the paid arms spent. It writes no graph.
+  // INVALID_ARGUMENT: `request_json` is not a CheckRequest, a proposal that's a question, no
+  // documents or more than 200, one twice, a budget that isn't dollars, files that don't parse, a
+  // source outside the files root.
+  // The endpoint's API key travels in `x-foundry-model-key`, as Extract's. It counts against
+  // the server's turn limit (RESOURCE_EXHAUSTED past it). Cancelling the call stops it.
+  //
+  // Since 4.8.0 a description's draft is proposed, and a person decides. `gate` fails it only for
+  // clear harm (`silenced`, or `facts_fell` of its own link), past what `disallowed` refuses; a
+  // pass comes with `card`, which asks whether the link's meaning is unchanged and shows what to
+  // weigh, `by_name` and `own_words` each read against their own judge's noise. On a link at or
+  // below its noise a refusal can't fire, and the card says so (`couldnt_detect`). It reads at
+  // most 6 documents and 32 KiB past the replay, those most about its link, or the smallest alone
+  // if none fits in 32 KiB, asks the base again twice (`more_fresh`), and every paid arm's
+  // verifier judges a link whose description the draft changed by its name alone. A draft a
+  // person asked for (`origin: asked`) may target its link's facts; reports count as `Audit`
+  // gathers them.
+  rpc Check(CheckRequest) returns (CheckResponse);
+
+  // Answers one question over a load, read-only, through `helix` (a read-only proxy). The
+  // stream carries every event as it happens (`started`, `tool_call`, `tool_result`,
+  // `finished`), then exactly one result, last; a question that runs always ends with a result
+  // (`answered`, `cannot_answer`, `budget_exhausted` or `failed`). A load the graph doesn't
+  // hold with the request's version ends `failed` with no model call.
+  //
+  // The errors come before any event. INVALID_ARGUMENT: `request_json` is not an AskRequest
+  // (the message has the JSON error), or it can't run (the message says why: an empty
+  // question, more than 5 earlier turns, an `asked_at` or `valid_at` that isn't a date, a
+  // `valid_at` after `asked_at` or beside a `visibility`, a `limits.read.wall_ms`
+  // past `limits.max_wall_secs`, an ontology that doesn't compile, a `helix.url` that isn't
+  // one), or its models or key don't fit (see above). FAILED_PRECONDITION: the provider or model (see above). RESOURCE_EXHAUSTED: the
+  // server runs as many questions as it allows at once. UNAVAILABLE: the server is shutting
+  // down. ABORTED doesn't apply: Ask takes no write lock.
+  //
+  // Cancelling the call, or dropping the connection, stops the question before its next
+  // model call. A retry of the same request replays the model calls the server already
+  // recorded, at no cost, when it runs with a response store.
+  //
+  // Since 4.5.0 `limits.read` sets what each read may spend (`wall_ms`, `scan_entities`; the
+  // Read call's defaults, 5,000 ms and 20,000 matches, when left out), and a read stopped at
+  // one, or at `helix.timeout_secs`, says which in its `tool_result`'s error, with its value.
+  rpc Ask(AskRequest) returns (stream AskEvent);
+}
+
+message TurnRequest {
+  // The TurnRequest as JSON, exactly as `ontology-agent turn` reads it on stdin
+  // (`schema/turn_request.json`).
+  string request_json = 1;
+}
+
+message TurnEvent {
+  oneof kind {
+    // One event as JSON, exactly one NDJSON line of `ontology-agent turn`
+    // (`schema/event.json`). The first is `turn_started`, the last `turn_finished`.
+    string event_json = 1;
+    // The TurnResult as JSON, the CLI's last line (`schema/turn_result.json`). It follows
+    // the last event and ends the stream. Persist its `state` and send it with the next turn.
+    string result_json = 2;
+  }
+}
+
+message GetInfoRequest {}
+
+message GetInfoResponse {
+  // The model fields of contract 3: each request names its models now.
+  reserved 4, 5, 7, 8, 10;
+  reserved "model", "effort", "extractor", "verifier", "ask_model";
+  // The version of the JSON contract, as in `schema/VERSION` and every `turn_started` event.
+  string contract_version = 1;
+  // The prompt's version, as approved bundles record it.
+  string prompt_version = 2;
+  // The hash of the tool definitions, as approved bundles record it.
+  string tools_version = 3;
+  // The server's build: its crate version and the revision it was built from.
+  string build = 6;
+  // The extraction prompt's version, which artifact keys include.
+  string extraction_prompt_version = 9;
+  // The provider kinds this build calls, as requests name them (`anthropic`, ...). The
+  // contract declares more; a request naming one of those is FAILED_PRECONDITION.
+  repeated string providers = 11;
+  // Whether the server calls private hosts and plain http (`--allow-private-model-hosts`): a
+  // local install only.
+  bool private_model_hosts = 12;
+}
+
+message IngestRequest {
+  // The IngestRequest as JSON (`schema/ingest_request.json`).
+  string request_json = 1;
+}
+
+message IngestEvent {
+  oneof kind {
+    // One event as JSON (`schema/ingest_event.json`). The first is `ingest_started`, the last
+    // `ingest_finished`.
+    string event_json = 1;
+    // The IngestResult as JSON (`schema/ingest_result.json`). It follows the last event and
+    // ends the stream.
+    string result_json = 2;
+  }
+}
+
+message ExtractRequest {
+  // The ExtractRequest as JSON (`schema/extract_request.json`).
+  string request_json = 1;
+}
+
+message ExtractEvent {
+  oneof kind {
+    // One event as JSON (`schema/extract_event.json`). The first is `extract_started`, the
+    // last `extract_finished`.
+    string event_json = 1;
+    // The ExtractResult as JSON (`schema/extract_result.json`). It follows the last event and
+    // ends the stream.
+    string result_json = 2;
+  }
+}
+
+message DeleteLoadRequest {
+  // The DeleteLoadRequest as JSON (`schema/delete_load_request.json`).
+  string request_json = 1;
+}
+
+message DeleteLoadEvent {
+  oneof kind {
+    // One event as JSON (`schema/delete_load_event.json`). The first is `delete_started`, the
+    // last `delete_finished`.
+    string event_json = 1;
+    // The DeleteLoadResult as JSON (`schema/delete_load_result.json`). It follows the last
+    // event and ends the stream.
+    string result_json = 2;
+  }
+}
+
+message CluesRequest {
+  // The CluesRequest as JSON (`schema/clues_request.json`).
+  string request_json = 1;
+}
+
+message CluesEvent {
+  // One event as JSON (`schema/clues_event.json`). The first is `clues_started`; the last is
+  // `done`, `no_enrichment`, `invalid_mappings` or `source_unavailable`, and ends the stream.
+  string event_json = 1;
+}
+
+message ReadRequest {
+  // The ReadRequest as JSON (`schema/read_request.json`).
+  string request_json = 1;
+}
+
+message ReadResponse {
+  // The ReadResult as JSON (`schema/read_result.json`).
+  string result_json = 1;
+}
+
+message CompareRequest {
+  // The CompareRequest as JSON (`schema/compare_request.json`).
+  string request_json = 1;
+}
+
+message CompareResponse {
+  // The CompareResult as JSON (`schema/compare_result.json`).
+  string result_json = 1;
+}
+
+message AuditRequest {
+  // The AuditRequest as JSON (`schema/audit_request.json`).
+  string request_json = 1;
+}
+
+message AuditResponse {
+  // The AuditResult as JSON (`schema/audit_result.json`).
+  string result_json = 1;
+}
+
+message CheckRequest {
+  // The CheckRequest as JSON (`schema/check_request.json`).
+  string request_json = 1;
+}
+
+message CheckResponse {
+  // The CheckResult as JSON (`schema/check_result.json`).
+  string result_json = 1;
+}
+
+message AskRequest {
+  // The AskRequest as JSON (`schema/ask_request.json`).
+  string request_json = 1;
+}
+
+message AskEvent {
+  oneof kind {
+    // One event as JSON (`schema/ask_event.json`). The first is `started`, the last
+    // `finished`.
+    string event_json = 1;
+    // The AskResult as JSON (`schema/ask_result.json`). It follows the last event and ends
+    // the stream.
+    string result_json = 2;
+  }
+}
+
+message ReviseRequest {
+  // JSON conforming to schema/revise_request.json.
+  string request_json = 1;
+}
+
+message ReviseResponse {
+  // JSON conforming to schema/revise_result.json.
+  string result_json = 1;
+}
+
+message TitleRequest {
+  // The TitleRequest as JSON (`schema/title_request.json`).
+  string request_json = 1;
+}
+
+message TitleResponse {
+  // The TitleResult as JSON (`schema/title_result.json`).
+  string result_json = 1;
+}
+
+message AssessRequest {
+  // The AssessRequest as JSON (`schema/assess_request.json`).
+  string request_json = 1;
+}
+
+message AssessResponse {
+  // The AssessResult as JSON (`schema/assess_result.json`).
+  string result_json = 1;
+}
+
+message ProbeRequest {
+  // The ProbeRequest as JSON (`schema/probe_request.json`).
+  string request_json = 1;
+}
+
+message ProbeResponse {
+  // The ProbeResult as JSON (`schema/probe_result.json`).
+  string result_json = 1;
+}

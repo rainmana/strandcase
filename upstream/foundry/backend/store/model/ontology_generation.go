@@ -1,0 +1,337 @@
+package model
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/helixdb/helix-foundry/backend/agentquestion"
+)
+
+// OntologyGenerationStatus is where a generation is in its run.
+type OntologyGenerationStatus string
+
+const (
+	OntologyGenerationQueued    OntologyGenerationStatus = "queued"
+	OntologyGenerationRunning   OntologyGenerationStatus = "running"
+	OntologyGenerationSucceeded OntologyGenerationStatus = "succeeded"
+	OntologyGenerationFailed    OntologyGenerationStatus = "failed"
+	// OntologyGenerationNeedsInput waits for answers to the questions the
+	// agent asked (OntologyGeneration.Questions), still the ontology's live
+	// generation.
+	OntologyGenerationNeedsInput OntologyGenerationStatus = "needs_input"
+	// OntologyGenerationCancelled was cancelled before it stored a draft.
+	OntologyGenerationCancelled OntologyGenerationStatus = "cancelled"
+)
+
+// OntologyGeneration is one request to draft a version of an ontology, and the
+// leased job the ontology worker claims. An ontology has at most one live one.
+type OntologyGeneration struct {
+	ID                string
+	WorkspaceID       string
+	OntologyID        string
+	Status            OntologyGenerationStatus
+	Goal              *string
+	Title             *string // one line naming Goal, at most 60 characters; nil without a goal and before titles
+	ReviseResult      json.RawMessage
+	Input             OntologyGenerationInput
+	LeaseOwner        *string
+	LeaseUntil        *time.Time
+	Attempts          int
+	NextAttemptAt     time.Time
+	Error             *string
+	ResultVersionID   *string
+	Model             *string
+	InputTokens       *int
+	OutputTokens      *int
+	RequestedByUserID *string
+	CreatedAt         time.Time
+	StartedAt         *time.Time
+	FinishedAt        *time.Time
+	// Questions are what the agent's last turn asked, nil for a generation
+	// it asked nothing of. With Answers nil the generation needs input;
+	// answered and live, its next attempt carries on from TurnState.
+	Questions *OntologyQuestions
+	// TurnState is the agent's session state the asking turn returned,
+	// opaque and sensitive (it may hold data excerpts): only
+	// ClaimOntologyGeneration reads it, for the attempt that answers, and the
+	// generation's end drops it. It never leaves the backend.
+	TurnState json.RawMessage
+}
+
+// OntologyQuestion is a question the agent asked about its draft, as the
+// turn's draft has it (schema/turn_result.json Question): the shape every
+// agent's questions have (agentquestion), and the draft items it is about.
+// Its text, header, options and recommended answer are the model's words and
+// may quote the data. Its JSON is the agent's, which the store keeps:
+//
+//	{"id": "Q1", "items": ["type.Customer"], "header": "Customers", "text": "...",
+//	 "options": [{"label": "...", "description": "..."}], "multiple": false,
+//	 "default": "...", "blocking": true}
+//
+// default being the recommended answer, and header and default null for none.
+type OntologyQuestion struct {
+	agentquestion.Question
+	// Items are the draft items it is about, such as type.Customer; may be empty.
+	Items []string
+}
+
+// ontologyQuestionJSON is a question as the ontology agent writes it.
+type ontologyQuestionJSON struct {
+	ID       string                 `json:"id"`
+	Items    []string               `json:"items"`
+	Header   *string                `json:"header"`
+	Text     string                 `json:"text"`
+	Options  []agentquestion.Option `json:"options"`
+	Multiple bool                   `json:"multiple"`
+	Default  *string                `json:"default"`
+	Blocking bool                   `json:"blocking"`
+}
+
+// MarshalJSON writes the question as the agent does.
+func (q OntologyQuestion) MarshalJSON() ([]byte, error) {
+	out := ontologyQuestionJSON{ID: q.ID, Items: q.Items, Text: q.Text, Options: []agentquestion.Option{}, Blocking: q.Blocking}
+	if out.Items == nil {
+		out.Items = []string{}
+	}
+	if q.Header != "" {
+		out.Header = &q.Header
+	}
+	if q.Recommended != "" {
+		out.Default = &q.Recommended
+	}
+	if c := q.Choice; c != nil {
+		out.Options, out.Multiple = c.Options, c.Multiple
+	}
+	return json.Marshal(out)
+}
+
+// UnmarshalJSON reads a question as the agent writes it, refusing one
+// agentquestion refuses.
+func (q *OntologyQuestion) UnmarshalJSON(data []byte) error {
+	var in ontologyQuestionJSON
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	var header, recommended string
+	if in.Header != nil {
+		header = *in.Header
+	}
+	if in.Default != nil {
+		recommended = *in.Default
+	}
+	question, err := agentquestion.New(in.ID, header, in.Text, in.Blocking, in.Options, in.Multiple, recommended)
+	if err != nil {
+		return err
+	}
+	*q = OntologyQuestion{Question: question, Items: in.Items}
+	return nil
+}
+
+// OntologyQuestions are the questions a turn asked and, once given, their
+// answers.
+type OntologyQuestions struct {
+	// Round is which round of questions they are, from 1: each answer pays
+	// for another turn, which may ask again, so the worker caps the rounds
+	// (foundry.ontology.max_question_rounds).
+	Round int
+	// DraftRev is the draft revision they were asked of, which the answers'
+	// feedback names.
+	DraftRev uint64
+	Asked    []OntologyQuestion
+	AskedAt  time.Time
+	// Answers are nil while the generation waits; once given, at most one
+	// per question asked, every blocking one answered (agentquestion.Check).
+	Answers []agentquestion.Answer
+}
+
+// Questions are the questions asked, without their items: what
+// agentquestion.Check checks answers against.
+func (q *OntologyQuestions) Questions() []agentquestion.Question {
+	out := make([]agentquestion.Question, 0, len(q.Asked))
+	for _, asked := range q.Asked {
+		out = append(out, asked.Question)
+	}
+	return out
+}
+
+// OntologyGenerationAsked is a turn that ended asking questions
+// (OntologyGenerationOutcome.Asked): the session state to carry on from,
+// the draft revision it asked of, and the questions, at least one blocking.
+type OntologyGenerationAsked struct {
+	State     json.RawMessage
+	DraftRev  uint64
+	Questions []OntologyQuestion
+}
+
+// OntologyGenerationInput is what the generation was asked to cover. The
+// worker reads each table's newest snapshot, which may be later than SyncID.
+type OntologyGenerationInput struct {
+	Revise *OntologyRevision         `json:"revise,omitempty"`
+	Tables []OntologyGenerationTable `json:"tables"`
+	// DocumentSetIDs are the document sets the draft reads, none when empty:
+	// the agent reads each set's newest uploaded documents when the
+	// generation runs, and drafts the types, props and links extraction fills
+	// from them (a Contract linked to the tables' Customer). Sets deleted
+	// since are left out. The version it stores has them as its scope. A
+	// revision's are its parent version's scope; the version it stores adds
+	// the live sets its revised routes name.
+	DocumentSetIDs []string `json:"document_set_ids,omitempty"`
+	// Documents are the table files of DocumentSetIDs whose read had
+	// succeeded when the generation was requested: each is a table of its
+	// own, whose source id is the document's id, which the draft maps
+	// beside the synced tables. Loads of its versions read those still
+	// uploaded in the version's sets. A revision's are its parent's.
+	Documents []OntologyGenerationDocument `json:"documents,omitempty"`
+	// BaseVersionID is the version that was current when the generation was
+	// requested; the draft extends it.
+	BaseVersionID string `json:"base_version_id,omitempty"`
+	// Sample is the sample company (sample.Acme) whose ready-made draft
+	// the generation stores in place of the AI's, mapped to Documents; empty
+	// for an AI draft.
+	Sample string `json:"sample,omitempty"`
+	// LoadWhenReady asks for an ontology's first draft to be made current
+	// and loaded once stored (OntologyGenerationOutcome.Load), and its
+	// requester emailed when that ends (FoundryNotifyOntologyReady).
+	LoadWhenReady bool `json:"load_when_ready,omitempty"`
+}
+
+// FirstDraftLoadTokenPrefix, then the generation's id, is the client token
+// of a first draft's load (OntologyGenerationOutcome.Load), by which its
+// email finds it. A client token a user sends may be anything, so storing
+// the draft leaves a token already taken alone.
+const FirstDraftLoadTokenPrefix = "first-draft:"
+
+type OntologyGenerationTable struct {
+	ConnectorID string `json:"connector_id"`
+	Table       string `json:"table"`
+	SyncID      string `json:"sync_id"`
+}
+
+// OntologyGenerationDocument is a table file a generation drafts from, and
+// the set it was in then.
+type OntologyGenerationDocument struct {
+	ID    string `json:"id"`
+	SetID string `json:"set_id"`
+}
+
+// OntologyGenerationOutcome ends a generation's attempt. A non-nil RetryAt
+// requeues it; otherwise Status must be succeeded, with Result (except a
+// revision preview), failed, or needs_input with Asked. ReviseResult stores
+// cards and findings. Tokens add to what earlier attempts spent.
+type OntologyGenerationOutcome struct {
+	Status       OntologyGenerationStatus
+	ReviseResult json.RawMessage
+	// Asked is set exactly with Status needs_input: what the turn asked, and
+	// the state the answers carry on from.
+	Asked   *OntologyGenerationAsked
+	Error   string
+	RetryAt *time.Time
+	Result  *OntologyVersion
+	Model   string
+	// ModelProvider is the provider kind that served Model (anthropic, ...).
+	ModelProvider string
+	InputTokens   int
+	OutputTokens  int
+	// Load is set only beside Result, for a first draft
+	// (OntologyGenerationInput.LoadWhenReady) that a load takes and the
+	// month's budget has room for: the load of Result that storing it
+	// queues once it has made Result the ontology's current version, as
+	// CreateFoundryLoad would. It starts at provisioning and creates its
+	// load with its own id, under the token FirstDraftLoadTokenPrefix and
+	// the generation's id. Nil leaves the draft for review.
+	Load *FoundryGraphJob
+}
+
+// OntologyRevision is a queued edit of an immutable parent. Tables and sets
+// remain in Input so the resulting manual version is loadable by its generation.
+type OntologyRevision struct {
+	ParentVersionID string        `json:"parent_version_id"`
+	Edits           OntologyEdits `json:"edits"`
+	DryRun          bool          `json:"dry_run"`
+}
+
+// OntologyEdit is one edit of a revision: an OntologyPut or an
+// OntologyRemove, nothing else, as the unexported method seals it. A put
+// always has its TOML and a remove never has any.
+type OntologyEdit interface {
+	// Item is the draft item the edit puts or removes, such as rule.overdue.
+	Item() string
+	ontologyEdit()
+}
+
+// OntologyPut puts an item's TOML snippet in the draft, replacing the item
+// if the draft has it.
+type OntologyPut struct {
+	ItemID string `json:"item_id"`
+	TOML   string `json:"toml"`
+}
+
+// OntologyRemove removes an item from the draft.
+type OntologyRemove struct {
+	ItemID string `json:"item_id"`
+}
+
+func (p OntologyPut) Item() string    { return p.ItemID }
+func (r OntologyRemove) Item() string { return r.ItemID }
+func (OntologyPut) ontologyEdit()     {}
+func (OntologyRemove) ontologyEdit()  {}
+
+// OntologyEdits are a revision's edits, in order, in the agent's externally
+// tagged JSON, which the generation's input stores and Revise sends:
+// {"put":{"item_id","toml"}} or {"remove":{"item_id"}} each. Reading refuses
+// any other shape: an unknown or second tag, a put without its toml, a
+// remove with one.
+type OntologyEdits []OntologyEdit
+
+// MarshalJSON writes each edit under its tag; a nil edit is an error.
+func (es OntologyEdits) MarshalJSON() ([]byte, error) {
+	tagged := make([]any, 0, len(es))
+	for i, e := range es {
+		switch e := e.(type) {
+		case OntologyPut:
+			tagged = append(tagged, map[string]OntologyPut{"put": e})
+		case OntologyRemove:
+			tagged = append(tagged, map[string]OntologyRemove{"remove": e})
+		default:
+			return nil, fmt.Errorf("edit %d is neither a put nor a remove", i)
+		}
+	}
+	return json.Marshal(tagged)
+}
+
+// UnmarshalJSON reads edits as MarshalJSON writes them, and nothing else.
+func (es *OntologyEdits) UnmarshalJSON(raw []byte) error {
+	var tagged []json.RawMessage
+	if err := json.Unmarshal(raw, &tagged); err != nil {
+		return err
+	}
+	edits := make(OntologyEdits, 0, len(tagged))
+	for i, one := range tagged {
+		var edit struct {
+			Put *struct {
+				ItemID *string `json:"item_id"`
+				TOML   *string `json:"toml"`
+			} `json:"put"`
+			Remove *struct {
+				ItemID *string `json:"item_id"`
+			} `json:"remove"`
+		}
+		decoder := json.NewDecoder(bytes.NewReader(one))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&edit); err != nil {
+			return fmt.Errorf("edit %d: %w", i, err)
+		}
+		switch {
+		case edit.Put != nil && edit.Remove == nil && edit.Put.ItemID != nil && edit.Put.TOML != nil:
+			edits = append(edits, OntologyPut{ItemID: *edit.Put.ItemID, TOML: *edit.Put.TOML})
+		case edit.Remove != nil && edit.Put == nil && edit.Remove.ItemID != nil:
+			edits = append(edits, OntologyRemove{ItemID: *edit.Remove.ItemID})
+		default:
+			return fmt.Errorf("edit %d is neither {\"put\":{item_id,toml}} nor {\"remove\":{item_id}}", i)
+		}
+	}
+	*es = edits
+	return nil
+}

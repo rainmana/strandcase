@@ -1,0 +1,86 @@
+---
+title: "helix project"
+sidebarTitle: "project"
+description: "Discover, manage, and link Helix Cloud projects"
+pageType: "Reference"
+---
+
+<div className="flex flex-wrap gap-2"><Badge color="gray" size="sm">Reference</Badge></div>
+
+List, inspect, create, and delete Helix Cloud projects, and link the current `helix.toml` to one.
+Cloud only.
+
+## Usage
+
+```bash
+helix project
+helix project list [--workspace <workspace>]
+helix project get [PROJECT] [--workspace <workspace>]
+helix project create <NAME> [--slug <slug>] [--workspace <workspace>] [--link]
+helix project delete [PROJECT] [--workspace <workspace>] [--yes]
+helix project link [PROJECT] [--workspace <workspace>]
+```
+
+Bare `helix project` lists projects with the defaults below. Flags go after the subcommand:
+`helix project list --workspace <workspace>`, not `helix project --workspace <workspace>`.
+
+## Subcommands
+
+| Subcommand | Description |
+| --- | --- |
+| `list` | List projects in a workspace. The default when no subcommand is given. |
+| `get` | Show one project. |
+| `create` | Create a project in a workspace. |
+| `delete` | Delete a project. |
+| `link` | Link the current `helix.toml` to a project. |
+
+## Arguments
+
+| Argument | Description |
+| --- | --- |
+| `PROJECT` | Project ID, slug, or name. `get` and `delete` default to the project linked in `helix.toml`; `link` prompts when omitted. |
+| `NAME` | `create`: project display name. Required. |
+
+## Options
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--workspace <WORKSPACE>` | Workspace ID, slug, or name to list, search, or create in. | Linked workspace, then the only workspace |
+| `--slug <SLUG>` | `create`: URL-safe project slug. | Derived from `NAME` |
+| `--link` | `create`: also link this directory's `helix.toml` to the new project. | Off |
+| `-y`, `--yes` | `delete`: skip the confirmation prompt. Required without a terminal or with `--json`. | Off |
+| `--json` | Print the result as JSON on stdout and never prompt. | Off |
+
+## Behavior
+
+- Arguments and defaults resolve as described in [Cloud resource resolution](/cli/command-reference#cloud-resource-resolution). A project slug or name without `--workspace` is searched for in every workspace you can access.
+- `list` marks the project linked in `helix.toml`.
+- `link` and `create --link` need a `helix.toml` with at least one instance (run `helix init local` first). They write `[project] id` and `workspace_id`, rewriting the file and dropping its comments (see [Commands that rewrite helix.toml](/cli/configuration#commands-that-rewrite-the-file)). They keep the local `[project] name`, which names local containers, and create no global selection state. `link` ignores an existing link, so it can relink a directory.
+- `get` and `list --json` show each project's `id`, which `helix service-credential --grant` needs.
+- `delete` asks for confirmation in a terminal. Without one, or with `--json`, it fails before any request unless you pass `--yes`. It deletes the named or linked project only; it never picks a workspace's only project on its own. With `--json` it prints `{"deleted":{"kind":"project","id":"..."}}`.
+- `project update` is not supported.
+
+## Examples
+
+```bash
+# List projects in the linked or only workspace
+helix project
+
+# List projects in another workspace
+helix project list --workspace <workspace>
+
+# Create a project and link this directory to it
+helix project create "Demo App" --link
+
+# Link this directory's helix.toml to an existing project by slug
+helix project link demo-app
+
+# Delete a project without a prompt
+helix project delete demo-app --yes
+```
+
+## Related
+
+- [`helix workspace`](/cli/command-reference/workspace) — list your workspaces.
+- [`helix database`](/cli/command-reference/database) — manage the project's databases.
+- [CLI configuration](/cli/configuration) — how the link is stored in `helix.toml`.

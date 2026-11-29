@@ -1,0 +1,3868 @@
+syntax = "proto3";
+
+package helix.foundry.v1;
+
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1;foundryv1";
+
+// FoundryTier is a workspace's Helix Foundry plan. Free is the absence of a
+// paid tier. Max grants everything Pro does.
+enum FoundryTier {
+  FOUNDRY_TIER_UNSPECIFIED = 0;
+  FOUNDRY_TIER_FREE = 1;
+  FOUNDRY_TIER_PRO = 2;
+  FOUNDRY_TIER_MAX = 3;
+}
+
+// FoundryPlan is a workspace's Foundry plan as the billing system reports it now.
+message FoundryPlan {
+  FoundryTier tier = 1;
+  // A paid tier with an unpaid invoice.
+  bool past_due = 2;
+  // End of the paid period; unset on Free.
+  google.protobuf.Timestamp current_period_end = 3;
+  // The paid tier ends at current_period_end unless resumed.
+  bool cancel_at_period_end = 4;
+  // The catalog plan held: free, pro, max or any plan a deployment adds.
+  string code = 5;
+  string display_name = 6;
+  FoundrySyncRules sync = 7;
+}
+
+// FoundrySyncRules is how often a plan syncs connectors and refreshes graphs.
+message FoundrySyncRules {
+  // The automatic sync interval a connector gets unless its owner picks a longer one.
+  int64 every_seconds = 1;
+  // The shortest interval an owner may pick.
+  int64 shortest_seconds = 2;
+  // Capture methods allowed: full, cursor, events, log.
+  repeated string capture = 3;
+  // How often a table that takes changes is read in full; 0 when every sync is full.
+  int64 reconcile_every_seconds = 4;
+  // The least time between two refreshes of one ontology.
+  int64 refresh_every_seconds = 5;
+}
+
+// FoundryCatalogPlan is one plan the deployment's catalog offers.
+message FoundryCatalogPlan {
+  string code = 1;
+  string display_name = 2;
+  // False for Free and for a plan the deployment does not sell.
+  bool sold = 3;
+  repeated string kinds = 4;
+  FoundrySyncRules sync = 5;
+}
+
+// ConnectorKind is one type of Helix Foundry data source.
+message ConnectorKind {
+  // stripe, workos, posthog, github, linear, calcom, granola, slack, notion,
+  // google, databuddy, attio, postgres, mysql, s3 or events.
+  string kind = 1;
+  string display_name = 2;
+  bool requires_pro = 3;
+  // False when the workspace's plan does not include the kind.
+  bool available = 4;
+  // What a customer sets up for the kind: s3 where role access is configured,
+  // github where connectors sign in through Helix Foundry's GitHub App,
+  // slack where a connection may read through Helix's Slack app
+  // (foundry.slack.feed).
+  oneof setup {
+    S3ConnectorSetup s3 = 5;
+    GitHubConnectorSetup github = 8;
+    SlackConnectorSetup slack = 9;
+  }
+  // The lowest catalog plan that includes the kind.
+  string plan_code = 6;
+  // True when the caller can connect the kind by signing in at its provider
+  // (StartConnectorSignIn) instead of entering a key.
+  bool sign_in = 7;
+}
+
+// S3ConnectorSetup is what a customer's role must trust.
+message S3ConnectorSetup {
+  // Helix's foundry-connector role.
+  string principal_arn = 1;
+  // This workspace's; the role's trust policy must require it.
+  string external_id = 2;
+}
+
+// SlackConnectorSetup is what a Slack connection through Helix's Slack app
+// needs: the workspace's install of the app, made by a Slack admin or owner,
+// with the permissions channel history needs, and the storage notice the
+// owner or admin binding it accepts.
+message SlackConnectorSetup {
+  // The workspace's install; unset while it has none.
+  FoundrySlackInstall install = 1;
+  // The caller may add the app, or add it again for new permissions: an
+  // owner or admin of a workspace Helix offers it to.
+  bool can_install = 2;
+  // The connection that reads the install already; empty while none does.
+  // A Slack workspace is read by one connection.
+  string in_use_by_connector_id = 3;
+  // A Slack workspace admin or owner installed it; false: one must add it
+  // again before a connection can read through it.
+  bool installer_admin = 4;
+  // The storage notice to show, and to send back (SlackAppCredential).
+  int32 notice_version = 5;
+}
+
+// GitHubConnectorSetup is what a GitHub connector that signs in needs from
+// the customer.
+message GitHubConnectorSetup {
+  // Installs Helix Foundry's GitHub App on an account or organization, which
+  // a signed-in connector needs to read its private repositories.
+  string install_url = 1;
+}
+
+// S3ConnectorConfig reads Parquet, JSON, JSON Lines and CSV files from a bucket.
+message S3ConnectorConfig {
+  string bucket = 1;
+  // Folder; empty reads the whole bucket. Ends with "/" once prepared.
+  string prefix = 2;
+  // A test fills it in when empty; optional with an endpoint.
+  string region = 3;
+  oneof auth {
+    S3RoleAuth role = 4;
+    S3KeyAuth keys = 5;
+  }
+  // Tables to sync; empty means every table.
+  repeated string tables = 6;
+}
+
+message S3RoleAuth {
+  string role_arn = 1;
+}
+
+message S3KeyAuth {
+  string access_key_id = 1;
+  // Write-only.
+  string secret_access_key = 2;
+  // HTTPS origin of an S3-compatible store; empty means AWS.
+  string endpoint = 3;
+}
+
+message StripeConnectorConfig {
+  // Secret or restricted key; write-only.
+  string api_key = 1;
+}
+
+message WorkOSConnectorConfig {
+  // Write-only.
+  string api_key = 1;
+}
+
+message PostHogConnectorConfig {
+  // Personal API key with Query Read and Project Read; write-only.
+  string api_key = 1;
+  // us (default), eu or custom.
+  string region = 2;
+  // HTTPS origin of a self-hosted PostHog; custom region only.
+  string host = 3;
+  // Filled in by a test when the key sees exactly one project.
+  string project_id = 4;
+  // Days of events to sync, 1 to 365; 0 means 30.
+  int32 event_days = 5;
+  // export reads PostHog batch exports from export_bucket; empty reads the query API.
+  string mode = 6;
+  S3ConnectorConfig export_bucket = 7;
+}
+
+message DatabaseConnectorConfig {
+  string host = 1;
+  // 0 means the database's default port.
+  int32 port = 2;
+  string database = 3;
+  string user = 4;
+  // Write-only.
+  string password = 5;
+  // PostgreSQL only; empty means public.
+  string schema = 6;
+  // Tables to sync; empty means every table.
+  repeated string tables = 7;
+  bool disable_tls = 8;
+  // PEM bundle trusted besides the system roots.
+  string ca = 9;
+  // Table to the column its application updates on every write; a change
+  // sync reads only rows past the column's last value.
+  map<string, string> cursor_columns = 10;
+  // Change data capture from the database's log; plans with log capture only.
+  DatabaseCDCConfig cdc = 11;
+}
+
+message DatabaseCDCConfig {
+  bool enabled = 1;
+  // PostgreSQL: the publication the customer created; empty means helix_foundry.
+  string publication = 2;
+  // MySQL: the replica server id; 0 derives one from the connector.
+  uint32 server_id = 3;
+}
+
+message GitHubConnectorConfig {
+  // Fine-grained (github_pat_…) or classic (ghp_…) personal access token; write-only.
+  string token = 1;
+  // owner/name; empty syncs every repository the token reads, up to 100.
+  repeated string repos = 2;
+  // Reviews are read for pull requests updated in the last this many days, 1 to 365; 0 means 90.
+  int32 review_days = 3;
+}
+
+message LinearConnectorConfig {
+  // Personal API key (lin_api_…); write-only.
+  string api_key = 1;
+}
+
+message CalcomConnectorConfig {
+  // Cal.com API key (cal_live_… or cal_…); write-only.
+  string api_key = 1;
+}
+
+message GranolaConnectorConfig {
+  // Granola personal or workspace API key (grn_…); write-only.
+  string api_key = 1;
+  // Also keep each note's transcript as a document, in the connection's
+  // Transcripts set beside its Notes. Off by default.
+  bool transcripts = 2;
+}
+
+// SlackConnectorConfig reads the channels a Slack app was added to: the
+// customer's own app, by its bot token, or Helix's Slack app, through the
+// workspace's install of it (Settings › Slack).
+message SlackConnectorConfig {
+  // What it reads with. Unset on an update keeps the current credential; a
+  // response sets helix_app for a connection through Helix's Slack app, and
+  // an empty bot_token for one with a token.
+  oneof credential {
+    // Bot User OAuth token (xoxb-…) of an app installed in the Slack
+    // workspace; write-only. "" keeps the stored one.
+    string bot_token = 1;
+    // Read through the workspace's install of Helix's Slack app.
+    SlackAppCredential helix_app = 3;
+  }
+  // Days of channel history to keep: 1 to 365 with a token, 1 to 90
+  // through Helix's Slack app; 0 is 90.
+  int32 history_days = 2;
+}
+
+// SlackAppCredential reads a Slack connection through the workspace's
+// install of Helix's Slack app.
+message SlackAppCredential {
+  // The storage notice the owner or admin binding it accepted
+  // (SlackConnectorSetup.notice_version); required to bind. A response
+  // carries the one accepted.
+  int32 notice_version = 1;
+  // On an update of a connection switching from its token (switching): read
+  // through the app at once, before the app has read the history, so the
+  // days it hasn't read yet lose their documents until it does.
+  bool now = 2;
+}
+
+// NotionConnectorConfig reads the pages and databases shared with a Notion
+// integration.
+message NotionConnectorConfig {
+  // Internal integration secret (ntn_… or secret_…); write-only.
+  string token = 1;
+}
+
+// GoogleWorkspaceConnectorConfig reads Drive, Calendar and the Directory
+// as one Workspace user, through a service account with domain-wide
+// delegation.
+message GoogleWorkspaceConnectorConfig {
+  // The service account's JSON key; write-only.
+  string service_account_key = 1;
+  // The Workspace user the service account acts as; an admin, to read
+  // the Directory's users.
+  string subject = 2;
+  // Days of past calendar events to keep, 1 to 365; 0 is 90.
+  int32 event_days = 3;
+}
+
+// DatabuddyConnectorConfig reads a Databuddy organization's web analytics:
+// its websites, and per website its daily metrics, pages, referrers, custom
+// events, sessions and visitor profiles over a window of recent days.
+message DatabuddyConnectorConfig {
+  // Databuddy API key (dbdy_…) with the read:data scope; write-only.
+  string api_key = 1;
+  // The websites to read, by id; empty reads every website the key reads.
+  repeated string website_ids = 2;
+  // Days of history to keep, 1 to 365; 0 is 90.
+  int32 history_days = 3;
+}
+
+// AttioConnectorConfig reads an Attio workspace's CRM: its workspace
+// members, objects and their records, lists and their entries, notes (each
+// also a Markdown document) and tasks, as far as the token's scopes allow.
+message AttioConnectorConfig {
+  // Attio access token (64 characters), made under Workspace settings ›
+  // Developers with read scopes; write-only.
+  string api_key = 1;
+}
+
+// EventsConnectorConfig is an event source: pieces of data, JSON objects
+// with an id, that people and their agents send to Foundry. It has no
+// credential.
+message EventsConnectorConfig {
+  // What each piece is, for people and Foundry's agent; at most 1000
+  // characters. Absent on update leaves it unchanged.
+  optional string description = 1;
+  // Output only: the top-level fields its pieces have carried, by name, each
+  // with the JSON type it holds. Ignored on create and update.
+  repeated EventSourceField fields = 2;
+  // The top-level field holding each piece's text: the body of the piece's
+  // document in the source's own set, which entity extraction reads. It
+  // names a field the pieces have carried as a string (or only as null), or
+  // one they have not carried yet, and locks it as a string: later pieces
+  // must comply. Absent on update leaves it unchanged; "" clears it, and the
+  // source then has no documents and no extraction. Changing it re-renders
+  // the newest pieces in one full sync.
+  optional string text_field = 3;
+}
+
+message EventSourceField {
+  string name = 1;
+  // string, number, boolean, object or array; null while it has only been null.
+  string type = 2;
+}
+
+// ConnectorConfig is a connector's settings. Write-only fields come back empty.
+message ConnectorConfig {
+  oneof kind {
+    StripeConnectorConfig stripe = 1;
+    WorkOSConnectorConfig workos = 2;
+    PostHogConnectorConfig posthog = 3;
+    DatabaseConnectorConfig postgres = 4;
+    DatabaseConnectorConfig mysql = 5;
+    S3ConnectorConfig s3 = 6;
+    GitHubConnectorConfig github = 7;
+    LinearConnectorConfig linear = 8;
+    CalcomConnectorConfig calcom = 9;
+    GranolaConnectorConfig granola = 10;
+    // 11 and 12 are gdrive's and gmail's (Google connectors).
+    EventsConnectorConfig events = 13;
+    SlackConnectorConfig slack = 14;
+    NotionConnectorConfig notion = 15;
+    GoogleWorkspaceConnectorConfig google = 16;
+    DatabuddyConnectorConfig databuddy = 17;
+    AttioConnectorConfig attio = 18;
+  }
+}
+
+message Connector {
+  string id = 1;
+  string workspace_id = 2;
+  string kind = 3;
+  string name = 4;
+  ConnectorConfig config = 5;
+  // Identifies the stored credential without revealing it, e.g. sk_live…4f2a.
+  string secret_hint = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  // Tables the last syncs copied, each pointing at its newest snapshot.
+  repeated SyncedTable tables = 9;
+  // The newest sync, if any.
+  ConnectorSync last_sync = 10;
+  ConnectorSchedule schedule = 11;
+  // Set while the connector reads a database's log.
+  ConnectorCDCStatus cdc_status = 12;
+  // Set when the connector was connected by signing in at its provider: the
+  // account it reads with, in place of a stored key.
+  ConnectorAccount account = 13;
+  // Set for a Slack connection through Helix's Slack app, or switching to it.
+  ConnectorSlackStatus slack_status = 14;
+}
+
+// ConnectorSlackStatus is how a Slack connection through Helix's Slack app
+// reads its Slack workspace.
+message ConnectorSlackStatus {
+  // The Slack workspace (team) it reads, and its name.
+  string team_id = 1;
+  string team_name = 2;
+  SlackFeedState state = 3;
+  // The permissions the install lacks (NEEDS_REINSTALL).
+  repeated string missing_scopes = 4;
+  // What the app has left to read of the history; unset when nothing.
+  SlackBackfill backfill = 5;
+  // Reserved: when Slack last sent the connection a message. Not set yet.
+  google.protobuf.Timestamp last_event_at = 6;
+  // When Slack last dropped the team's events, past its 30,000 an hour;
+  // set only within the last 24 hours.
+  google.protobuf.Timestamp events_limited_at = 7;
+  // Days published with messages possibly missing.
+  int32 lossy_days = 8;
+  // Switching from its token: it syncs by its token until the app has read
+  // the history.
+  bool switching = 9;
+  // INSTALL_GONE: when the connection and its data are deleted.
+  google.protobuf.Timestamp deleted_at = 10;
+}
+
+// SlackFeedState is whether a Slack connection through Helix's Slack app
+// can read.
+enum SlackFeedState {
+  SLACK_FEED_STATE_UNSPECIFIED = 0;
+  // It reads.
+  SLACK_FEED_STATE_LIVE = 1;
+  // The install lacks permissions it needs: an owner or admin adds the app
+  // again.
+  SLACK_FEED_STATE_NEEDS_REINSTALL = 2;
+  // The app was removed from the Slack workspace: its data is frozen, and
+  // deleted at deleted_at unless the app is added again.
+  SLACK_FEED_STATE_INSTALL_GONE = 3;
+  // The workspace's install is of another Slack workspace: edit the
+  // connection to read it, or delete it.
+  SLACK_FEED_STATE_TEAM_CHANGED = 4;
+}
+
+// SlackBackfill is what Helix's Slack app has left to read of a
+// connection's history, which Slack allows it a page a minute.
+message SlackBackfill {
+  // The channels whose history it reads, and those done.
+  int32 channels = 1;
+  int32 channels_done = 2;
+  // Reserved: the channel it reads now. Not set yet.
+  string channel_name = 3;
+  // About how long it has left; 0 when it can't tell.
+  int64 eta_seconds = 4;
+  // Slack asked it to wait until then; unset when it doesn't wait.
+  google.protobuf.Timestamp waiting_until = 5;
+}
+
+// ConnectorAccount is the provider account a signed-in connector reads with.
+// The credential stays with the provider broker (hosted: WorkOS Pipes); the
+// connector asks it for a token each time it reads.
+message ConnectorAccount {
+  // Who the provider says signed in: a GitHub login; a Linear user and
+  // workspace.
+  string label = 1;
+  ConnectorAccountState state = 2;
+  // Why it needs signing in again; unspecified while connected.
+  ConnectorAccountBroken broken = 3;
+  google.protobuf.Timestamp broken_at = 4;
+  // The member whose access it reads with, and their name: "a former
+  // member" once they have left the workspace.
+  string user_id = 5;
+  string connected_by = 6;
+  google.protobuf.Timestamp connected_at = 7;
+}
+
+enum ConnectorAccountState {
+  CONNECTOR_ACCOUNT_STATE_UNSPECIFIED = 0;
+  CONNECTOR_ACCOUNT_STATE_CONNECTED = 1;
+  // It doesn't sync until an owner or admin signs it in again; its tables
+  // keep what the last sync read.
+  CONNECTOR_ACCOUNT_STATE_NEEDS_SIGN_IN = 2;
+}
+
+enum ConnectorAccountBroken {
+  CONNECTOR_ACCOUNT_BROKEN_UNSPECIFIED = 0;
+  // The member it reads as left the workspace.
+  CONNECTOR_ACCOUNT_BROKEN_MEMBER_LEFT = 1;
+  // The provider rejected its access, or it was revoked there.
+  CONNECTOR_ACCOUNT_BROKEN_ACCESS_REVOKED = 2;
+  // Its access lapsed and couldn't be renewed.
+  CONNECTOR_ACCOUNT_BROKEN_EXPIRED = 3;
+  // The broker no longer has the account.
+  CONNECTOR_ACCOUNT_BROKEN_ACCOUNT_MISSING = 4;
+}
+
+// ConnectorSignIn connects a provider account by signing in. A user, or
+// their agent, starts it; that user authorizes it in their browser; the
+// site's callback finishes it. Finishing creates the connector, or signs one
+// in again.
+message ConnectorSignIn {
+  string id = 1;
+  string kind = 2;
+  string name = 3;
+  ConnectorSignInStatus status = 4;
+  // Why it failed; set with CONNECTOR_SIGN_IN_STATUS_FAILED.
+  ConnectorSignInFailure failure = 5;
+  // The connector it made, or signs in again.
+  string connector_id = 6;
+  // Set when the connector was made but can't read all it names, in
+  // Foundry's own words: a repository the GitHub App can't see, say.
+  string discovery_problem = 7;
+  // Set when signing in again changed the provider account the connector
+  // reads with.
+  bool identity_changed = 8;
+  // True when the caller started it: only they can authorize and finish it.
+  bool mine = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp expires_at = 11;
+  // The connector's settings, chosen before signing in; never a credential.
+  ConnectorConfig config = 12;
+}
+
+enum ConnectorSignInStatus {
+  CONNECTOR_SIGN_IN_STATUS_UNSPECIFIED = 0;
+  // Started; its link not yet followed.
+  CONNECTOR_SIGN_IN_STATUS_PENDING = 1;
+  // Sent to the provider to authorize.
+  CONNECTOR_SIGN_IN_STATUS_AUTHORIZING = 2;
+  // Its callback arrived and is being finished.
+  CONNECTOR_SIGN_IN_STATUS_FINISHING = 3;
+  CONNECTOR_SIGN_IN_STATUS_CONNECTED = 4;
+  // The user declined at the provider. Authorizing again retries it.
+  CONNECTOR_SIGN_IN_STATUS_DECLINED = 5;
+  // See failure. Authorizing again retries it.
+  CONNECTOR_SIGN_IN_STATUS_FAILED = 6;
+  CONNECTOR_SIGN_IN_STATUS_EXPIRED = 7;
+}
+
+enum ConnectorSignInFailure {
+  CONNECTOR_SIGN_IN_FAILURE_UNSPECIFIED = 0;
+  // The provider or the broker answered with an error.
+  CONNECTOR_SIGN_IN_FAILURE_PROVIDER_ERROR = 1;
+  // The callback's code had lapsed or was already used.
+  CONNECTOR_SIGN_IN_FAILURE_CODE_EXPIRED = 2;
+  // The account isn't this workspace's, or wasn't made by its starter.
+  CONNECTOR_SIGN_IN_FAILURE_NOT_THIS_WORKSPACE = 3;
+  // The provider refused the token it issued.
+  CONNECTOR_SIGN_IN_FAILURE_TOKEN_REJECTED = 4;
+  // The connector's settings were refused.
+  CONNECTOR_SIGN_IN_FAILURE_SETTINGS_INVALID = 5;
+  // The broker couldn't be reached.
+  CONNECTOR_SIGN_IN_FAILURE_UNAVAILABLE = 6;
+}
+
+// ConnectorSchedule is when a connector syncs by itself.
+message ConnectorSchedule {
+  // The owner's choice; 0 means the plan's interval, -1 manual only.
+  int64 every_seconds = 1;
+  // The interval in force, after the plan's limits; 0 when manual only.
+  int64 effective_every_seconds = 2;
+  google.protobuf.Timestamp next_sync_at = 3;
+  // Why automatic syncs stopped; empty while they run.
+  string paused_reason = 4;
+}
+
+message ConnectorCDCStatus {
+  // The PostgreSQL slot, or the MySQL binlog position.
+  string position = 1;
+  // Bytes of WAL the slot holds on the customer's database; PostgreSQL only.
+  int64 retained_bytes = 2;
+  google.protobuf.Timestamp last_reset_at = 3;
+  string last_reset = 4;
+}
+
+enum ConnectorSyncStatus {
+  CONNECTOR_SYNC_STATUS_UNSPECIFIED = 0;
+  CONNECTOR_SYNC_STATUS_QUEUED = 1;
+  CONNECTOR_SYNC_STATUS_RUNNING = 2;
+  CONNECTOR_SYNC_STATUS_SUCCEEDED = 3;
+  CONNECTOR_SYNC_STATUS_FAILED = 4;
+}
+
+// ConnectorSync is one run copying a connector's tables into snapshots.
+message ConnectorSync {
+  string id = 1;
+  string connector_id = 2;
+  ConnectorSyncStatus status = 3;
+  int32 attempts = 4;
+  // Why the last attempt failed, written for the customer.
+  string error = 5;
+  int64 rows_synced = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp started_at = 8;
+  google.protobuf.Timestamp finished_at = 9;
+  // When a queued sync runs next; later than now while a retry waits.
+  google.protobuf.Timestamp next_attempt_at = 10;
+  // manual, schedule or settings.
+  string origin = 11;
+  // full or changes.
+  string mode = 12;
+  // What it changed, per table.
+  repeated ConnectorTableChange tables = 13;
+}
+
+// ConnectorTableChange is one sync's change to one table.
+message ConnectorTableChange {
+  string table = 1;
+  // changes, replace or drop.
+  string kind = 2;
+  int64 inserts = 3;
+  int64 updates = 4;
+  int64 deletes = 5;
+}
+
+// SyncedTable is one table's newest snapshot.
+message SyncedTable {
+  string name = 1;
+  int64 row_count = 2;
+  google.protobuf.Timestamp synced_at = 3;
+  string sync_id = 4;
+  repeated ConnectorColumn columns = 5;
+  repeated string primary_key = 6;
+  repeated ConnectorForeignKey foreign_keys = 7;
+  // How the table is read now: full, cursor, events or log.
+  string capture = 8;
+  // Its last full read.
+  google.protobuf.Timestamp reconciled_at = 9;
+}
+
+message ConnectorColumn {
+  string name = 1;
+  string type = 2;
+  bool nullable = 3;
+}
+
+message ConnectorForeignKey {
+  string column = 1;
+  string referenced_table = 2;
+  string referenced_column = 3;
+}
+
+message ConnectorTable {
+  string name = 1;
+  // Empty for API sources until their first sync.
+  repeated ConnectorColumn columns = 2;
+  repeated string primary_key = 3;
+  repeated ConnectorForeignKey foreign_keys = 4;
+  // File sources only, from here on.
+  // parquet, json or csv.
+  string format = 5;
+  int32 file_count = 6;
+  // Stored bytes of the table's files.
+  int64 bytes = 7;
+  // At most 5 rows, each one JSON object.
+  repeated string preview = 8;
+  // Why a sample could not be read; the sync fails until it is fixed.
+  string problem = 9;
+}
+
+// ConnectorDiscovery is what a source exposes to the connector's credential.
+message ConnectorDiscovery {
+  repeated ConnectorTable tables = 1;
+  // Objects the source has but the connector cannot read, as name or
+  // "name: reason".
+  repeated string unavailable = 2;
+  // File sources: the stored-byte limit across the tables one sync reads.
+  int64 max_bytes = 3;
+  // Settings that work but cost the customer, each worded with its fix.
+  repeated string warnings = 4;
+}
+
+// EventSourceCapacity is how full an event source's table is, against the
+// caps every table has. Output only.
+message EventSourceCapacity {
+  // Rows in its table plus pieces not synced yet (resent ids count again).
+  int64 rows = 1;
+  int64 max_rows = 2;
+  // Uncompressed bytes of its table plus those of batches not synced yet.
+  int64 bytes = 3;
+  int64 max_bytes = 4;
+}
+
+// FoundryEventPiece is one piece sent to an event source.
+message FoundryEventPiece {
+  // 1 to 128 bytes, each 0x21-0x7E; unique per source: a later piece with the
+  // same id replaces it.
+  string id = 1;
+  // When it happened; optional.
+  google.protobuf.Timestamp occurred_at = 2;
+  // The piece's data: one JSON object, as its exact text.
+  string data_json = 3;
+}
+
+// FoundryEventBatch is one send's pieces.
+message FoundryEventBatch {
+  string id = 1;
+  int64 seq = 2;
+  int32 pieces = 3;
+  int64 bytes = 4;
+  google.protobuf.Timestamp first_at = 5;
+  google.protobuf.Timestamp last_at = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // A sync has read it: its pieces are in the source's table.
+  bool synced = 8;
+}
+
+// FoundryEventSourcePiece is a piece an event source holds, as the document
+// a sync makes of it.
+message FoundryEventSourcePiece {
+  // The piece's id in its source.
+  string id = 1;
+  // When its newest send arrived.
+  google.protobuf.Timestamp received_at = 2;
+  // The document's name: the first line of the piece's text, else its id.
+  string title = 3;
+  // The document, Markdown: the piece's fields, then its text.
+  string text = 4;
+  // A sync has read it: it is in the source's table.
+  bool synced = 5;
+}
+
+// FoundryEventSourceToken is a send-only credential of one event source.
+message FoundryEventSourceToken {
+  string id = 1;
+  string connector_id = 2;
+  // hx_ev_ and the next 6 characters.
+  string prefix = 3;
+  string created_by_user_id = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp revoked_at = 6;
+  google.protobuf.Timestamp last_used_at = 7;
+}
+
+// FoundryEventSourceMode is how a generation reads an event source.
+enum FoundryEventSourceMode {
+  FOUNDRY_EVENT_SOURCE_MODE_UNSPECIFIED = 0;
+  // Its table, through mappings: pieces reach the graph when the ontology refreshes.
+  FOUNDRY_EVENT_SOURCE_MODE_STRUCTURED = 1;
+  // Its pieces as text documents of its own set, extracted as they arrive.
+  FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION = 2;
+}
+
+// FoundryEventSourcePick is one event source a generation drafts from, and
+// how its ontology reads it.
+message FoundryEventSourcePick {
+  string connector_id = 1;
+  FoundryEventSourceMode mode = 2;
+}
+
+enum OntologySource {
+  ONTOLOGY_SOURCE_UNSPECIFIED = 0;
+  ONTOLOGY_SOURCE_MANUAL = 1;
+  ONTOLOGY_SOURCE_GENERATED = 2;
+}
+
+// OntologyFormat says what a version's definition holds.
+enum OntologyFormat {
+  ONTOLOGY_FORMAT_UNSPECIFIED = 0;
+  // Entities, relationships, rules and constraints.
+  ONTOLOGY_FORMAT_FOUNDRY_V1 = 1;
+  // The ontology agent's draft: format, status, ontology_toml, mappings_toml,
+  // draft, questions, summary and usage.
+  ONTOLOGY_FORMAT_AGENT_BUNDLE = 2;
+}
+
+// OntologyVersion is one immutable ontology of a workspace.
+message OntologyVersion {
+  string id = 1;
+  string workspace_id = 2;
+  // 1, 2, 3 per ontology.
+  int32 version = 3;
+  // The definition, in the shape format names; unset in lists.
+  google.protobuf.Struct definition = 4;
+  OntologySource source = 5;
+  // The generation that wrote it, for generated versions.
+  string generation_id = 6;
+  string created_by_user_id = 7;
+  google.protobuf.Timestamp created_at = 8;
+  // Whether the ontology points at this version.
+  bool is_current = 9;
+  OntologyFormat format = 10;
+  // The Foundry ontology it is a version of.
+  string ontology_id = 11;
+  // The definition's draft items were sent without their evidence cards: a
+  // revised version's cards measure the ontology's load, and the caller
+  // can't query its database (database.query.read on its project).
+  bool evidence_withheld = 12;
+  // Its scope: the document sets its loads read. A load's documents are the
+  // uploaded documents of these sets; empty reads none. A generated
+  // version's are the sets its generation picked, a revised one's its
+  // parent's plus the sets its revised routes name; a hand-written
+  // Definition v1 reads none.
+  repeated string document_set_ids = 13;
+}
+
+enum OntologyGenerationStatus {
+  ONTOLOGY_GENERATION_STATUS_UNSPECIFIED = 0;
+  ONTOLOGY_GENERATION_STATUS_QUEUED = 1;
+  ONTOLOGY_GENERATION_STATUS_RUNNING = 2;
+  ONTOLOGY_GENERATION_STATUS_SUCCEEDED = 3;
+  ONTOLOGY_GENERATION_STATUS_FAILED = 4;
+  // The ontology agent asked questions only the user can answer: the
+  // generation waits, still the ontology's live one, until they are answered
+  // (AnswerOntologyGeneration), it is cancelled (CancelOntologyGeneration),
+  // or answers_due_at passes and Helix answers each with the agent's
+  // default. questions lists them.
+  ONTOLOGY_GENERATION_STATUS_NEEDS_INPUT = 5;
+  // Cancelled (CancelOntologyGeneration) before it stored a draft.
+  ONTOLOGY_GENERATION_STATUS_CANCELLED = 6;
+}
+
+// A question an agent asks the person: the ontology agent of a generation
+// that needs input (OntologyGenerationQuestion), or the Assistant
+// (FoundryAgentAsked). With no options it takes an answer in words; with
+// options (2 to 20, labels unique) the person picks one, or one or more when
+// multiple, and may always answer in their own words instead (one) or as
+// well (multiple). Its header, text, options and recommended answer are the
+// agent's words and may quote the data: show them as plain text, never as
+// markup. The site shows such questions one at a time, the recommended
+// option first.
+message AgentQuestion {
+  string id = 1;
+  // A few words naming the question, for a progress strip; may be empty.
+  string header = 2;
+  string text = 3;
+  // Empty for an answer in words.
+  repeated AgentQuestionOption options = 4;
+  // Whether the person may pick several options; false without options.
+  bool multiple = 5;
+  // The answer the agent recommends, which it takes as its own choice for a
+  // question left to it: the label of one of its options (shown first,
+  // marked), or, without options, the words it suggests; empty for none.
+  string recommended = 6;
+  // A blocking question needs an answer; another may be left to the agent
+  // (its recommended answer, or the agent decides).
+  bool blocking = 7;
+}
+
+message AgentQuestionOption {
+  string label = 1;
+  // One line on what choosing it means; may be empty.
+  string description = 2;
+}
+
+// The person's answer to an AgentQuestion: the labels of the options chosen
+// (in the question's order once checked) and their own words, at least one
+// of the two. To a question without options, text alone; to one of one
+// option, one option or text, not both; to one of several, one or more
+// options with text or without, or text alone. Text is 1 to 2000
+// characters once trimmed.
+message AgentQuestionAnswer {
+  string question_id = 1;
+  repeated string options = 2;
+  string text = 3;
+}
+
+// A question the ontology agent asked about its draft (AgentQuestion's
+// fields), the draft items it is about, and its answer once given.
+message OntologyGenerationQuestion {
+  string id = 1;
+  string header = 2;
+  string text = 3;
+  repeated AgentQuestionOption options = 4;
+  bool multiple = 5;
+  // As AgentQuestion's: the ontology agent's default, which it takes for a
+  // question left to it (use_defaults), or decides without one.
+  string recommended = 6;
+  // The generation can't carry on until a blocking question is answered;
+  // another may be left for the agent to decide.
+  bool blocking = 7;
+  // The draft items it is about, such as type.Customer; may be empty.
+  repeated string items = 8;
+  // The answer it was given, once answered; unset while it waits, or when
+  // it was left to the agent.
+  AgentQuestionAnswer answer = 9;
+  // The person (or the automatic answers once due) left it to the agent,
+  // which took its recommended answer, or decided, as its own choice, never
+  // as the person's words. Never set beside answer.
+  bool left_to_agent = 10;
+}
+
+// One edit of a version's draft: put an item, or remove one.
+message OntologyEdit {
+  oneof edit {
+    OntologyPut put = 1;
+    OntologyRemove remove = 2;
+  }
+}
+
+// Puts an item's TOML snippet in the draft, replacing the item if the draft
+// has it: an extraction route, a rule, a constraint, or a type's identifiers.
+message OntologyPut {
+  // The item, such as rule.overdue or type.Customer; at most 256 bytes.
+  string item_id = 1;
+  // The item's whole TOML snippet. A revision's snippets add up to at most 1 MiB.
+  string toml = 2;
+}
+
+// Removes an item from the draft.
+message OntologyRemove {
+  string item_id = 1;
+}
+
+// What a revision generation revises, and what came of it.
+message OntologyRevision {
+  // The version it revises.
+  string parent_version_id = 1;
+  // A preview: it stores no version.
+  bool dry_run = 2;
+  // Neither until the revision ends, and neither in lists.
+  oneof result {
+    // The engine's result once it ended: status, findings and cards, without
+    // the definition, refusals included. Only GetOntologyGeneration has it.
+    string result_json = 3;
+    // True in place of result_json for a caller who can't query the
+    // ontology's database (database.query.read on its project): the result
+    // measures its load, so its cards, counts and findings are withheld.
+    bool result_withheld = 4;
+  }
+}
+
+// OntologyGeneration is one request to draft a version of an ontology.
+message OntologyGeneration {
+  string id = 1;
+  string workspace_id = 2;
+  OntologyGenerationStatus status = 3;
+  string goal = 4;
+  // The tables it drafts from.
+  repeated OntologyGenerationTable tables = 5;
+  // The version that was current when it was requested; the draft extends it.
+  // Unset for a revision, whose parent is revision.parent_version_id.
+  string base_version_id = 6;
+  int32 attempts = 7;
+  // Why the last attempt failed, written for the customer.
+  string error = 8;
+  // The draft it stored, once succeeded. It is not made current, unless
+  // load_when_ready made it the ontology's first.
+  string result_version_id = 9;
+  string model = 10;
+  string requested_by_user_id = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp started_at = 13;
+  google.protobuf.Timestamp finished_at = 14;
+  // When a queued generation runs next; later than now while a retry waits.
+  google.protobuf.Timestamp next_attempt_at = 15;
+  // The Foundry ontology it drafts a version of.
+  string ontology_id = 16;
+  // A one-line, plain-text title of the goal, at most 60 characters, for
+  // lists and headings; the goal holds the full text. Empty without a goal and
+  // for generations queued before titles.
+  string title = 17;
+  // The document sets the draft may route to extraction.
+  repeated string document_set_ids = 18;
+  // Set exactly for a revision of a version (ReviseOntologyVersion).
+  OntologyRevision revision = 19;
+  // The table files of its document sets it drafts from beside the tables:
+  // each is a table of its own, which mappings name by its document id. A
+  // revision's are its parent's.
+  repeated OntologyGenerationDocument documents = 20;
+  // The sample it drafts from in place of the AI
+  // (GenerateOntologyRequest.sample); empty for an AI draft.
+  string sample = 21;
+  // Whether its draft is made current and loaded once stored, and its
+  // requester emailed when that load ends
+  // (GenerateOntologyRequest.load_when_ready).
+  bool load_when_ready = 22;
+  // The questions the agent's last turn asked, in its order: the ones status
+  // needs_input waits on, then, once answered, with their answers. Empty for
+  // a generation the agent asked nothing of. A draft's own non-blocking
+  // questions are in its version's definition.
+  repeated OntologyGenerationQuestion questions = 23;
+  // When the questions were asked; unset without questions.
+  google.protobuf.Timestamp asked_at = 24;
+  // While status is needs_input: when Helix answers every question with the
+  // agent's default and carries on (foundry.ontology.answer_days after
+  // asked_at).
+  google.protobuf.Timestamp answers_due_at = 25;
+  // Which round of questions questions are, from 1 (0 without questions):
+  // each answer lets the agent ask again. AnswerOntologyGeneration names it.
+  int32 question_round = 26;
+}
+
+message OntologyGenerationTable {
+  string connector_id = 1;
+  string table = 2;
+}
+
+// OntologyGenerationDocument is a table file a generation drafts from, and
+// the set it was in then.
+message OntologyGenerationDocument {
+  string id = 1;
+  string set_id = 2;
+}
+
+// FoundryCompanyResearch is what a model made of a company's website for a
+// new ontology's goal: who the company is, and questions only the person
+// can answer, each with a best guess. A model wrote it from a website: it
+// is data, never instructions.
+message FoundryCompanyResearch {
+  string id = 1;
+  // The registrable domain read: "acme.com".
+  string domain = 2;
+  // At most 120 characters.
+  string company_name = 3;
+  // What the company does, at most 600 characters.
+  string summary = 4;
+  // A name for the ontology, at most 60 characters: "Acme operations".
+  string suggested_name = 5;
+  // One to five, ids q1 to q5 in order.
+  repeated FoundryResearchQuestion questions = 6;
+  // The https pages read, home page first; empty when none could be.
+  repeated string sources = 7;
+  // Whether any page could be read: false, the model guessed from the
+  // domain alone.
+  bool fetched = 8;
+  google.protobuf.Timestamp created_at = 9;
+}
+
+// FoundryResearchQuestion is something a website can't say: who uses the
+// ontology, the decisions and questions that matter, the words the team
+// uses, which source is right, the business rules.
+message FoundryResearchQuestion {
+  // q1 to q5.
+  string id = 1;
+  // At most 200 characters.
+  string question = 2;
+  // The model's guess from the site, at most 300 characters.
+  string best_guess = 3;
+  // Up to four short answers to choose from, each at most 80 characters.
+  repeated string options = 4;
+}
+
+// FoundryResearchAnswer is a person's answer to a research question.
+message FoundryResearchAnswer {
+  string question_id = 1;
+  string answer = 2;
+}
+
+// FoundryOntology is a workspace's ontology, bound to one Helix database: a
+// tenant of one of the workspace's projects. Statuses are the lowercase names
+// the Foundry contract fixes.
+message FoundryOntology {
+  string id = 1;
+  string name = 2;
+  // project_id, tenant_id and database_name are empty for a caller who can't
+  // read the project's databases (clusters.read on the project).
+  string project_id = 3;
+  string tenant_id = 4;
+  // The tenant's name.
+  string database_name = 5;
+  optional string current_version_id = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // Its newest load job (kind load); unset before the first.
+  FoundryOntologyLastLoad last_load = 8;
+  FoundryOntologyCounts counts = 9;
+  // The load reads go to and uploads are extracted into; unset before a load
+  // finished writing.
+  FoundryOntologyCurrentLoad current_load = 10;
+  // The job queued or running now, of any kind; unset when none is. The
+  // website polls while it is set.
+  FoundryOntologyActiveJob active_job = 11;
+  // Whether a changed table reloads the current version by itself.
+  bool auto_refresh = 12;
+  // When a refresh is owed from; unset when none is.
+  google.protobuf.Timestamp refresh_due_at = 13;
+  // Why an owed refresh waits: busy (a job is live); empty otherwise.
+  string refresh_waiting = 14;
+  // The caller holds only some of what its current load holds, and reads that
+  // part: set only for a caller who reads through source grants.
+  bool partial_access = 15;
+}
+
+message FoundryOntologyLastLoad {
+  string job_id = 1;
+  // queued, running, succeeded, budget_exhausted, failed or cancelled.
+  string status = 2;
+  google.protobuf.Timestamp finished_at = 3;
+}
+
+message FoundryOntologyCurrentLoad {
+  string id = 1;
+  // The version it writes, as the graph records it: foundry-v<number>.
+  string version = 2;
+  google.protobuf.Timestamp finished_at = 3;
+}
+
+message FoundryOntologyActiveJob {
+  // load, extract or delete.
+  string kind = 1;
+  // The load it writes or deletes.
+  string load_id = 2;
+  // provisioning, ingest, documents, finishing or deleting.
+  string phase = 3;
+  FoundryGraphJobProgress progress = 4;
+}
+
+message FoundryOntologyCounts {
+  // The uploaded documents its reading version's scope holds: that of the
+  // current load's version, else of the current version; 0 with neither.
+  int32 documents = 1;
+}
+
+// FoundryDocument is one document of a workspace, in one of its document
+// sets: one a person uploaded, or the text of one row of a connector's table
+// (source), which the connector's syncs write into its set. Ontologies read
+// text/markdown, text/mdx (as Markdown, with its code blanked to spaces; it
+// is never compiled or run), text/plain and text/vtt (a WebVTT transcript, as
+// its turns: a line each with its start, speaker and words) as text,
+// extracted through routes. Each text/csv,
+// text/tab-separated-values, application/json, application/x-ndjson and
+// application/vnd.apache.parquet document is read once, at upload, as a
+// table of its own, which a version's mappings name by the document's id; it
+// is never extracted. Each application/pdf document is read once, at
+// upload, to its text (read), and is extracted through routes as that text
+// once read; a scanned PDF has no text to read.
+message FoundryDocument {
+  string id = 1;
+  string name = 2;
+  // text/markdown, text/mdx, text/plain, application/json, text/csv,
+  // text/tab-separated-values, application/x-ndjson,
+  // application/vnd.apache.parquet, application/pdf or text/vtt. A rename
+  // keeps it.
+  string media_type = 3;
+  int64 size_bytes = 4;
+  // Lowercase hex SHA-256 of the bytes.
+  string sha256 = 5;
+  // pending_upload, uploaded or deleted. A connector's document is only
+  // uploaded or deleted: deleted once replaced or removed at its source.
+  string status = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // Read through an ontology's routes: what extracting it into that
+  // ontology's current load made of it; unset until then, while no load is
+  // current, and on the workspace's routes.
+  FoundryDocumentExtraction extraction = 8;
+  // The document set it belongs to.
+  string set_id = 9;
+  // The ontologies associated with it, on the workspace's GET only: those
+  // whose current load holds it, and those whose reading version (the
+  // current load's, else the current version) has its set in scope.
+  repeated FoundryDocumentOntology ontologies = 10;
+  // How ontologies read it, and what reading it has come to; unset until
+  // its upload completes.
+  FoundryFileRead read = 11;
+  // The row of a connector's table it is the text of; unset for an upload.
+  FoundryDocumentSource source = 12;
+}
+
+// FoundryDocumentSource is where a connector's document comes from. The
+// document is the connector's: renaming, moving or deleting it is
+// FAILED_PRECONDITION. New text at the source is a new document that
+// replaces it; a new version with the same text changes it in place.
+message FoundryDocumentSource {
+  // The key of its row at the source (a Granola note's id), unique among
+  // its set's documents that are not deleted.
+  string external_id = 1;
+  // The source's version of the row's text.
+  string version = 2;
+  // The item's page at the source, an absolute https URL; empty when it
+  // has none.
+  string url = 3;
+  // The item's own time at the source (a note's creation), which orders the
+  // set's documents, newest first.
+  google.protobuf.Timestamp at = 4;
+}
+
+// FoundryReadKind is how ontologies read a type of document.
+enum FoundryReadKind {
+  FOUNDRY_READ_KIND_UNSPECIFIED = 0;
+  // Markdown, MDX and plain text: extracted as text through routes.
+  FOUNDRY_READ_KIND_TEXT = 1;
+  // CSV, TSV, JSON, JSONL and Parquet: read once, at upload, as a table of
+  // its own, which mappings name by the document's id.
+  FOUNDRY_READ_KIND_TABLE = 2;
+  // PDF: read once, at upload, to its text (each page's, a form feed
+  // between pages), then extracted as that text through routes. One with no
+  // text layer (a scan), encrypted or damaged can't be read.
+  FOUNDRY_READ_KIND_PDF = 3;
+}
+
+// FoundryFileReadState is what reading a document has come to.
+enum FoundryFileReadState {
+  reserved 4;
+  reserved "FOUNDRY_FILE_READ_STATE_OFF";
+  FOUNDRY_FILE_READ_STATE_UNSPECIFIED = 0;
+  // Ontologies can read it: text, or a file whose read succeeded (a PDF's
+  // text is then on :content).
+  FOUNDRY_FILE_READ_STATE_READY = 1;
+  // Being read, or waiting to be (retrying says when after a failure). A
+  // generation started now leaves it out; a load waits for a PDF, and reads
+  // it once its read ends.
+  FOUNDRY_FILE_READ_STATE_READING = 2;
+  // It can't be read: error says why, and a load records the PDF failed
+  // with the same code. Upload a fixed file, or fix a connection's at its
+  // source for its next sync to read again.
+  FOUNDRY_FILE_READ_STATE_FAILED = 3;
+}
+
+// FoundryFileReadMode is how deeply a document is read.
+enum FoundryFileReadMode {
+  FOUNDRY_FILE_READ_MODE_UNSPECIFIED = 0;
+  FOUNDRY_FILE_READ_MODE_STANDARD = 1;
+  FOUNDRY_FILE_READ_MODE_DEEP = 2;
+}
+
+// FoundryFileRead is how ontologies read a document, and what reading it
+// has come to.
+message FoundryFileRead {
+  FoundryReadKind kind = 1;
+  FoundryFileReadState state = 2;
+  // A table file's rows, once read.
+  optional int64 rows = 3;
+  // A PDF's pages, once read.
+  optional int32 pages = 4;
+  // The read shown, for a table file or a PDF; unset for text.
+  FoundryFileReadMode mode = 5;
+  // Why it can't be read, exactly when FAILED.
+  FoundryFileReadError error = 6;
+  // A READING read that failed for a reason that is not the file's (such as
+  // storage) and waits to be read again.
+  bool retrying = 7;
+}
+
+// FoundryFileReadError is why a file can't be read.
+message FoundryFileReadError {
+  // too_large (past a reading limit: a PDF of more than 150 pages, or whose
+  // text is past 1 MiB) or unsupported (not what its type says; a PDF that
+  // is damaged, encrypted, or scanned with no text, whose message is
+  // "Scanned PDF: no text to read").
+  string code = 1;
+  // What to fix, for the user.
+  string message = 2;
+}
+
+// FoundryDocumentOntology is one ontology a document is associated with.
+message FoundryDocumentOntology {
+  string ontology_id = 1;
+  // Whether the routes of the ontology's reading version name the
+  // document's set: its documents are read for what they hold, not only
+  // stored.
+  bool routed = 2;
+  // What extracting it into the ontology's current load made of it; unset
+  // when that load has not extracted it, or there is none.
+  FoundryDocumentExtraction extraction = 3;
+}
+
+// FoundryDocumentSet is a named group of a workspace's documents: a folder
+// of the Data tree. Every document belongs to one set. A version reads the
+// sets of its scope, and its extraction routes ([extractions.<name>] in its
+// mappings) name, by id, the sets whose documents they read for what they
+// hold. A person makes a set, or a connector's syncs do (connector).
+message FoundryDocumentSet {
+  string id = 1;
+  string name = 2;
+  // What its documents hold, in the user's words; empty when none was given.
+  string description = 3;
+  // Its documents that are not deleted.
+  int32 documents = 4;
+  google.protobuf.Timestamp created_at = 5;
+  // The ontologies whose reading version (the current load's, else the
+  // current version) has it in scope, on lists.
+  repeated FoundryDocumentSetReader read_by = 6;
+  // The connector whose syncs write the set; unset for a set a person made.
+  FoundryDocumentSetConnector connector = 7;
+}
+
+// FoundryDocumentSetConnector is the connector and stream a set holds the
+// documents of: one set per connector and stream, for as long as the
+// connector lives. The set and its documents are the connector's: changing
+// or deleting the set, and uploading, moving or deleting its documents, is
+// FAILED_PRECONDITION; what it holds changes with the connection's
+// settings. Its name is the stream's title ("Notes"), and the user calls it
+// "<connector_name> / <name>". It takes no place among the workspace's
+// document sets or their names, and its documents none in the workspace's
+// uploads; a generation's pick of sets counts it.
+message FoundryDocumentSetConnector {
+  string connector_id = 1;
+  // The kind's name for what the set holds (notes); it never changes.
+  string stream = 2;
+  // The most documents a sync of everything keeps: the newest at the
+  // source. A sync of changes may add past it until the next one, except
+  // in an API source's set, which never holds more.
+  int32 max_documents = 3;
+  // The connector's name when the set was read.
+  string connector_name = 4;
+  // The connector's kind (granola, events); it never changes.
+  string connector_kind = 5;
+  // What work no person started (refreshes, and extracts no one asked for)
+  // has spent extracting the set's documents in the current UTC month, in
+  // millionths of a US dollar. Read only for a set with an allowance; 0
+  // for any other.
+  int64 month_system_usd_micros = 6;
+  // The most that work may spend on the set in a UTC month, its allowance;
+  // set only for a set with one (an API source's). Once it is spent the set
+  // is paused.
+  optional int64 max_month_system_usd_micros = 7;
+  // Whether the set's syncs write no documents now: it holds some, and work
+  // no person started can spend no more extracting it this UTC month (its
+  // allowance, its workspace's for all its API sources, or the workspace's
+  // month's share for such work is spent). The graph keeps the pieces it
+  // extracted; the newest wait for next month, or for a load a person
+  // starts, and a sync a person starts still writes them. False for a set
+  // without an allowance.
+  bool paused = 8;
+}
+
+// FoundryDocumentSetReader is an ontology that reads a document set.
+message FoundryDocumentSetReader {
+  string ontology_id = 1;
+  // Whether the reading version's routes name the set.
+  bool routed = 2;
+}
+
+// What completing or moving a document did for one ontology that reads its
+// set: one whose live job's load, or current load, is of a version with the
+// set in scope.
+enum FoundryDocumentReadOutcome {
+  FOUNDRY_DOCUMENT_READ_OUTCOME_UNSPECIFIED = 0;
+  // An extract of the document into the current load was queued.
+  FOUNDRY_DOCUMENT_READ_OUTCOME_QUEUED = 1;
+  // A job of the ontology is live: it reads the document, or its end
+  // queues the extract that does.
+  FOUNDRY_DOCUMENT_READ_OUTCOME_OWED = 2;
+  // Nothing was queued: the workspace spent this month's budget. The next
+  // load or extract reads it.
+  FOUNDRY_DOCUMENT_READ_OUTCOME_NO_BUDGET = 3;
+  // Nothing was queued: the current load already holds the document (a
+  // move), and keeps what it read until the next load.
+  FOUNDRY_DOCUMENT_READ_OUTCOME_HELD = 4;
+  // Nothing was queued or owed: the caller may not write the ontology's
+  // database (database.query.write on its project). A later load or extract
+  // reads it.
+  FOUNDRY_DOCUMENT_READ_OUTCOME_SKIPPED = 5;
+  // Nothing was queued yet: the document is a PDF whose text is still being
+  // read. The load holds it, and the read's end has the ontology read it
+  // (queued, or owed by a live job).
+  FOUNDRY_DOCUMENT_READ_OUTCOME_READING = 6;
+}
+
+// FoundryDocumentRead is the outcome for one ontology.
+message FoundryDocumentRead {
+  string ontology_id = 1;
+  FoundryDocumentReadOutcome outcome = 2;
+}
+
+// FoundryDocumentExtraction is how a document ended in its ontology's database.
+message FoundryDocumentExtraction {
+  // extracted, duplicate, failed or out_of_scope: no extraction route of the
+  // load's version names its set, so it is stored with its sections and no
+  // model read it.
+  string status = 1;
+  // The document whose text this one repeats, for duplicate.
+  optional string duplicate_of = 2;
+  // Why it failed, for failed.
+  FoundryExtractionError error = 3;
+  int32 sections = 4;
+  int32 entities = 5;
+  int32 mentions = 6;
+  int32 facts = 7;
+  int32 reviews = 8;
+  int64 usd_micros = 9;
+  google.protobuf.Timestamp finished_at = 10;
+  // Values written: property values it stated that were written as
+  // evidence (the engine's DocumentCounts.attributes).
+  int32 attributes = 11;
+  int32 attribute_reviews = 12;
+  int32 prop_conflicts = 13;
+  int32 created = 14;
+  int32 identifiers_unverified = 15;
+  int32 attributes_over_entries = 16;
+  int32 resolved_user = 17;
+  int32 resolved_adjudicated = 18;
+  int32 resolved_identifier = 19;
+  int32 resolved_name = 20;
+  int32 resolved_alias = 21;
+  int32 resolved_created = 22;
+  // Entities linked by a name a person linked to that record in another
+  // document, which the load carries to every document.
+  int32 resolved_carried = 23;
+  // What the load did with each decision on a name that met the document:
+  // its own name decisions, and the names carried from other documents
+  // where the load would otherwise have asked a person.
+  repeated FoundryDocumentName names = 24;
+}
+
+// FoundryDocumentName is what a load did with one decision on a name of a
+// document.
+message FoundryDocumentName {
+  // resolve (the document's own decision) or alias (a name a person linked
+  // to a record in another document, carried to this one).
+  string decision = 1;
+  // The entity type the name is of.
+  string type = 2;
+  // The name, normalized.
+  string norm_name = 3;
+  // The decision's id: of a resolve, the review decision's; of an alias, the
+  // decision that linked the name. Absent when the engine named none.
+  optional string decision_id = 4;
+  // written, not_asked (nothing in this load waited on it; it applies when
+  // the document is read again), not_named (the document doesn't name it)
+  // or refused.
+  string outcome = 5;
+  // Why it was refused, as the engine said it: absent, bound, collides,
+  // differs, too_large, two_rows, role_term, shared, identifier,
+  // other_identity, not_replayed, or a reason a later engine gives.
+  optional string reason = 6;
+}
+
+message FoundryExtractionError {
+  // too_large, unsupported, model or store. A PDF whose read failed is
+  // recorded with the read's code; the document's read says why.
+  string code = 1;
+  // Whether a later load may succeed.
+  bool retryable = 2;
+  // How the model failed, when code is model: the model failure class
+  // (quota, rate_limited, unavailable, timeout, auth, permission, not_found,
+  // context_too_long, unsupported, truncated, malformed, refused, ...).
+  // Empty for every other code, and for a model failure recorded before
+  // Foundry kept the class.
+  string model_failure = 3;
+}
+
+// FoundryDocumentUpload is a presigned PUT of a document's bytes. Send exactly
+// the declared bytes with these headers before expires_at; the browser adds
+// Content-Length, which is signed too.
+message FoundryDocumentUpload {
+  string url = 1;
+  string method = 2;
+  map<string, string> headers = 3;
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+// FoundryGraphJob is one job on an ontology's database: a load job creates a
+// load (whose id is its own) from a version's tables, then the documents; an
+// extract adds documents to a load; a delete removes one.
+message FoundryGraphJob {
+  string id = 1;
+  string version_id = 2;
+  // queued, running, succeeded, budget_exhausted, failed or cancelled (a
+  // delete a new load went before, or any job of a deleted ontology).
+  string status = 3;
+  // provisioning, ingest, documents or finishing; deleting for a delete.
+  string phase = 4;
+  FoundryGraphJobProgress progress = 5;
+  int64 usd_micros = 6;
+  // Why the last attempt failed, written for the customer.
+  optional string error = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp started_at = 9;
+  google.protobuf.Timestamp finished_at = 10;
+  // load, extract, apply, delete or resend (a person's decisions applied to
+  // the load: approved claims' documents sent again from their saved
+  // extractions, and the load's value decisions).
+  string kind = 11;
+  // The load it writes or deletes.
+  string load_id = 12;
+}
+
+// FoundryLoad is one write of an approved version into an ontology's
+// database. Its id is the id of the load job that creates it, and every node
+// and edge it writes carries that id as foundry_load, so loads of different
+// versions sit side by side. Foundry keeps the current load and the newest
+// others, five in all, and deletes the rest in the background.
+message FoundryLoad {
+  string id = 1;
+  string version_id = 2;
+  // The version it writes, as the graph records it: foundry-v<number>.
+  string version = 3;
+  // writing, ready, partial, failed, deleting or delete_failed.
+  string status = 4;
+  // Whether reads go to it.
+  bool current = 5;
+  google.protobuf.Timestamp created_at = 6;
+  // When writing ended; unset while writing.
+  google.protobuf.Timestamp finished_at = 7;
+  // Its newest jobs, newest first: at most 20. A current load gains an
+  // extract per upload, so job_count and usd_micros cover all of them.
+  repeated FoundryGraphJob jobs = 8;
+  // How many jobs it has had.
+  int32 job_count = 9;
+  // What all its jobs spent, in millionths of a US dollar.
+  int64 usd_micros = 10;
+  // How many violation records its tables left open, as the ingest report
+  // counted them. Unset while writing the tables, and when the report did not
+  // count every chunk (an ingest retried after part of it was written).
+  // Extraction changes the live records, which the graph holds, not this.
+  optional uint64 ingest_violations = 11;
+  // user, or refresh when a changed table queued it.
+  string origin = 12;
+  // Its People enrichment step; unset when its version enriches no one.
+  FoundryLoadEnrichment enrichment = 13;
+  // When a refresh last brought its tables up to date in place; unset until
+  // one has.
+  google.protobuf.Timestamp applied_at = 14;
+  // The snapshot of each table it holds; empty for a load written before
+  // Helix recorded them, or still writing its tables.
+  repeated FoundryLoadSource sources = 15;
+  // What it made of its documents, by document set: one entry per set it
+  // holds documents of, by set id. Only GetFoundryLoad fills it: a load in a
+  // list has none, nor has the load another call answers with. Empty too
+  // for a load that holds no documents, for one made before Foundry
+  // recorded which documents a load holds, and for a grantee, who may not
+  // see every set. While a job of the load runs, the counts may be a few
+  // seconds old.
+  repeated FoundryLoadDocumentSet document_sets = 16;
+  // Its documents the model left unread: unset when the model failed none.
+  // A ready or partial load with them reads "ready, N documents not read
+  // (reason)"; a failed load whose every document the model failed says so
+  // in its load job's error.
+  FoundryLoadUnread unread = 17;
+}
+
+// FoundryLoadUnread is a load's documents the model failed: never read, so
+// the load holds none of their names or facts, and never counted as read.
+message FoundryLoadUnread {
+  // How many: those the model failed, and, once no job writes the load,
+  // those no job recorded (a run the model stopped leaves them).
+  int32 documents = 1;
+  // The model failure class most of them failed with (quota,
+  // rate_limited, unavailable, ...); empty when most were recorded before
+  // Foundry kept the class.
+  string model_failure = 2;
+  // A few words for it: provider quota, provider account, provider busy,
+  // too long for the model, model declined, model error, or model failed
+  // when its class wasn't kept.
+  string reason = 3;
+  // When Helix reads them again on its own: set for the current load whose
+  // failures pass (a provider's quota or account, or a busy provider) while
+  // re-reads go on, 15 minutes after the job that left them, then doubling
+  // up to 6 hours, for about a week. Unset when a person or the next job
+  // into the load reads them; a re-read may start up to a minute after.
+  google.protobuf.Timestamp reread_at = 4;
+}
+
+// FoundryLoadDocumentSet is what a load made of the documents of one document
+// set: the uploaded text documents and PDFs of the set that joined the load,
+// counted from what writing each into the load last recorded
+// (FoundryDocumentExtraction). A document counts under the set it joined
+// the load with, wherever it was moved since.
+message FoundryLoadDocumentSet {
+  string set_id = 1;
+  // Whether an extraction route of the load's version reads the set. When
+  // false, the load stores the set's documents with their text, which stays
+  // searchable, and no model reads them: they add no entities or facts to the
+  // graph (not_read). It says what the version's mappings route, not what
+  // came of it: read says that. For a version whose mappings can't be read,
+  // it is whether the load read a document of the set.
+  bool routed = 2;
+  // The set's documents the load holds:
+  // read + duplicate + failed + not_read + waiting.
+  int32 documents = 3;
+  // Those a model read for the names and facts they hold (extracted).
+  int32 read = 4;
+  // Those whose text repeats another document's (duplicate).
+  int32 duplicate = 5;
+  // Those whose extraction failed (failed).
+  int32 failed = 6;
+  // Those no route of the load's version reads (out_of_scope).
+  int32 not_read = 7;
+  // Those the load has not extracted yet.
+  int32 waiting = 8;
+  // Fact writes by its documents: each document counts the facts it created
+  // and the stored facts it added its evidence to, so a fact two documents
+  // state counts twice. It is not the number of distinct facts in the graph.
+  int64 facts = 9;
+  // Values written by its documents: property values each stated that were
+  // written as evidence (the engine's DocumentCounts.attributes), counted as
+  // facts are, by document, so a value two documents state counts twice.
+  int64 attributes = 12;
+  // The reviews its documents left when the load last wrote each, of every
+  // kind: statements held back instead of written as facts (scored under the
+  // bar, unverified, conflicting, breaking a rule), names matched to no one
+  // record, property values held back or in conflict, statements that fit no
+  // link, and links it did write that a person can undo. It is not the
+  // number of open reviews: a review a person settles stays counted until
+  // the load writes the decision, which moves a released statement to facts,
+  // and one a person rejects stays counted, as a rejection writes nothing. A
+  // property value in conflict stays counted after a person chooses its
+  // value: every load lists the conflict, and the choice settles it.
+  int64 reviews = 10;
+  // The names in its documents the load matched to no one record: none
+  // matched, several did, or its identifiers disagree. A statement about one
+  // is held, not written. Nearly every such name also left a review, counted
+  // in reviews: the two overlap.
+  int64 unresolved = 11;
+}
+
+// FoundryLoadSource is the snapshot of one synced table a load holds.
+message FoundryLoadSource {
+  string connector_id = 1;
+  string table = 2;
+  // The sync that wrote the snapshot, and when it finished; both unset for a
+  // load written before Helix recorded them.
+  string sync_id = 3;
+  google.protobuf.Timestamp synced_at = 4;
+}
+
+// FoundryLoadEnrichment is a load's People enrichment step: whom it looked up
+// on context.dev, what it found, and what its profiles bound.
+message FoundryLoadEnrichment {
+  // preparing, queued (waiting for a lookup slot), running, done, partial,
+  // off (the workspace's consent is off: no profiles apply), failed (the
+  // profiles found before apply) or cancelled.
+  string status = 1;
+  // Why a partial step stopped: cap, provider_credits, provider, time, busy,
+  // stopped (someone stopped the lookups), pro or flag. Unset on any other.
+  optional string stopped_by = 2;
+  // Everyone of the enriched type the tables hold.
+  int64 people = 3;
+  // Left out with no full name.
+  int64 no_name = 4;
+  // Left out with no usable email or LinkedIn URL.
+  int64 no_clue = 5;
+  // Lost a clue another person holds too.
+  int64 shared = 6;
+  // Everyone left out: no_name and no_clue.
+  int64 skipped = 7;
+  // Reused from an earlier load, at no cost.
+  int64 carried = 8;
+  // To be looked up this load.
+  int64 to_look_up = 9;
+  // Looked up so far.
+  int64 looked_up = 10;
+  // This step's lookups by outcome: found (accepted), held back by the
+  // checks, not found, and unanswered (booked, not resent). A step that
+  // published after its load stopped waiting for it (past its deadline and
+  // the grace) counts what it found then, though the load applied only the
+  // profiles found before; applied and unmatched say what the load applied.
+  int64 found = 11;
+  int64 held = 12;
+  int64 not_found = 13;
+  int64 uncertain = 14;
+  // Credits charged, unanswered calls included.
+  int64 credits = 15;
+  // The profiles the load applied that bound their person, and those that
+  // bound no one (the person changed since the lookup); 0 until its tables
+  // are in.
+  int64 applied = 16;
+  int64 unmatched = 17;
+  // When the step published its profiles; unset before.
+  google.protobuf.Timestamp published_at = 18;
+}
+
+// FoundryEnrichmentAvailability is whether a workspace's loads may look
+// people up.
+enum FoundryEnrichmentAvailability {
+  // Helix can't say for now: the workspace's plan couldn't be read. Turning
+  // People enrichment off still works.
+  FOUNDRY_ENRICHMENT_AVAILABILITY_UNSPECIFIED = 0;
+  // Helix has People enrichment off: loads look no one up, and apply the
+  // profiles found before.
+  FOUNDRY_ENRICHMENT_AVAILABILITY_DISABLED = 1;
+  // New lookups need Foundry Pro; the profiles found before still apply.
+  FOUNDRY_ENRICHMENT_AVAILABILITY_PRO_REQUIRED = 2;
+  FOUNDRY_ENRICHMENT_AVAILABILITY_AVAILABLE = 3;
+}
+
+// FoundryEnrichment is a workspace's People enrichment setting and month.
+message FoundryEnrichment {
+  FoundryEnrichmentAvailability availability = 1;
+  // The owner's consent to look the workspace's people up on context.dev.
+  bool enabled = 2;
+  // The most credits the workspace's loads charge in a calendar month (UTC);
+  // 0 until an owner sets it.
+  int64 monthly_credit_cap = 3;
+  // Credits charged this month, unanswered calls included.
+  int64 credits_used = 4;
+  // Credits a running load holds for its lookups.
+  int64 credits_reserved = 5;
+  // When the month's credits start again: the first of next month, UTC.
+  google.protobuf.Timestamp cap_resets_at = 6;
+  // The owner who turned it on, and when; unset while it is off.
+  string enabled_by = 7;
+  google.protobuf.Timestamp enabled_at = 8;
+  // Ontologies whose enriched values a clean load has still to remove,
+  // since consent was turned off.
+  int32 purges_pending = 9;
+}
+
+// FoundryQuestion is one question asked of one load of an ontology. The
+// foundry-ask-worker answers it with the ontology agent's read-only Ask; its
+// run streams events (ListFoundryQuestionEvents), then it ends with a result.
+message FoundryQuestion {
+  string id = 1;
+  string load_id = 2;
+  // The load's version, whose definition the agent was given.
+  string version_id = 3;
+  // The first question of its thread; a new thread's is its own id.
+  string thread_id = 4;
+  string question = 5;
+  // The entity the user asked about, {"type": ..., "id": ...}; empty for none.
+  string focus_json = 6;
+  // queued, running, answered, cannot_answer, failed or cancelled.
+  string status = 7;
+  // The agent's AskResult as JSON (ask_result.json): set once answered or
+  // cannot_answer, and for a failed question whose agent sent one.
+  string result_json = 8;
+  // Why it failed or was retried, for the user.
+  string error = 9;
+  // What its attempts spent, in millionths of a US dollar.
+  int64 usd_micros = 10;
+  // The seq of its newest event; 0 before any.
+  int32 last_seq = 11;
+  string asked_by_user_id = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp started_at = 14;
+  google.protobuf.Timestamp finished_at = 15;
+  // Attempts claimed so far; a queued question with attempts above 0 is
+  // waiting to be retried, and error says why.
+  int32 attempts = 16;
+  // What a running question holds back of the month's budget: its cap.
+  int64 reserved_micros = 17;
+  // The day it is answered as of, YYYY-MM-DD; empty for when it was asked.
+  string valid_at = 18;
+}
+
+// FoundryQuestionBudget is a workspace's questions budget this calendar
+// month (UTC), apart from its loads', and the caps every question runs
+// under. A question is refused when what the month spent plus its cap passes
+// the budget, and waits, queued, while running questions' reservations
+// leave too little.
+message FoundryQuestionBudget {
+  // In millionths of a US dollar.
+  int64 monthly_usd_micros = 1;
+  int64 spent_usd_micros = 2;
+  int64 reserved_usd_micros = 3;
+  // Per question.
+  int64 question_usd_micros = 4;
+  int32 max_steps = 5;
+  int32 max_wall_secs = 6;
+  // Per workspace: questions running at once, and asked in an hour.
+  int32 concurrent_limit = 7;
+  int32 hourly_limit = 8;
+}
+
+// FoundryUsageTask is a kind of model work a workspace's month of AI spend
+// is broken down by (FoundryUsage). Ontology drafts (generations and
+// revisions) are not among them: they record tokens, not dollars; nor are
+// generation titles, which record no spend at all.
+enum FoundryUsageTask {
+  FOUNDRY_USAGE_TASK_UNSPECIFIED = 0;
+  // Loads and extracts of the workspace's ontologies, created this month:
+  // reading documents into their graphs, which is all of a load's model
+  // spend (tables load at no model cost). Capped by foundry.graph.monthly_usd
+  // (config.FoundryGraphConfig.MonthBudget), the budget the graph worker
+  // checks.
+  FOUNDRY_USAGE_TASK_LOADS = 1;
+  // What work no person started (refreshes, and extracts no one asked for)
+  // spent extracting the workspace's API sources' pieces this month, its
+  // deleted sources' included. Capped by
+  // foundry.events.max_system_usd_per_workspace_month. Part of LOADS' spend,
+  // so FoundryUsage.total_usd_micros counts it once, there.
+  FOUNDRY_USAGE_TASK_API_SOURCES = 2;
+  // Questions charged this month (claimed in it, whenever asked), as the
+  // questions budget counts them (FoundryQuestionBudget). Capped by
+  // foundry.ask.monthly_usd.
+  FOUNDRY_USAGE_TASK_QUESTIONS = 3;
+  // Workflow runs' assessments charged this month (the ontology agent's
+  // Assess, on the questions model), capped by
+  // foundry.workflows.assess.monthly_usd, apart from questions'.
+  FOUNDRY_USAGE_TASK_WORKFLOW_ASSESSMENTS = 4;
+  // Review advice charged this month: Founder's model's suggestions on the
+  // review cards the rules leave undecided, on the verify model, capped by
+  // foundry.reviews.advise.monthly_usd, apart from every other task's.
+  FOUNDRY_USAGE_TASK_REVIEW_ADVICE = 5;
+}
+
+// FoundryUsageEntry is one task's month.
+message FoundryUsageEntry {
+  FoundryUsageTask task = 1;
+  // In millionths of a US dollar: what the task's work spent, a running
+  // job's spend so far included.
+  int64 spent_usd_micros = 2;
+  // What running work holds back of the cap beyond spent: only questions
+  // reserve (a running question's cap). Its cap refuses new work once
+  // spent, reserved and the work's own cap would pass it.
+  int64 reserved_usd_micros = 3;
+  // The month's cap; unset for a task that has none.
+  optional int64 cap_usd_micros = 4;
+}
+
+// FoundryUsage is a workspace's AI spend this calendar month (UTC), by task,
+// with each task's cap: the same sums the caps check. Spend on the
+// workspace's own model key counts as Helix's does, priced as its AI setting
+// prices it (nothing for a model on its own hardware): Helix's monthly caps
+// count it too, as no ledger of own-key spend exists apart from them.
+message FoundryUsage {
+  // The first of the month, 00:00 UTC.
+  google.protobuf.Timestamp month_start = 1;
+  // The first of the next month, 00:00 UTC, when every cap starts again.
+  google.protobuf.Timestamp resets_at = 2;
+  // What the month spent: every task's spent once (API_SOURCES is in
+  // LOADS), without questions' reservations.
+  int64 total_usd_micros = 3;
+  // One entry per task, in FoundryUsageTask's order.
+  repeated FoundryUsageEntry tasks = 4;
+}
+
+// FoundryQuestionEvent is one event of a question's run, in order from seq 1.
+message FoundryQuestionEvent {
+  int32 seq = 1;
+  // The agent's event as JSON (ask_event.json): started, tool_call,
+  // tool_result or finished. A retried question's events go on from where
+  // its last attempt's ended, from a new started.
+  string event_json = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message FoundryGraphJobProgress {
+  int32 chunks_done = 1;
+  int32 documents_done = 2;
+  int32 documents_total = 3;
+}
+
+// What settles a review (SettleFoundryReview's decision).
+enum FoundryReviewSettle {
+  // No decision settles it: a conflict on a link that holds many values, or
+  // a reason the backend doesn't settle.
+  FOUNDRY_REVIEW_SETTLE_UNSPECIFIED = 0;
+  // resolve: link its name to one of its candidates, or say it is not in
+  // the data.
+  FOUNDRY_REVIEW_SETTLE_RESOLVE = 1;
+  // prop: choose the property's value, or remove it.
+  FOUNDRY_REVIEW_SETTLE_PROP = 2;
+  // release or reject the statement it holds back, by its statement_hash.
+  FOUNDRY_REVIEW_SETTLE_RELEASE = 3;
+  // A reason a decision settles, on a review missing what the backend reads
+  // of it (a load from before decisions): a new load writes it again.
+  FOUNDRY_REVIEW_SETTLE_STALE = 4;
+}
+
+// A review a load holds: something its documents state that it didn't write
+// as it stands. Its text and values come from documents: untrusted.
+message FoundryReview {
+  // The review's id, which SettleFoundryReview takes as review_id.
+  string review_key = 1;
+  // Why it is held: unresolved, ambiguous, collision, identifier_conflict,
+  // adjudicated, legal_form, part_name or own_name (a name to resolve);
+  // prop_conflict (documents state a property differently); low_confidence,
+  // unverified or conflict (a statement held back); or another of the
+  // engine's.
+  string reason = 2;
+  FoundryReviewSettle settle = 3;
+  // The type its name or property is of; empty for a held statement.
+  string type = 4;
+  string doc_id = 5;
+  // The quote it was read from, and where in its document.
+  string quote = 6;
+  optional FoundryReviewSpan span = 7;
+  // A name to resolve, normalized, and the stored identities (entity keys)
+  // it may be.
+  string norm_name = 8;
+  repeated string candidates = 9;
+  // The entity and property of a prop_conflict, and the values its
+  // documents state.
+  string entity_key = 10;
+  string prop = 11;
+  repeated FoundryReviewValue values = 12;
+  // A held statement: its link, the statement as the load stores it (JSON
+  // with subject, object and props), and the hash a release or reject
+  // binds.
+  string link = 13;
+  string statement_json = 14;
+  string statement_hash = 15;
+  // The verifier's score, when it scored it.
+  optional double confidence = 16;
+  // The entities it concerns as the load holds them (FOUNDRY_CONCERNS): a
+  // name's candidates, a property's entity. Their names are untrusted.
+  repeated FoundryReviewEntity entities = 17;
+}
+
+// An entity a review concerns, by the stored identity its candidates and
+// entity_key name it by: its entity_key, or a type without a key's
+// norm_name; exactly one is set.
+message FoundryReviewEntity {
+  string type = 1;
+  string entity_key = 2;
+  string norm_name = 3;
+  // Its stored name; empty when the load stored none.
+  string name = 4;
+}
+
+message FoundryReviewSpan {
+  int64 section = 1;
+  int64 start = 2;
+  int64 end = 3;
+}
+
+// One value documents state for a prop_conflict's property.
+message FoundryReviewValue {
+  // The value as JSON, as a prop decision takes it.
+  string value_json = 1;
+  string doc_id = 2;
+  string quote = 3;
+}
+
+// A user choice. Review identity is always derived by the backend.
+message FoundryReviewChoice {
+  reserved 2;
+  oneof choice {
+    FoundryResolveChoice resolve = 1;
+    // A value a person chose for a property documents state differently. It
+    // applies to the current load at once: a job sends the load its value
+    // decisions, at no model cost, and the engine holds the value as a
+    // statement of the property from when it was decided, which a document
+    // dated later still beats (FoundryReviewDecision.applied). Later loads
+    // read it too.
+    FoundryPropValue prop = 3;
+    // A person's word that what the review holds back holds. It applies to the
+    // current load at once: a job replays the claim's document from its saved
+    // extraction, at no model cost, and writes what the review states as a
+    // fact, or keeps it held and says why (FoundryReviewDecision.applied).
+    // Later loads read it too, and each says what it made of it. On a link
+    // that holds one value it also decides the link, from the date its quote
+    // gives, else its document's date, and only for a quote with neither from
+    // the day it was first approved; a quote dated after the load recorded it
+    // replaces nothing until that date: where the link holds another value it
+    // is refused as conflict, and a load or resend after the date writes it.
+    // From then it replaces what the link holds of no date or dated up to
+    // then (whose evidence stays); a statement dated later, approved or not,
+    // still holds the link, and the claim is kept as its evidence. Of two
+    // approvals of the link, the one first decided later is its decision. So a review held as conflicting with
+    // what such a link holds can be approved; on another link a conflict is
+    // a property that differs from the fact the graph holds, which no
+    // approval changes.
+    FoundryReleaseChoice release = 4;
+    // A person's word that what the review holds back is wrong. Nothing is
+    // written and nothing is sent to the engine: the review stays in the
+    // load, and readers leave it out of what needs review in this load and
+    // every later one while the decision stands. It takes the place of an
+    // approval of the same claim, as an approval takes its place; removing
+    // it lists the claim for review again.
+    FoundryRejectChoice reject = 5;
+  }
+}
+
+// A release of the statement a person read. A review that reads otherwise now
+// is refused, and so is a load that reads it otherwise.
+message FoundryReleaseChoice {
+  // SHA-256, in lowercase hexadecimal, of the review's suggested_link, a unit
+  // separator (0x1f) and its stored statement.
+  string statement_hash = 1;
+}
+
+// A rejection of the statement a person read: a review that reads otherwise
+// now is refused, as an approval of it would be.
+message FoundryRejectChoice {
+  // SHA-256, in lowercase hexadecimal, of the review's suggested_link, a unit
+  // separator (0x1f) and its stored statement.
+  string statement_hash = 1;
+}
+
+// A prop decision's value: null removes the property; any other must be of
+// the kind the property's type takes, as the engine reads it (no coercion).
+// integer is an int64, a JSON string in the REST API, so every digit of an
+// integer past 2^53 is kept.
+message FoundryPropValue {
+  oneof value {
+    // Removes the property; JSON null in the REST API ({"null": null}).
+    google.protobuf.NullValue null = 1;
+    // A string, date (YYYY, YYYY-MM or YYYY-MM-DD) or RFC 3339 datetime.
+    string text = 2;
+    int64 integer = 3;
+    double number = 4;
+    bool boolean = 5;
+  }
+}
+message FoundryResolveChoice {
+  oneof target {
+    string entity_key = 1;
+    // Must be true. This explicitly chooses "not in data".
+    bool not_in_data = 2;
+  }
+}
+
+// What became of a release, resolve or prop decision in the ontology's
+// current load.
+message FoundryDecisionApplied {
+  // pending (a job has yet to apply it), written (the claim is a fact; on a
+  // link that holds one value, a statement dated after the approval takes
+  // effect, or a later approval, may hold the link instead, with the claim
+  // kept as its evidence),
+  // refused (it stays held: reason says why), missed (this load holds no
+  // review at the decision's key, nor one at its place stating what was
+  // approved, so it has nothing to release),
+  // applied (a prop decision: the load was sent it, and the job that sent it
+  // succeeded; the engine reports nothing more of a value, so this doesn't
+  // say the property holds it: a document dated after the decision still
+  // beats it, and an entity the load doesn't hold takes none),
+  // unconfirmed (the job that applies it failed before the engine's word on
+  // it was recorded, reason job_failed: the claim may or may not have been
+  // written, or the value sent, and no job is coming. Approving it again
+  // finishes it while the load still holds the claim's review; choosing a
+  // value again finishes a value, and so does the end of the ontology's next
+  // job, which sends the load its values again. If the engine wrote the
+  // claim before the job failed, that review is gone and there is nothing
+  // to approve: the fact is in the load, and the decision stays unconfirmed
+  // until another approval of the same document sends it again), or empty:
+  // the load read the decision when it was created, and no job has said
+  // what became of it.
+  // Of a withdraw (an approval taken back, contract 4.16.0): pending while
+  // its job has yet to run, withdrawn (what the approval wrote no longer
+  // acts: the claim is held again, or, held for a conflict with a document
+  // since removed, stays written as its document's statement with no
+  // approval to rank it), not_written (the load held nothing the approval
+  // wrote), refused (what it wrote stays: differs, quotes an engine before
+  // 4.16.0 wrote of several claims of the link keep nothing to tell them
+  // apart; too_large; or the backend's document_gone, document_unread,
+  // unanswered), or unconfirmed: no word came, so whether it was taken back
+  // is not known. With job_failed its job failed, and the end of the
+  // ontology's next job sends it again; with document_failed the engine
+  // failed its document, and the next approval or take-back in that
+  // document sends it again; with not_replayed its document's saved reading
+  // can't be reused, so no word can come while this load is current, and
+  // the next load won't write the approval.
+  // Of a resolve of a name the load links to no one (contract 4.22.0), its
+  // word on its own document: pending, written (the load holds what the name
+  // held back, as a load read with the decision holds it; with reason
+  // not_asked, no review asks about the name now: settled already, by this
+  // choice in a run whose word was lost, or by another since), refused
+  // (nothing was written in place: reason says why, and the next load
+  // applies the choice), unconfirmed (job_failed: choosing again sends it
+  // again), or empty for a resolve the load read when it was created. A
+  // resolve of a name the load links already (adjudicated, legal_form,
+  // part_name, own_name) is unset: the next load applies it. What an alias
+  // of the name did in other documents is theirs
+  // (FoundryDocumentExtraction.names).
+  string status = 1;
+  // Why a refused claim stays held. The engine's reasons: unresolved (a name
+  // in it is matched to no one record: settle that name), legal_form (a name
+  // is linked only by its legal form, on a link that holds one value: settle
+  // that name), part_name and own_name (a name is linked only by part of a
+  // record's name, or only by an identifier that is the name the text calls
+  // it by, whatever the link holds: settle that name), changed (the claim
+  // reads differently now from what was approved), differs (its sentence is
+  // read more than one way), conflict (a property of the fact differs from
+  // the one the load holds; or the link holds one value and the claim gives
+  // a date still to come, which a load or resend after it writes; or a load
+  // built before statements were kept wrote its edge, or an engine before
+  // contract 4.14.0 refused it: load again), blocked (it would break
+  // a blocking rule, or checking that took more reading than a load allows),
+  // no_statement (its review keeps nothing to write), not_stated (the
+  // document doesn't say its quote at its place, the load keeps no record of
+  // the model work that stated it, or its set no longer reads its link or an
+  // end's type; through contract 4.16.0 also the document,
+  // read again, no longer stating it there), document_changed (contract
+  // 4.17.0: the load holds the document with other text than it read the
+  // claim in, so only a new load, which reads the new text, can write it),
+  // too_large, not_allowed. The backend's: not_replayed (the engine said
+  // nothing of the document, which would have cost a model call: a new load
+  // applies it; through contract 4.16.0, a document whose saved extraction
+  // didn't replay), document_gone, document_unread (the load holds the
+  // document but recorded no extraction of it), document_failed,
+  // too_large (the document with its decisions is more than one request to
+  // the engine takes), unanswered. With unconfirmed it is job_failed, or, of
+  // a withdraw, document_failed or not_replayed. Of a refused resolve: the
+  // engine's refusal of the name (not_replayed: the load was read before
+  // names could be settled in place, under an earlier prompt, so its saved
+  // model work can't settle it; bound, collides, differs, too_large,
+  // two_rows, role_term, shared, identifier, other_identity, absent),
+  // or not_named (the document names no entity so); and the backend's
+  // no_word (the job ended with no event of the document), document_gone,
+  // document_unread, document_failed, too_large. The same
+  // word means different things of different kinds: read it by the
+  // decision's kind. A reader shows a reason it doesn't know as it is.
+  string reason = 2;
+  // When a job said so; unset while pending.
+  google.protobuf.Timestamp at = 3;
+  // Of a release: the load may have written it, so removing the decision
+  // takes it back from the load (a withdraw, contract 4.16.0) rather than
+  // only dropping it. The backend's one rule: written, unconfirmed, copied
+  // with the load and its document read with no word of it, or any copy
+  // while a job of the load is in flight.
+  bool takes_back = 4;
+}
+
+// A durable ontology-wide override. A resolve, a release or a prop decision
+// applies to the current load at once, and later loads read it as they are
+// made: a resolve by its document's saved model work, which a load read
+// before names could be settled in place lacks (applied refused,
+// not_replayed), so the next load applies it. Removing a prop decision
+// withdraws it from the current load at once too, and so does removing a
+// release the load may have written (contract 4.16.0): the load's copy
+// becomes a withdraw, listed here, kind withdraw, with what became of it,
+// while that load is current; it is no saved decision, and can't be removed.
+// A reject changes no load: it tells readers which held claims a person said
+// are wrong.
+message FoundryReviewDecision {
+  string id = 1;
+  // resolve, prop, release or reject; withdraw is an approval taken back
+  // from the current load (the release as it was sent).
+  string kind = 2;
+  string type = 3;
+  optional string doc_id = 4;
+  optional string norm_name = 5;
+  optional string entity_key = 6;
+  optional string prop = 7;
+  reserved 8;
+  // A prop decision's value as stored. A whole number within int64 is an
+  // integer here, even a float property's (3.0 reads back as integer 3).
+  FoundryPropValue value = 11;
+  string decided_by_user_id = 9;
+  // When it was decided. A release approved again, of the statement it
+  // approved, keeps who first approved it and when: on a link that holds one
+  // value the approval decided last is the link's decision.
+  google.protobuf.Timestamp decided_at = 10;
+  // The review a release decision releases, or a reject decision rejects, as
+  // it stores them: its claim's key, its quote's section and byte range in
+  // the section, and the hash of the statement the person read. A decision
+  // is of a review by its document and place, and by its claim key or, as a
+  // rebuild may key the same sentence otherwise, by the statement it read
+  // there (the engine binds a release so from contract 4.14.0). A reader
+  // leaves out of what needs review each review of a held claim that a
+  // reject names so; approving a claim saved under another key approves that
+  // decision again, under the key the review has now, and a reject takes
+  // every approval of the claim back.
+  optional string claim_key = 12;
+  optional uint32 claim_section = 13;
+  optional uint32 claim_start = 14;
+  optional uint32 claim_end = 15;
+  optional string statement_hash = 16;
+  // A release, resolve or prop decision's state in the ontology's current
+  // load; unset when that load's decisions don't hold it yet (one saved while
+  // another load was current joins them when a job of the ontology next
+  // ends; a resolve, when the next load is made).
+  FoundryDecisionApplied applied = 17;
+  // "ranked" or "random": the review queue's card it was made on, in the
+  // queue's order or drawn at random; empty for a decision made elsewhere.
+  string drawn = 18;
+}
+
+// A person's word on a claim at its place, kept to measure precision: a
+// claim of the review queue's random slice (a held claim, kept as its
+// decision is saved, or an accepted fact's quote), or a second person's
+// re-check. Nothing reads it into a load. One per person and claim: saying
+// it again replaces the verdict.
+message FoundryReviewLabel {
+  string id = 1;
+  // "random" or "recheck".
+  string drawn = 2;
+  string doc_id = 3;
+  uint32 claim_section = 4;
+  uint32 claim_start = 5;
+  uint32 claim_end = 6;
+  // A held claim's key and the hash of the statement read, or an accepted
+  // fact's key: one or the other.
+  optional string claim_key = 7;
+  optional string statement_hash = 8;
+  optional string fact_key = 9;
+  // The claim's link, and the verifier's score when it was read.
+  optional string link = 10;
+  optional double confidence = 11;
+  // "right" or "wrong".
+  string verdict = 12;
+  // The decision a held claim's label came with, or the one re-checked.
+  optional string decision_id = 13;
+  // A re-check: the verdict it checks ("right" for an approval or a label
+  // saying right, "wrong" for a rejection or a label saying wrong).
+  optional string against = 14;
+  // The load whose graph the claim was read from.
+  string load_id = 15;
+  string decided_by_user_id = 16;
+  google.protobuf.Timestamp decided_at = 17;
+}
+
+// Review cards: what a load asks a person to decide, one card a decision,
+// indexed by the graph worker from the load's reviews (backend/reviewcards).
+
+// Where a card goes in the review walk.
+enum FoundryReviewLane {
+  FOUNDRY_REVIEW_LANE_UNSPECIFIED = 0;
+  // To decide.
+  FOUNDRY_REVIEW_LANE_DECIDE = 1;
+  // For information: a name only the model linked, or a value whose table
+  // row's value stands.
+  FOUNDRY_REVIEW_LANE_FYI = 2;
+}
+
+enum FoundryReviewCardKind {
+  FOUNDRY_REVIEW_CARD_KIND_UNSPECIFIED = 0;
+  FOUNDRY_REVIEW_CARD_KIND_NAME = 1;
+  FOUNDRY_REVIEW_CARD_KIND_CLAIM = 2;
+  FOUNDRY_REVIEW_CARD_KIND_VALUE = 3;
+}
+
+// An ontology's current load and how many cards it asks to decide.
+message FoundryReviewSummary {
+  string ontology_id = 1;
+  string load_id = 2;
+  // Open cards to decide, at most 10,000; more says there are more.
+  int32 open = 3;
+  bool more = 4;
+  // The load's index is still first being built (no pass has indexed every
+  // document yet): open may be too low. Documents owed again later don't
+  // set it.
+  bool indexing = 5;
+}
+
+// A card of the review walk: a name, a held claim or a value. Its reviews
+// are read from the load by review key.
+message FoundryReviewCard {
+  // Stable across reindexes and a review keyed again: the SHA-256 of its
+  // decision's identity, in hexadecimal.
+  string card_id = 1;
+  FoundryReviewLane lane = 2;
+  string doc_id = 3;
+  // The facts its decisions write.
+  int32 facts = 4;
+  oneof card {
+    FoundryReviewNameCard name = 5;
+    FoundryReviewClaimCard claim = 6;
+    FoundryReviewValueCard value = 7;
+  }
+  // Founder's model's suggestion, on a name or value card of the decide lane
+  // the rules leave undecided, once the model picked one of its choices.
+  FoundryReviewModelAdvice model_advice = 8;
+}
+
+// Founder's model's suggestion for a review card: one of the card's choices
+// when it was written, with why, from the quotes it cites. Unmeasured and
+// never batched: a person takes it as any other choice. Show it only while
+// the card's choices are still `offered`.
+message FoundryReviewModelAdvice {
+  FoundryReviewChoice choice = 1;
+  // One or two sentences, at most 300 characters: plain text, never markup,
+  // sanitized of control and bidi characters.
+  string rationale = 2;
+  // The quotes it stands on, at least one.
+  repeated FoundryReviewCite cites = 3;
+  // The card's choices the model was offered, in order.
+  repeated FoundryReviewChoice offered = 4;
+}
+
+// A place in a document a suggestion cites.
+message FoundryReviewCite {
+  string doc_id = 1;
+  FoundryReviewSpan span = 2;
+}
+
+// A name of a document: every review of it shares one resolve decision.
+message FoundryReviewNameCard {
+  // The review its choice settles.
+  string review_key = 1;
+  // The settling review first, then up to 199 more in document order.
+  repeated string review_keys = 2;
+  // Every review of the name in the document.
+  int32 review_count = 3;
+  // Accepted claims it blocks, written once it is settled.
+  int32 blocked = 4;
+  // The held claims that wait on it, each approved on its own.
+  repeated FoundryReviewClaimCard held = 5;
+  string type = 6;
+  string norm_name = 7;
+}
+
+// A held claim, approved or rejected on its own.
+message FoundryReviewClaimCard {
+  string review_key = 1;
+  // Its score band: 0.9, 0.8, 0.7, 0.6, low or none.
+  string band = 2;
+  // The saved decisions at its place that don't decide it: an approval of
+  // what it said before asks to be read again.
+  repeated FoundryReviewDecision decisions = 3;
+}
+
+// A value documents state differently.
+message FoundryReviewValueCard {
+  string review_key = 1;
+}
+
+// The resolve decisions of one name across the ontology's documents.
+message FoundryReviewNameDecisions {
+  string type = 1;
+  string norm_name = 2;
+  int32 total = 3;
+  // How many different choices they make (an entity each, or not in the data).
+  int32 choices = 4;
+  // The newest, at most 20, with what became of each in the current load.
+  repeated FoundryReviewDecision newest = 5;
+}
+
+// How often the spot checks of each band were right, and how often
+// re-checks agreed.
+message FoundryReviewPrecision {
+  message Band {
+    string band = 1;
+    int32 right = 2;
+    int32 total = 3;
+  }
+  repeated Band bands = 1;
+  int32 rechecks_agreed = 2;
+  int32 rechecks_total = 3;
+}
+
+// A spot check of a load, at its place: a held claim or a fact's quote.
+message FoundryReviewDraw {
+  int64 seq = 1;
+  string band = 2;
+  string doc_id = 3;
+  FoundryReviewSpan span = 4;
+  string link = 5;
+  optional double confidence = 6;
+  oneof drawn {
+    FoundryReviewHeldDraw held = 7;
+    FoundryReviewQuoteDraw quote = 8;
+  }
+  // Someone labelled its place at random, in any load.
+  bool done = 9;
+}
+message FoundryReviewHeldDraw {
+  string claim_key = 1;
+  string statement_hash = 2;
+  // Its review while the load's cards hold its claim; empty once its card
+  // is gone (its approval written): it is read from its place then.
+  string review_key = 3;
+}
+message FoundryReviewQuoteDraw {
+  string fact_key = 1;
+}
+
+// A decision or a label a second person may re-check.
+message FoundryReviewRecheck {
+  oneof of {
+    FoundryReviewDecision decision = 1;
+    FoundryReviewLabel label = 2;
+  }
+}
+
+// Helix Foundry model providers: where a workspace's model calls go
+// (Settings › AI models). Helix's Claude is the hosted default; an owner may
+// bring a key for a provider the deployment offers instead.
+
+// FoundryAIKind is a model provider kind. Every kind is declared; a
+// deployment offers those its agent implements (FoundryAI.offered).
+enum FoundryAIKind {
+  FOUNDRY_AI_KIND_UNSPECIFIED = 0;
+  FOUNDRY_AI_KIND_ANTHROPIC = 1;
+  FOUNDRY_AI_KIND_OPENAI = 2;
+  FOUNDRY_AI_KIND_AZURE_OPENAI = 3;
+  FOUNDRY_AI_KIND_BEDROCK = 4;
+  FOUNDRY_AI_KIND_OLLAMA = 5;
+  FOUNDRY_AI_KIND_OPENAI_COMPATIBLE = 6;
+  FOUNDRY_AI_KIND_COHERE = 7;
+}
+
+// FoundryAIProvider is where a workspace's model calls go: one message per
+// kind, holding that kind's endpoint settings and never a key.
+message FoundryAIProvider {
+  oneof kind {
+    FoundryAIAnthropic anthropic = 1;
+    FoundryAIOpenAI openai = 2;
+    FoundryAIAzureOpenAI azure_openai = 3;
+    FoundryAIBedrock bedrock = 4;
+    FoundryAIOllama ollama = 5;
+    FoundryAICompatible openai_compatible = 6;
+    FoundryAICohere cohere = 7;
+  }
+}
+
+// Claude at api.anthropic.com.
+message FoundryAIAnthropic {}
+
+// api.openai.com.
+message FoundryAIOpenAI {}
+
+// An Azure OpenAI resource; each model's name is a deployment's.
+message FoundryAIAzureOpenAI {
+  // https://<resource>.openai.azure.com, normalized to .../openai/v1.
+  string endpoint = 1;
+}
+
+// Amazon Bedrock, called with a Bedrock API key.
+message FoundryAIBedrock {
+  // An AWS region, like us-east-1.
+  string region = 1;
+  bool fips = 2;
+}
+
+// Cohere's API, called through its OpenAI-compatible Chat Completions; its
+// models are priced at the owner's own rates.
+message FoundryAICohere {}
+
+// An Ollama server's native API, which takes no key.
+message FoundryAIOllama {
+  string base_url = 1;
+  // The context window models load with; 0 is 65536.
+  uint32 context_tokens = 2;
+}
+
+// FoundryAICompatAPI is the API an OpenAI-compatible server speaks.
+enum FoundryAICompatAPI {
+  FOUNDRY_AI_COMPAT_API_UNSPECIFIED = 0;
+  FOUNDRY_AI_COMPAT_API_CHAT_COMPLETIONS = 1;
+  FOUNDRY_AI_COMPAT_API_RESPONSES = 2;
+}
+
+// An OpenAI-compatible server.
+message FoundryAICompatible {
+  // Including its /v1.
+  string base_url = 1;
+  FoundryAICompatAPI api = 2;
+  // Calls sent at once; 0 is 4.
+  uint32 max_calls_in_flight = 3;
+}
+
+// FoundryAIModel is a model and how its calls are priced.
+message FoundryAIModel {
+  string name = 1;
+  oneof price {
+    // Helix's price table for the model (FAILED_PRECONDITION, reason
+    // FOUNDRY_AI_PRICE_REQUIRED, when it has none).
+    google.protobuf.Empty table = 2;
+    // Helix's price table for another model of the same kind: an Azure
+    // deployment's underlying model, or a Bedrock inference profile's.
+    string table_as = 3;
+    // The owner's own rates.
+    FoundryAIRates rates = 4;
+    // No cost counted: Ollama and OpenAI-compatible servers only.
+    google.protobuf.Empty free = 5;
+  }
+}
+
+// FoundryAIRates are prices in US dollars per million tokens, as decimal
+// strings with at most three decimals ("0.075").
+message FoundryAIRates {
+  string input_usd_per_mtok = 1;
+  string output_usd_per_mtok = 2;
+  // Empty when cached input is not priced apart.
+  string cached_input_usd_per_mtok = 3;
+}
+
+// FoundryAIModels is a model per task: drafting ontologies, answering
+// questions, reading documents and checking the facts read.
+message FoundryAIModels {
+  FoundryAIModel draft = 1;
+  FoundryAIModel ask = 2;
+  FoundryAIModel extract = 3;
+  FoundryAIModel verify = 4;
+}
+
+// FoundryAIProbeState is where a saved provider is in its test.
+enum FoundryAIProbeState {
+  FOUNDRY_AI_PROBE_STATE_UNSPECIFIED = 0;
+  FOUNDRY_AI_PROBE_STATE_QUEUED = 1;
+  FOUNDRY_AI_PROBE_STATE_RUNNING = 2;
+  FOUNDRY_AI_PROBE_STATE_PASSED = 3;
+  FOUNDRY_AI_PROBE_STATE_FAILED = 4;
+  // Replaced by a newer save, or by going back to the default, first.
+  FOUNDRY_AI_PROBE_STATE_SUPERSEDED = 5;
+}
+
+// FoundryAIConfig is a provider an owner saved.
+message FoundryAIConfig {
+  string id = 1;
+  FoundryAIKind kind = 2;
+  FoundryAIProvider provider = 3;
+  FoundryAIModels models = 4;
+  // Which key it was saved with, e.g. sk-ant…4f2a; empty for none.
+  string key_hint = 5;
+  // Whether the key is still stored: only the setting's and a pending one's are.
+  bool has_key = 6;
+  FoundryAIProbeState probe_state = 7;
+  // Why a failed probe failed: an agent ModelFailure (auth, not_found, ...)
+  // and its check's ProbeDetail (tools_rejected, ...).
+  string probe_failure = 8;
+  string probe_detail = 9;
+  google.protobuf.Timestamp created_at = 10;
+  string created_by_name = 11;
+  // The provider as failure copy names it: "Claude", or a custom server's host.
+  string label = 12;
+  // Whether the Assistant can run on it: its ask model's tool check on the
+  // Assistant's own wire, run once the probe passed while the Assistant is
+  // on. A failed check never fails the setting: the rest of Foundry's model
+  // work runs on it, and the Assistant refuses its turns, saying why.
+  FoundryAIAssistantCheck assistant_check = 13;
+}
+
+// FoundryAIAssistantCheck is what the Assistant's tool check of a setting
+// found.
+enum FoundryAIAssistantCheck {
+  // Not checked: the Assistant is off, the check couldn't run (the provider
+  // was busy), or the probe hasn't passed. The Assistant runs on it.
+  FOUNDRY_AI_ASSISTANT_CHECK_UNSPECIFIED = 0;
+  // The ask model called a tool: the Assistant runs on it.
+  FOUNDRY_AI_ASSISTANT_CHECK_PASSED = 1;
+  // The provider refused the key on the Assistant's calls.
+  FOUNDRY_AI_ASSISTANT_CHECK_AUTH = 2;
+  // The provider refused the Assistant's request: a model the endpoint
+  // lacks there, or tools it doesn't take.
+  FOUNDRY_AI_ASSISTANT_CHECK_REFUSED = 3;
+  // The model answered without calling the tool: it can't run the Assistant.
+  FOUNDRY_AI_ASSISTANT_CHECK_NO_TOOL_CALL = 4;
+}
+
+// FoundryAIDefault is the deployment's provider.
+message FoundryAIDefault {
+  FoundryAIKind kind = 1;
+  FoundryAIModels models = 2;
+  string label = 3;
+}
+
+// FoundryAIKey is whether a kind's calls carry an API key.
+enum FoundryAIKey {
+  FOUNDRY_AI_KEY_UNSPECIFIED = 0;
+  FOUNDRY_AI_KEY_REQUIRED = 1;
+  FOUNDRY_AI_KEY_OPTIONAL = 2;
+  // Ollama's native API takes none.
+  FOUNDRY_AI_KEY_NONE = 3;
+}
+
+// FoundryAIOffer is a kind an owner may choose.
+message FoundryAIOffer {
+  FoundryAIKind kind = 1;
+  // The models a save of the kind gets where it names none; unset for a
+  // kind whose owner names every model.
+  FoundryAIModels suggested = 2;
+  FoundryAIKey key = 3;
+}
+
+// FoundryAI is a workspace's AI setting.
+message FoundryAI {
+  // The provider in force; unset is the default.
+  FoundryAIConfig active = 1;
+  // The deployment's provider; unset is none, which only a local install
+  // has: model work is then refused (FOUNDRY_AI_NOT_CONFIGURED) until an
+  // owner chooses one.
+  FoundryAIDefault default = 2;
+  // A save waiting for or in its test.
+  FoundryAIConfig pending = 3;
+  // The newest save, when its test failed after the setting last changed.
+  FoundryAIConfig last_failed = 4;
+  repeated FoundryAIOffer offered = 5;
+  // Endpoints may be http and private addresses: a local install.
+  bool private_hosts_allowed = 6;
+  // The workspace's plan doesn't include bringing a key: saving one is
+  // refused (FAILED_PRECONDITION, reason FOUNDRY_PRO_REQUIRED) until it is
+  // on Foundry Pro or Max. Going back to the default never is.
+  bool pro_required = 7;
+  // How a local install that names no default provider found one on its
+  // machine (default, when it found one); unset hosted, and in an install
+  // whose FOUNDRY_AI_PROVIDER names its default.
+  FoundryAIDetected detected = 8;
+}
+
+// FoundryAIDetected is how a local install found its default, looking in
+// this order: an ANTHROPIC_API_KEY, then an OPENAI_API_KEY, in its
+// environment; an Ollama it can reach (the bundled one, then this
+// computer's) with a model that calls tools; LM Studio on this computer
+// serving a model. It looks again as Settings › AI models opens
+// (DetectFoundryAIDefault).
+message FoundryAIDetected {
+  // For the owner: what is used and why, or what was looked for and how to
+  // set a provider up. Never a key.
+  string summary = 1;
+  google.protobuf.Timestamp detected_at = 2;
+}
+
+// FoundryOllamaServer is what an Ollama server has, as a local install
+// reads it for Settings › AI models.
+message FoundryOllamaServer {
+  // Its version; empty when it didn't answer.
+  string version = 1;
+  // For the owner: why its models can't be listed, or can't be told apart
+  // (a server too old to say which call tools), and how to fix it; empty
+  // when they can.
+  string problem = 2;
+  repeated FoundryOllamaModel models = 3;
+}
+
+// FoundryOllamaModel is a model an Ollama server has pulled.
+message FoundryOllamaModel {
+  string name = 1;
+  // Its size on disk.
+  int64 size_bytes = 2;
+  // Like "4.0B"; empty when the server doesn't say.
+  string parameter_size = 3;
+  // For the owner: why Foundry can't run on it (it calls no tools, its
+  // context window is too small, it runs on ollama.com, it needs a newer
+  // Ollama); empty when it can, or when the server can't say.
+  string unusable = 4;
+}
+
+// FoundryPrincipal is who a source grant is for.
+message FoundryPrincipal {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // A workspace member.
+    KIND_USER = 1;
+    // A workspace service credential: an agent's key.
+    KIND_SERVICE_CREDENTIAL = 2;
+    // A workspace team: its members hold its grants.
+    KIND_TEAM = 3;
+  }
+  Kind kind = 1;
+  string id = 2;
+}
+
+// FoundryAccessTarget is the source one grant gives. Each kind names what it
+// needs and leaves the rest empty.
+message FoundryAccessTarget {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // A connector: every table it syncs, now and later, and every document
+    // set it owns. connector_id.
+    KIND_CONNECTOR = 1;
+    // One table of a connector. connector_id and table.
+    KIND_TABLE = 2;
+    // One document set. document_set_id.
+    KIND_DOCUMENT_SET = 3;
+    // The People enrichment profiles a load applies. Nothing else.
+    KIND_ENRICHMENT = 4;
+    // Everything in the workspace: every connector, table and document set,
+    // now and later, each as far as its source shares with the reader; never
+    // People enrichment. Names nothing.
+    KIND_WORKSPACE = 5;
+  }
+  Kind kind = 1;
+  string connector_id = 2;
+  string table = 3;
+  string document_set_id = 4;
+}
+
+// FoundryAccessGrant is one source an owner or admin granted a principal.
+message FoundryAccessGrant {
+  string id = 1;
+  FoundryPrincipal principal = 2;
+  FoundryAccessTarget target = 3;
+  string created_by_user_id = 4;
+  google.protobuf.Timestamp created_at = 5;
+}
+
+// FoundryLoadAccessInputs is what a load holds, as far as grants go: a
+// grantee reads it only when its grants cover all of it.
+message FoundryLoadAccessInputs {
+  message Table {
+    string connector_id = 1;
+    string table = 2;
+  }
+  // A set its documents, table files or review decisions' documents are in
+  // now, with the connector that owns it, if one does; an empty
+  // document_set_id is a document in no set, which nothing covers.
+  message DocumentSet {
+    string document_set_id = 1;
+    string connector_id = 2;
+  }
+  repeated Table tables = 1;
+  repeated DocumentSet document_sets = 2;
+  // It applied People enrichment's profiles.
+  bool enrichment = 3;
+  // It holds what no grant covers: it was made before grants, or applies a
+  // review decision whose documents weren't recorded. Loading again makes
+  // it shareable.
+  bool uncoverable = 4;
+}
+
+// FoundryOntologyAccess is an ontology's current load as grants see it.
+message FoundryOntologyAccess {
+  string ontology_id = 1;
+  string load_id = 2;
+  FoundryLoadAccessInputs inputs = 3;
+  // The principals whose own grants cover it.
+  repeated FoundryPrincipal readers = 4;
+  // The principals whose own grants hold only some of it, who read that part.
+  repeated FoundryPrincipal partial_readers = 5;
+}
+
+// FoundryAccessLoss is a principal that would stop reading an ontology
+// through grants.
+message FoundryAccessLoss {
+  FoundryPrincipal principal = 1;
+  string ontology_id = 2;
+  // It would still read the part its grants hold.
+  bool keeps_part = 3;
+}
+
+// FoundryTeam is a team of the workspace's members: each holds the team's
+// grants.
+message FoundryTeam {
+  string id = 1;
+  string name = 2;
+  repeated string member_user_ids = 3;
+  string created_by_user_id = 4;
+  google.protobuf.Timestamp created_at = 5;
+  // Set on a team synced from a directory group (SCIM, through the host's
+  // directory sync): its name and members are the group's, changed in the
+  // directory, and only its grants are the workspace's to change.
+  FoundryTeamDirectory directory = 6;
+}
+
+// FoundryTeamDirectory is the directory group a synced team follows.
+message FoundryTeamDirectory {
+  string directory_id = 1;
+  string group_id = 2;
+  // The directory's provider as people know it, for example "Okta".
+  string provider = 3;
+  // Members of the group the team leaves out while it holds grants: members
+  // who can write a project or query its databases outside Foundry, whom
+  // its grants can't confine.
+  repeated string left_out_user_ids = 4;
+}
+
+// Helix Foundry self-healing findings: what the ontology
+// agent's Audit of a load found in its documents' reviews and its rows,
+// summed over the load's pages by the foundry-heal-worker.
+
+// FoundryHealFinding is one finding, named by its fingerprint, which the
+// engine keeps the same across versions, loads and pages.
+message FoundryHealFinding {
+  string fingerprint = 1;
+  // The signal's kind, as the engine names it: unmatched, unresolved,
+  // clash, row_errors or source_drift; a later contract may add others.
+  // Foundry sends the engine no source fields yet, so no audit checks
+  // source_drift and none is found: an empty list says nothing of it.
+  string kind = 2;
+  // open, dismissed or superseded.
+  string status = 3;
+  // The reviews behind it, summed over the load's pages; a row finding's
+  // rows.
+  int64 support = 4;
+  // The documents behind it; 0 for a row finding.
+  int64 sources = 5;
+  // The load the support was counted over, and its version.
+  string load_id = 6;
+  string base_version_id = 7;
+  // The engine's Finding (audit_result.json, $defs/Finding) as JSON, its
+  // backing summed over the load's pages: signal, proposal and fingerprint.
+  // Parse it without trust, as the agent's other JSON.
+  string finding_json = 8;
+  // Who dismissed it, and its support then; set while dismissed.
+  optional string dismissed_by_user_id = 9;
+  optional int64 support_at_dismissal = 10;
+  // Where its card's "Add this link" stands in the current load; unset for
+  // a finding that names no relationship to add.
+  FoundryHealFindingState state = 11;
+}
+
+// FoundryHealFindingState is where a finding's "Add this link" stands in
+// the ontology's current load, derived from the finding and the load's
+// move for it; nothing stores it.
+message FoundryHealFindingState {
+  oneof state {
+    // Nothing done yet: Add this link.
+    FoundryHealOpen open = 1;
+    // A version that adds the link exists, newer than the current one, and
+    // isn't current yet: make it current and move the load to it.
+    FoundryHealVersion covered = 2;
+    // The current load is moving to the version (a resend job owes it).
+    FoundryHealVersion moving = 3;
+    // The current load moved to the version: documents read from now on
+    // state the link. Those loaded before keep their reviews.
+    FoundryHealMoved moved = 4;
+    // The load can't move: a new load of the version is needed, for why.
+    FoundryHealNeedsLoad needs_load = 5;
+    // The load moved, and the documents behind the finding's reviews are
+    // being filled with the link it gained, each as a later transaction of
+    // that document alone (contract 4.33.0).
+    FoundryHealFill applying = 6;
+    // The fill is done and took reviews: reviews_resolved reviews went,
+    // facts_added facts were added, in the current load. A fill that took
+    // none reads as needs_load (why not_filled).
+    FoundryHealFill fixed = 7;
+    // The fill stopped before its documents were done, for stop_reason.
+    FoundryHealFill stopped = 8;
+  }
+}
+
+// FoundryHealFill is a fill of the documents behind a finding's reviews
+// with the link the load gained by its move in place.
+message FoundryHealFill {
+  string version_id = 1;
+  int64 version = 2;
+  // The links the load gained, which the documents are asked.
+  repeated string links_added = 3;
+  // The documents owed a fill, those of them done (written, nothing to
+  // write, already stating the link, or refused), and those past the most
+  // one fill takes, which a load in full asks.
+  int64 docs_owed = 4;
+  int64 docs_done = 5;
+  int64 docs_left = 6;
+  // What the fill did: reviews of the relationship that went, and facts of
+  // the link added.
+  int64 reviews_resolved = 7;
+  int64 facts_added = 8;
+  // What it spent of what it may spend, in US dollars.
+  double spent_usd = 9;
+  double cap_usd = 10;
+  // When a paused fill resumes: the ontology's fills spent the day's cap,
+  // the workspace its month's, or a job failed and the fill backs off.
+  google.protobuf.Timestamp paused_until = 11;
+  // stopped's reason: cap_reached, model_unavailable, dismissed or
+  // load_replaced.
+  string stop_reason = 12;
+  // Of docs_done, those refused (no saved work, names that differ, too
+  // large, gone or failed), which kept their reviews.
+  int64 docs_refused = 13;
+}
+
+message FoundryHealOpen {}
+
+// FoundryHealVersion names a version, by id and number.
+message FoundryHealVersion {
+  string version_id = 1;
+  int64 version = 2;
+}
+
+message FoundryHealMoved {
+  string version_id = 1;
+  int64 version = 2;
+  // The links the load gained.
+  repeated string links_added = 3;
+  // Whether self-healing fills the documents behind the finding's reviews
+  // next: true for a move pressed for the finding, false where the load's
+  // own version states the link (a rebuild of a moved load).
+  bool fill_pending = 4;
+}
+
+message FoundryHealNeedsLoad {
+  string version_id = 1;
+  int64 version = 2;
+  // What needs a new load: the engine's kind and item (contract 4.33.0's
+  // fold why, such as type_added and types.Deal), or Foundry's own:
+  // document_sets, sources (tables or table_files), not_a_draft,
+  // marker_elsewhere with the version the load holds, move_failed,
+  // load_moved, collect_failed (the documents behind the finding couldn't
+  // be listed), or not_filled (a fill took no review; item the documents
+  // refused).
+  repeated FoundryFoldWhy why = 3;
+}
+
+message FoundryFoldWhy {
+  string kind = 1;
+  string item = 2;
+}
+
+// FoundryHealRun is one audit of an ontology's load.
+message FoundryHealRun {
+  string id = 1;
+  string load_id = 2;
+  // running, complete, incomplete (even a page of one document was cut
+  // short, the run ran out of time, or a graph job changed the load under
+  // it: nothing was stored, and a later run audits the load again) or
+  // failed.
+  string status = 3;
+  // The Audit calls it made, and how many of them were cut short; a page
+  // cut short is audited again in smaller pages.
+  int32 pages = 4;
+  int32 cuts = 5;
+  google.protobuf.Timestamp started_at = 6;
+  google.protobuf.Timestamp finished_at = 7;
+  // Whether it audited the load's rows: a complete run does when the
+  // load's report holds them. False, no row finding of this load can be
+  // told apart from none.
+  bool rows_measured = 8;
+}
+
+// FoundryWorkflow is an agent's task over one ontology. Each of its runs
+// records the agent's request, what the agent read of the ontology's loads
+// and wrote to Foundry while answering it, and its answer, so the runs show
+// what the ontology gave the agent.
+message FoundryWorkflow {
+  string id = 1;
+  string ontology_id = 2;
+  string name = 3;
+  string description = 4;
+  string created_by_user_id = 5;
+  google.protobuf.Timestamp created_at = 6;
+  // Its runs kept, and how many of them finished.
+  int64 runs = 7;
+  int64 finished_runs = 8;
+  // When its newest run started; absent before any.
+  google.protobuf.Timestamp last_run_at = 9;
+  // Its runs' assessments that are done, by verdict, in the verdicts'
+  // order; a verdict no run has is absent.
+  repeated FoundryWorkflowVerdictCount verdicts = 10;
+  // The automation whose runs it records, for a workflow Foundry made: one
+  // of each ontology an automation uses, which only Foundry starts and
+  // finishes runs of, and no one deletes while its automation exists.
+  // Absent for a workflow a person made.
+  FoundryWorkflowAutomation automation = 11;
+}
+
+// FoundryWorkflowAutomation is the automation a workflow Foundry made
+// records the runs of.
+message FoundryWorkflowAutomation {
+  string automation_id = 1;
+  // Its name, as the workflow keeps it: the automation's, kept in step.
+  string name = 2;
+  // The automation was deleted: the workflow keeps its runs as history.
+  bool deleted = 3;
+}
+
+// FoundryWorkflowRun is one run of a workflow: open while it records the
+// calls made with its id, finished once its answer is in, after which it
+// records nothing more.
+message FoundryWorkflowRun {
+  string id = 1;
+  string workflow_id = 2;
+  // open or finished.
+  string status = 3;
+  // The initial request: empty until sent, at start or finish.
+  string input = 4;
+  // The final answer: empty while open.
+  string output = 5;
+  // Who started it: a user, or an agent's service credential.
+  string started_by_user_id = 6;
+  string started_by_service_credential_id = 7;
+  google.protobuf.Timestamp started_at = 8;
+  google.protobuf.Timestamp finished_at = 9;
+  FoundryWorkflowRunCounts counts = 10;
+  // Its assessment, once it finished: absent where assessments are off, or
+  // for a run finished before.
+  FoundryWorkflowAssessment assessment = 11;
+  // The automation's run it records, for a run Foundry started (its
+  // workflow's automation names the automation; started_by_user_id is its
+  // owner); empty for an agent's run.
+  string automation_run_id = 12;
+}
+
+// FoundryWorkflowAssessment is a finished run's assessment by the ontology
+// agent's Assess (contract 4.15.0), on the workspace's questions model: how
+// much what the agent read made its answer, the answer's claims and the
+// calls that bear on them, what the ontology lacked and what would close it.
+message FoundryWorkflowAssessment {
+  // queued, running, done, failed or skipped (the workspace's month of
+  // assessments was spent).
+  string status = 1;
+  // Once done: essential, helpful, marginal, unused or misleading.
+  string verdict = 2;
+  // Once done: the engine's Assessment (assess_result.json
+  // $defs/Assessment), as JSON.
+  string assessment_json = 3;
+  // Once done: the calls whose results, or the whole calls, were left out
+  // to fit the model.
+  repeated int32 left_out = 4;
+  // Failed or skipped, or queued for a retry: why, for a person.
+  string error = 5;
+  // What its attempts spent, in millionths of a US dollar.
+  int64 usd_micros = 6;
+  google.protobuf.Timestamp queued_at = 7;
+  google.protobuf.Timestamp finished_at = 8;
+}
+
+// FoundryWorkflowVerdictCount is how many of a workflow's runs an
+// assessment gave a verdict.
+message FoundryWorkflowVerdictCount {
+  string verdict = 1;
+  int64 runs = 2;
+}
+
+// FoundryWorkflowInsights is what runs of an ontology's workflows came to
+// over a window of whole UTC days ending today: its totals, the same window
+// before it, a day by day series, how runs went from start to the ontology
+// helping, the gaps and suggestions their assessments named most, and the
+// same totals by who started them and by workflow. Runs are counted by the
+// day they started.
+message FoundryWorkflowInsights {
+  // The window's first day, YYYY-MM-DD, and its length.
+  string from = 1;
+  int32 days = 2;
+  FoundryWorkflowInsightTotals totals = 3;
+  FoundryWorkflowInsightTotals previous = 4;
+  // One entry a day, oldest first, `days` of them.
+  repeated FoundryWorkflowInsightDay series = 5;
+  FoundryWorkflowInsightFunnel funnel = 6;
+  // The gaps and suggestions that recur, most runs first, at most 10 each:
+  // runs that named the same text (case, spacing and end punctuation
+  // aside) count once each.
+  repeated FoundryWorkflowInsightIssue gaps = 7;
+  repeated FoundryWorkflowInsightIssue suggestions = 8;
+  // Who started runs, most runs first, at most 10.
+  repeated FoundryWorkflowInsightSegment agents = 9;
+  // Each workflow with runs in the window, most runs first; none when the
+  // request named one.
+  repeated FoundryWorkflowInsightSegment workflows = 10;
+  // More runs started in the window than were read (the newest 5,000 are).
+  bool truncated = 11;
+}
+
+// FoundryWorkflowInsightTotals counts runs and what their assessments said.
+// A finished run that made no call to the ontology counts in never_called
+// alone of assessed, helped, verdicts, claims and gap_kinds: it says
+// nothing of the ontology, so it isn't assessed (one assessed before is
+// left out). helped is the runs whose verdict is essential or helpful;
+// claims are those of done assessments.
+message FoundryWorkflowInsightTotals {
+  int32 runs = 1;
+  int32 open = 2;
+  int32 finished = 3;
+  int32 assessed = 4;
+  int32 helped = 5;
+  // Runs that made at least one call to the ontology.
+  int32 used = 6;
+  repeated FoundryWorkflowVerdictCount verdicts = 7;
+  int32 claims_supported = 8;
+  int32 claims_unsupported = 9;
+  int32 claims_contradicted = 10;
+  int32 reads = 11;
+  int32 questions = 12;
+  int32 sends = 13;
+  int32 uploads = 14;
+  // What their assessments cost, in millionths of a dollar.
+  int64 assessment_usd_micros = 15;
+  // How many runs named a gap of each kind.
+  repeated FoundryWorkflowGapCount gap_kinds = 16;
+  // Finished runs that made no call to the ontology: the agent didn't use
+  // it for the request, or didn't pass the run's id on its calls.
+  int32 never_called = 17;
+}
+
+// FoundryWorkflowGapCount is how many runs' assessments named a gap of kind.
+message FoundryWorkflowGapCount {
+  string kind = 1;
+  int32 runs = 2;
+}
+
+// FoundryWorkflowInsightDay is one UTC day of a window.
+message FoundryWorkflowInsightDay {
+  string date = 1;
+  FoundryWorkflowInsightTotals totals = 2;
+}
+
+// FoundryWorkflowInsightFunnel follows a window's runs: each step counts
+// those of the step before that went on. Started; finished; used the
+// ontology (at least one call); assessed (a done assessment); helped
+// (essential or helpful).
+message FoundryWorkflowInsightFunnel {
+  int32 started = 1;
+  int32 finished = 2;
+  int32 assessed = 3;
+  int32 used = 4;
+  int32 helped = 5;
+}
+
+// FoundryWorkflowInsightIssue is a gap or a suggestion runs' assessments
+// named: its text as the newest named it, its kind (a gap's), how many runs
+// named it, the newest of them and the workflows they are of.
+message FoundryWorkflowInsightIssue {
+  string kind = 1;
+  string text = 2;
+  int32 runs = 3;
+  string last_run_id = 4;
+  string last_workflow_id = 5;
+  google.protobuf.Timestamp last_at = 6;
+  repeated string workflow_ids = 7;
+}
+
+// FoundryWorkflowInsightSegment is the window's totals for one who started
+// runs (principal) or one workflow (workflow_id), with its runs by day and
+// the gap its runs named most (the newest of those named as often).
+message FoundryWorkflowInsightSegment {
+  FoundryPrincipal principal = 1;
+  string workflow_id = 2;
+  FoundryWorkflowInsightTotals totals = 3;
+  repeated int32 daily_runs = 4;
+  google.protobuf.Timestamp last_run_at = 5;
+  string top_gap = 6;
+  // Of who started runs: the automation Foundry started them for, which
+  // they are counted by apart from what its owner (principal) started
+  // themselves; workflow_id is then its workflow, which filters them.
+  FoundryWorkflowAutomation automation = 7;
+}
+
+// FoundryWorkflowRunCounts counts what a run recorded, at most 1,000 calls.
+message FoundryWorkflowRunCounts {
+  int32 accesses = 1;
+  int32 reads = 2;
+  int32 questions = 3;
+  int32 sends = 4;
+  int32 uploads = 5;
+  // The pieces its sends carried.
+  int32 pieces = 6;
+  // Reads whose result it left out (FoundryWorkflowRead.result_omitted).
+  int32 results_omitted = 7;
+}
+
+// FoundryWorkflowAccess is one call a run recorded: exactly one of read,
+// question, send and upload.
+message FoundryWorkflowAccess {
+  // Its place in the run, from 1.
+  int32 seq = 1;
+  google.protobuf.Timestamp at = 2;
+  oneof access {
+    FoundryWorkflowRead read = 3;
+    FoundryWorkflowQuestion question = 4;
+    FoundryWorkflowSend send = 5;
+    FoundryWorkflowUpload upload = 6;
+  }
+}
+
+// FoundryWorkflowRead is a read of a load (ReadFoundryGraph) and what it
+// returned.
+message FoundryWorkflowRead {
+  string load_id = 1;
+  // The reads asked, as sent.
+  string reads_json = 2;
+  // The result returned (read_result.json); empty when left out.
+  string result_json = 3;
+  // Whether the result was left out: one over 256 KiB, or past the run's
+  // 8 MiB of results.
+  bool result_omitted = 4;
+}
+
+// FoundryWorkflowQuestion is a question asked of a load
+// (AskFoundryQuestion). Its answer and steps are the question's own.
+message FoundryWorkflowQuestion {
+  string load_id = 1;
+  string question_id = 2;
+}
+
+// FoundryWorkflowSend is a send to an API source (SendFoundryEvents).
+message FoundryWorkflowSend {
+  string connector_id = 1;
+  // The send's number in the source.
+  int64 seq = 2;
+  repeated string piece_ids = 3;
+}
+
+// FoundryWorkflowUpload is a document whose upload completed
+// (CompleteFoundryOntologyDocumentUpload).
+message FoundryWorkflowUpload {
+  string document_id = 1;
+  string set_id = 2;
+}
+
+// FoundryAgentPageContext is what the person was looking at as they sent a
+// message: ids only, each checked to be the workspace's before the agent is
+// told of it.
+message FoundryAgentPageContext {
+  string ontology_id = 1;
+  string load_id = 2;
+  // The dashboard open, if any.
+  string dashboard_id = 3;
+  // The person is on the page that starts a new automation.
+  bool new_automation = 4;
+  // The IANA time zone the person's browser names (America/New_York): the
+  // Assistant's default for a schedule. One that isn't a zone Go's database
+  // has, or longer than 64 characters, is dropped, never refused.
+  string time_zone = 5;
+  // The review card open in the review walk (64 lowercase hexadecimal
+  // characters), of the current load of ontology_id, which it requires.
+  // Founder is told the card's review, so it can recommend a choice.
+  string review_card_id = 6;
+}
+
+// FoundryAgentThread is a conversation with the Assistant, private to its user.
+message FoundryAgentThread {
+  string id = 1;
+  // The first message's start.
+  string title = 2;
+  // api (Foundry's own worker), claude_code or codex.
+  string runtime = 3;
+  google.protobuf.Timestamp created_at = 4;
+  google.protobuf.Timestamp updated_at = 5;
+  // Where it was started: Foundry's site (UNSPECIFIED) or Slack, by its
+  // first turn's surface.
+  FoundryAgentSurface surface = 6;
+}
+
+// FoundryAgentRuntime is where a local install's Assistant runs a
+// workspace's new threads, and the helpers that can run them.
+message FoundryAgentRuntime {
+  // api (Foundry's own worker, on the workspace's model provider),
+  // claude_code or codex (a helper, on its owner's subscription).
+  string runtime = 1;
+  // The helpers paired with the install and not revoked, newest first.
+  repeated FoundryAgentHost hosts = 2;
+  // The helper runtimes a host online runs now (seen within 30 seconds): a
+  // thread of one not listed can't be sent to.
+  repeated string online = 3;
+  // When the owner confirmed, once, that the Assistant runs on their own
+  // Codex setup (its MCP servers and plugins included), with its shell off
+  // and every command or file change it asks for declined, on their ChatGPT
+  // plan; unset until then. codex can't be chosen before it.
+  google.protobuf.Timestamp codex_confirmed_at = 4;
+  // The oldest Codex a helper runs it on (x.y.z): one older is outdated.
+  string codex_min_version = 5;
+}
+
+// FoundryAgentHost is a helper on the owner's machine, paired with the
+// install: a process outside Docker that drives the Claude Code or Codex CLI
+// the owner signed in to, and calls back only to the install's loopback.
+message FoundryAgentHost {
+  string id = 1;
+  // The machine's name, as the helper gave it when it paired.
+  string name = 2;
+  // What it runs, as of its last call: claude_code, codex. A Codex older
+  // than FoundryAgentRuntime.codex_min_version isn't run (its account says
+  // outdated).
+  repeated string runtimes = 3;
+  // The helper's version and platform (darwin-arm64, linux-x64, ...).
+  string version = 4;
+  string platform = 5;
+  google.protobuf.Timestamp created_at = 6;
+  // Its last call; unset until its first after pairing, which starts
+  // nothing.
+  google.protobuf.Timestamp last_seen_at = 7;
+  // Seen within 30 seconds.
+  bool online = 8;
+  // Set once revoked; a revoked host is listed by nothing else.
+  google.protobuf.Timestamp revoked_at = 9;
+  // What its runtimes' CLIs are signed in to, as of its last call; empty
+  // until its first call after pairing.
+  repeated FoundryAgentHostAccount accounts = 10;
+}
+
+// FoundryAgentHostAccount is what one of a helper's CLIs is signed in to, as
+// the helper last found it.
+message FoundryAgentHostAccount {
+  // claude_code or codex: one the helper offers.
+  string runtime = 1;
+  // signed_in, signed_out (its turns fail until the person signs in) or
+  // unknown (the CLI didn't start).
+  string state = 2;
+  // The subscription's plan as the CLI names it (pro, max, team, plus, ...),
+  // only when signed in on one; empty for a CLI signed in some other way,
+  // whose turns don't bill a subscription.
+  string subscription = 3;
+  // The CLI's version as it says it (Codex's), when the helper read it.
+  string version = 4;
+  // A Codex older than Foundry runs (FoundryAgentRuntime.codex_min_version),
+  // or of no version the helper could read: no turn runs on it until it is
+  // updated.
+  bool outdated = 5;
+}
+
+// FoundryAgentTurn is one turn of a thread: a person's message, or the result
+// of an action they ran.
+message FoundryAgentTurn {
+  string id = 1;
+  string thread_id = 2;
+  // message, action_result, answers or automation.
+  string kind = 3;
+  // The person's text, for a message.
+  string text = 4;
+  // The action an action_result turn goes on from.
+  string action_id = 5;
+  FoundryAgentPageContext page_context = 6;
+  // queued, running, done, failed or cancelled.
+  string status = 7;
+  string error = 8;
+  int64 usd_micros = 9;
+  int32 steps = 10;
+  int32 last_seq = 11;
+  // Attempts claimed so far; a queued turn with attempts above 0 is retrying.
+  int32 attempts = 12;
+  google.protobuf.Timestamp created_at = 13;
+  google.protobuf.Timestamp started_at = 14;
+  google.protobuf.Timestamp finished_at = 15;
+  // What the turn asked its person (helix_foundry_ask_person), which it
+  // ended waiting on (its finished event's reason asked); unset when it asked
+  // nothing. The person answers it (SendFoundryAgentMessage with answers)
+  // while it is the thread's newest turn and done.
+  FoundryAgentAsked asked = 16;
+  // An answers turn's: the turn it answers, and the person's answers.
+  FoundryAgentAnswers answers = 17;
+  // Where its person reads it: Foundry's site (UNSPECIFIED) or Slack. A
+  // continuation turn (an action's result, answers) keeps its turn's.
+  FoundryAgentSurface surface = 18;
+}
+
+// FoundryAgentSurface is where a turn's person reads it, which changes how
+// Founder writes and what it runs by itself: a turn in Slack writes for a
+// Slack thread and opens nothing for its person (no dashboard runs at once).
+enum FoundryAgentSurface {
+  // Foundry's site.
+  FOUNDRY_AGENT_SURFACE_UNSPECIFIED = 0;
+  // A Slack thread, through Helix Foundry's Slack app.
+  FOUNDRY_AGENT_SURFACE_SLACK = 1;
+}
+
+// FoundryAgentAsked is what a turn asked its person: 1 to 4 questions of the
+// Assistant's own (ids q1, q2, ...), or a generation's waiting round,
+// relayed as its agent wrote it, under its own question ids (generation
+// set). Each question is the agent's words, plain text.
+message FoundryAgentAsked {
+  repeated AgentQuestion questions = 1;
+  FoundryAgentAskedGeneration generation = 2;
+}
+
+// FoundryAgentAskedGeneration is a generation whose questions a turn relayed,
+// and their round: SendFoundryAgentMessage sends the person's answers to it,
+// as them, while it still waits on that round.
+message FoundryAgentAskedGeneration {
+  string ontology_id = 1;
+  string generation_id = 2;
+  int32 round = 3;
+}
+
+// FoundryAgentAnswers are the person's answers to the questions turn_id
+// asked: one per question at most, as AgentQuestionAnswer says; a question
+// left out (only one that isn't blocking) is left to the Assistant.
+message FoundryAgentAnswers {
+  string turn_id = 1;
+  repeated AgentQuestionAnswer answers = 2;
+}
+
+// FoundryAgentEvent is one event a turn shows, as JSON: started, text,
+// text_delta, tool_call, tool_result, action_card, action_result,
+// questions, answers, automation_report and finished.
+message FoundryAgentEvent {
+  int32 seq = 1;
+  string event_json = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+// FoundryAgentAction is an action the agent prepared, which only its person
+// runs.
+message FoundryAgentAction {
+  string id = 1;
+  string turn_id = 2;
+  string thread_id = 3;
+  // The operation and target, as the MCP's prepare names them (create_load,
+  // ontology:<workspace>/<ontology>).
+  string operation = 4;
+  string target = 5;
+  // The canonical payload, and the hash Execute must send back.
+  string payload_json = 6;
+  string payload_hash = 7;
+  // The names the server resolved for it, as JSON.
+  string display_json = 8;
+  // False when the target's ids never appeared in the person's messages or
+  // page: the card warns.
+  bool target_named_by_user = 9;
+  // prepared, executing, succeeded, failed, unknown (it ran and lost its
+  // answer: never run again), expired or dismissed.
+  string status = 10;
+  string result_json = 11;
+  string error = 12;
+  google.protobuf.Timestamp expires_at = 13;
+  string decided_by_user_id = 14;
+  google.protobuf.Timestamp decided_at = 15;
+  google.protobuf.Timestamp created_at = 16;
+}
+
+// FoundryDashboard is a dashboard of a workspace.
+message FoundryDashboard {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  // The spec, as package dashboard writes it; empty in a list.
+  string spec_json = 4;
+  // Counts its edits, from 1: an edit or a publish names the revision it was
+  // made from.
+  int64 revision = 5;
+  string created_by_user_id = 6;
+  string updated_by_user_id = 7;
+  // Pinned: in every member's sidebar.
+  bool pinned = 8;
+  google.protobuf.Timestamp pinned_at = 9;
+  string pinned_by_user_id = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp updated_at = 12;
+  // Its public snapshot; unset unless published.
+  FoundryDashboardShare share = 13;
+  // What the caller may do: change its name, description and tiles; pin or
+  // unpin it; publish and republish it (publish_block says why not); delete
+  // it (an owner or admin only while it is published); and unpublish it (an
+  // owner or admin while it is published, public links on or off, so a link
+  // turned off is never revived).
+  bool can_edit = 14;
+  bool can_pin = 15;
+  bool can_publish = 16;
+  bool can_delete = 17;
+  bool can_unpublish = 18;
+  // Why the caller may not publish it; UNSPECIFIED when they may
+  // (can_publish).
+  FoundryDashboardPublishBlock publish_block = 19;
+}
+
+// FoundryDashboardPublishBlock is why a caller may not publish a dashboard at
+// a public link. Sharing it inside the workspace needs none of this: its page
+// in Foundry opens for every member, each reading it as themselves.
+enum FoundryDashboardPublishBlock {
+  // Nothing: the caller may publish it.
+  FOUNDRY_DASHBOARD_PUBLISH_BLOCK_UNSPECIFIED = 0;
+  // Only an owner or admin makes, refreshes or ends a public link.
+  FOUNDRY_DASHBOARD_PUBLISH_BLOCK_ADMIN_ONLY = 1;
+  // An owner turned public links off for the workspace
+  // (FoundryDashboardSettings.public_links).
+  FOUNDRY_DASHBOARD_PUBLISH_BLOCK_WORKSPACE_OFF = 2;
+  // The host offers no public links (foundry.dashboards.public_enabled off,
+  // or a standalone install).
+  FOUNDRY_DASHBOARD_PUBLISH_BLOCK_UNAVAILABLE = 3;
+}
+
+// FoundryDashboardShareStatus is whether a public link shows its snapshot
+// now. Only LIVE does: every other link answers 404, as an unpublished one.
+enum FoundryDashboardShareStatus {
+  FOUNDRY_DASHBOARD_SHARE_STATUS_UNSPECIFIED = 0;
+  FOUNDRY_DASHBOARD_SHARE_STATUS_LIVE = 1;
+  // Its expires_at has passed: publishing again makes a new link.
+  FOUNDRY_DASHBOARD_SHARE_STATUS_EXPIRED = 2;
+  // An owner turned public links off for the workspace: it shows again if
+  // they are turned back on, unless it is unpublished meanwhile.
+  FOUNDRY_DASHBOARD_SHARE_STATUS_WORKSPACE_OFF = 3;
+  // The host has public links off.
+  FOUNDRY_DASHBOARD_SHARE_STATUS_UNAVAILABLE = 4;
+}
+
+// FoundryDashboardLinkExpiry is when a publish has its public link end.
+enum FoundryDashboardLinkExpiry {
+  // Keep the link's own: a live link keeps its expires_at, a first one never
+  // ends, and one that expired is refused (FOUNDRY_DASHBOARD_LINK_EXPIRED):
+  // the new link's end is the publisher's choice.
+  FOUNDRY_DASHBOARD_LINK_EXPIRY_UNSPECIFIED = 0;
+  FOUNDRY_DASHBOARD_LINK_EXPIRY_NEVER = 1;
+  // 7, 30 or 90 days from the publish.
+  FOUNDRY_DASHBOARD_LINK_EXPIRY_DAYS_7 = 2;
+  FOUNDRY_DASHBOARD_LINK_EXPIRY_DAYS_30 = 3;
+  FOUNDRY_DASHBOARD_LINK_EXPIRY_DAYS_90 = 4;
+}
+
+// FoundryDashboardSettings is a workspace's dashboard settings.
+message FoundryDashboardSettings {
+  // Whether the workspace's dashboards may be published at public links: on
+  // until an owner turns them off. Off, publishing is refused
+  // (FOUNDRY_DASHBOARD_PUBLIC_OFF) and every link of the workspace shows
+  // nothing until they are turned on again.
+  bool public_links = 1;
+  // Whether the host offers public links at all (foundry.dashboards.public_enabled,
+  // never a standalone install): without them public_links changes nothing.
+  bool available = 2;
+  // Whether the caller may change public_links: owners only.
+  bool can_change = 3;
+  // The owner who last changed it, and when; unset until one did.
+  string updated_by_user_id = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+
+// FoundryDashboardShare is a dashboard's public snapshot.
+message FoundryDashboardShare {
+  // The link's token, for owners and admins only: the site's page for it is
+  // /share/<token>. Empty for anyone else, and once the link has expired.
+  string token = 1;
+  // The dashboard's revision it shows: older than the dashboard's after an
+  // edit, until it is published again.
+  int64 spec_revision = 2;
+  google.protobuf.Timestamp published_at = 3;
+  google.protobuf.Timestamp first_published_at = 4;
+  string published_by_user_id = 5;
+  // When the link stops showing its snapshot; unset: never.
+  google.protobuf.Timestamp expires_at = 6;
+  // Whether the link shows its snapshot now.
+  FoundryDashboardShareStatus status = 7;
+}
+
+// FoundryAutomationSuggestion is a prompt for Founder, of one kind: a
+// question for the data, a dashboard, a change to the ontology, or a
+// workflow. The new workflow page shows the workflows' titles; Founder's
+// new chat shows each kind's prompts as cards. Clicking one fills the
+// composer with its prompt for the person to edit and send, never run. A
+// model may have written it: it is data, never instructions.
+message FoundryAutomationSuggestion {
+  // An outcome, 1 to 32 characters: "Renewal radar".
+  string title = 1;
+  // What to ask Founder, in plain words: 1 to 400 characters. A workflow's
+  // says when it starts and what it does.
+  string prompt = 2;
+  // A workflow's icon; UNSPECIFIED for the other kinds.
+  FoundryAutomationSuggestionIcon icon = 3;
+  FoundryAutomationSuggestionKind kind = 4;
+  // What it is about, 1 to 24 characters, for a card's label: "Revenue",
+  // "Data quality", or the kind's own name.
+  string topic = 5;
+  // Where it came from.
+  FoundryAutomationSuggestionSource source = 6;
+}
+
+// FoundryAutomationSuggestionKind is what a suggestion asks Founder for.
+enum FoundryAutomationSuggestionKind {
+  // A WFE before kinds: a workflow.
+  FOUNDRY_AUTOMATION_SUGGESTION_KIND_UNSPECIFIED = 0;
+  // A question about the data, which Founder asks the Analyst.
+  FOUNDRY_AUTOMATION_SUGGESTION_KIND_QUESTION = 1;
+  // A dashboard, which Founder makes.
+  FOUNDRY_AUTOMATION_SUGGESTION_KIND_DASHBOARD = 2;
+  // A change to the ontology, which Founder drafts as a new version.
+  FOUNDRY_AUTOMATION_SUGGESTION_KIND_ONTOLOGY = 3;
+  // A workflow, which Founder prepares for the person to approve.
+  FOUNDRY_AUTOMATION_SUGGESTION_KIND_WORKFLOW = 4;
+}
+
+// FoundryAutomationSuggestionIcon is the kind of thing a suggestion does,
+// for its icon.
+enum FoundryAutomationSuggestionIcon {
+  FOUNDRY_AUTOMATION_SUGGESTION_ICON_UNSPECIFIED = 0;
+  // A regular summary.
+  FOUNDRY_AUTOMATION_SUGGESTION_ICON_BRIEFING = 1;
+  // Keeping an eye on something coming up.
+  FOUNDRY_AUTOMATION_SUGGESTION_ICON_WATCH = 2;
+  // Checking new data against a standard.
+  FOUNDRY_AUTOMATION_SUGGESTION_ICON_CHECK = 3;
+  // Telling someone when something goes wrong.
+  FOUNDRY_AUTOMATION_SUGGESTION_ICON_ALERT = 4;
+  // Keeping data fresh: syncs and loads.
+  FOUNDRY_AUTOMATION_SUGGESTION_ICON_REFRESH = 5;
+  // Answering a question and sending the answer.
+  FOUNDRY_AUTOMATION_SUGGESTION_ICON_REPORT = 6;
+}
+
+// FoundryAutomationSuggestionSource is where suggestions came from.
+enum FoundryAutomationSuggestionSource {
+  // None: a WFE before sources, or nothing to suggest.
+  FOUNDRY_AUTOMATION_SUGGESTION_SOURCE_UNSPECIFIED = 0;
+  // Founder wrote them for the version.
+  FOUNDRY_AUTOMATION_SUGGESTION_SOURCE_MODEL = 1;
+  // Made from the version's competency questions, without a model.
+  FOUNDRY_AUTOMATION_SUGGESTION_SOURCE_QUESTIONS = 2;
+  // Made from the ontology's setup, without a model: its open audit
+  // findings, and the connections and document sets it doesn't read yet.
+  FOUNDRY_AUTOMATION_SUGGESTION_SOURCE_SETUP = 3;
+  // Fixed examples, named for the ontology.
+  FOUNDRY_AUTOMATION_SUGGESTION_SOURCE_FIXED = 4;
+}
+
+// FoundryAutomation is an automation: its spec, whether it runs, and what the
+// caller may do with it.
+message FoundryAutomation {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  // The spec, as package automation writes it; empty in a list.
+  string spec_json = 4;
+  // Counts its edits, from 1: an edit or an approval names the revision it
+  // was made from.
+  int64 revision = 5;
+  // Counts its spec's edits.
+  int64 spec_revision = 6;
+  // The person it runs as, who alone edits, approves, resumes and runs it.
+  string owner_user_id = 7;
+  // needs_approval (its spec waits for its owner's approval: new, or
+  // changed), active (it runs when its trigger fires) or paused (it runs
+  // only by hand).
+  string status = 8;
+  // While paused: person (paused_by_user_id paused it), failures (its runs
+  // failed pause_after_failures times in a row, and its owner was emailed)
+  // or owner_lost_access (its owner can no longer act in the workspace).
+  string paused_reason = 9;
+  string paused_by_user_id = 10;
+  google.protobuf.Timestamp paused_at = 11;
+  // The spec revision its owner last approved, at approved_at; 0 never.
+  int64 approved_spec_revision = 12;
+  google.protobuf.Timestamp approved_at = 13;
+  // Its trigger's kind (schedule, sync_finished, load_ready,
+  // document_arrived, generation_finished, reviews_waiting or manual) and the
+  // connector, ontology or document set an event trigger listens to.
+  string trigger_kind = 14;
+  string trigger_target = 15;
+  // An active schedule's next time.
+  google.protobuf.Timestamp next_run_at = 16;
+  // Its runs that failed in a row, and when it may start another after them.
+  int32 failures = 17;
+  google.protobuf.Timestamp backoff_until = 18;
+  // Its newest run, without its spec or steps; unset before its first.
+  FoundryAutomationRun last_run = 19;
+  google.protobuf.Timestamp created_at = 20;
+  google.protobuf.Timestamp updated_at = 21;
+  // What the caller may do: edit it (its owner), approve it (its owner,
+  // while it needs approval), pause it (its owner, or an owner or admin,
+  // while active), resume it (its owner, while paused), run it now (its
+  // owner, unless it needs approval), delete it (its owner, or an owner or
+  // admin).
+  bool can_edit = 22;
+  bool can_approve = 23;
+  bool can_pause = 24;
+  bool can_resume = 25;
+  bool can_run = 26;
+  bool can_delete = 27;
+  // When its newest failed run started, in a list; unset when none failed,
+  // and outside a list.
+  google.protobuf.Timestamp last_failed_at = 28;
+  // Its runs of the days a list asked for (stats_days); unset otherwise.
+  FoundryAutomationRunCounts stats = 29;
+  // The ontologies its runs use, by name, and how much each helped them:
+  // Foundry records those runs in a workflow of each, made at the first run
+  // that uses it, or once its owner approves steps that name it. Gaps only
+  // when got alone.
+  repeated FoundryAutomationOntology ontologies = 30;
+}
+
+// FoundryAutomationOntology is an ontology an automation's runs use: its
+// workflow of the automation's, with its runs and their verdicts, or why
+// Foundry records none of them.
+message FoundryAutomationOntology {
+  string ontology_id = 1;
+  string ontology_name = 2;
+  // The workflow its runs are recorded in; empty when untracked.
+  string workflow_id = 3;
+  // That workflow's runs kept, how many finished, and when the newest
+  // started (absent before any).
+  int64 runs = 4;
+  int64 finished_runs = 5;
+  google.protobuf.Timestamp last_run_at = 6;
+  // Their done assessments by verdict, in the verdicts' order.
+  repeated FoundryWorkflowVerdictCount verdicts = 7;
+  // What the ontology lacked, as the newest assessed run named it, at most
+  // 5: when the automation is got alone.
+  repeated string gaps = 8;
+  // Why its runs go unrecorded: workflows_full (the ontology holds 100
+  // workflows, so Foundry couldn't make the automation's). Empty when
+  // tracked.
+  string untracked = 9;
+  // When the latest run went on untracked.
+  google.protobuf.Timestamp untracked_at = 10;
+  // Of finished_runs, those that recorded no read or question of it (a run
+  // may use it otherwise, by loading it or publishing its dashboard): they
+  // aren't assessed.
+  int64 never_called_runs = 11;
+}
+
+// FoundryAutomationRunCounts counts runs started within some days: every
+// one (queued, running, cancelled and skipped too), those that succeeded and
+// failed, what their Assistant steps spent, and the actions those steps
+// prepared that still wait for the automation's owner (counted for its
+// owner, and owners and admins, only; 0 for another member).
+message FoundryAutomationRunCounts {
+  int32 runs = 1;
+  int32 succeeded = 2;
+  int32 failed = 3;
+  int64 usd_micros = 4;
+  int32 waiting = 5;
+}
+
+// FoundryAutomationRunDay is one day's runs, by the list's time zone: date
+// is YYYY-MM-DD; other counts every run that neither succeeded nor failed.
+message FoundryAutomationRunDay {
+  string date = 1;
+  int32 succeeded = 2;
+  int32 failed = 3;
+  int32 other = 4;
+}
+
+// FoundryAutomationRunSummary is a workspace's runs of the last days: their
+// counts, and each day's, oldest first, every day of them listed.
+message FoundryAutomationRunSummary {
+  int32 days = 1;
+  FoundryAutomationRunCounts totals = 2;
+  repeated FoundryAutomationRunDay by_day = 3;
+}
+
+// FoundryAutomationRun is one run of an automation.
+message FoundryAutomationRun {
+  string id = 1;
+  string automation_id = 2;
+  // queued, running, succeeded, failed, cancelled or skipped (never
+  // started: error says why).
+  string status = 3;
+  // Why it failed, was cancelled or skipped, or why its last attempt failed
+  // while it is queued to try again. Only its automation's owner, and owners
+  // and admins, see it; another member, how far it went and what it cost.
+  string error = 4;
+  // What fired it: {"kind": the trigger's kind or "manual", "at", and the
+  // ids of the work it found (sync_id, load_id, generation_id,
+  // document_ids), "outcome", "count", "rows", "by_user_id"}.
+  string trigger_event_json = 5;
+  // The spec revision it runs, and that spec; spec_json only when got alone,
+  // and never for a skipped run, which ran nothing.
+  int64 spec_revision = 6;
+  string spec_json = 7;
+  // The owner's Assistant thread its Assistant steps ran in, which its owner
+  // opens in the Assistant to see them, and act on the actions they left;
+  // set for its owner alone.
+  string thread_id = 8;
+  // What its Assistant steps spent, in millionths of a US dollar.
+  int64 usd_micros = 9;
+  int32 attempts = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp started_at = 12;
+  google.protobuf.Timestamp finished_at = 13;
+  // Its steps that started, in the order they did; only when got alone.
+  repeated FoundryAutomationRunNode nodes = 14;
+  // Whether the caller may cancel it: live, and theirs or the caller an
+  // owner or admin.
+  bool can_cancel = 15;
+  // The ontologies it used, by name, each with the workflow run that
+  // records it and that run's verdict; only when got alone.
+  repeated FoundryAutomationRunOntology ontologies = 16;
+}
+
+// FoundryAutomationRunOntology is an ontology one run of an automation used,
+// and how much it helped: the run of the automation's workflow of it.
+message FoundryAutomationRunOntology {
+  string ontology_id = 1;
+  string ontology_name = 2;
+  string workflow_id = 3;
+  string workflow_run_id = 4;
+  // The workflow run: open while the automation's run is live, then
+  // finished.
+  string status = 5;
+  // Its assessment: queued, running, done, failed or skipped; empty before
+  // it is queued, and for a run finished unassessed (cancelled).
+  string assessment_status = 6;
+  // Once done: essential, helpful, marginal, unused or misleading.
+  string verdict = 7;
+  // The workflow run finished without a read or question of the ontology:
+  // it isn't assessed, and has no assessment status or verdict.
+  bool never_called = 8;
+}
+
+// FoundryAutomationRunNode is one step of a run, the spec's node node_id.
+message FoundryAutomationRunNode {
+  string node_id = 1;
+  // running, succeeded, failed, skipped (no edge into it was taken) or
+  // blocked (a step before it failed); an action whose call is in flight
+  // reads running.
+  string status = 2;
+  // {"summary", "answer" (true for yes), "count", "branch" (the branch a
+  // condition took), "result" (an action's result, untrusted), "pending"
+  // (actions an Assistant step left for the owner)}: what it gave. It and
+  // error are its automation's owner's, and owners' and admins', alone.
+  string output_json = 3;
+  string error = 4;
+  // An Assistant step's turn, in the run's thread; set for its owner alone.
+  string turn_id = 5;
+  int64 usd_micros = 6;
+  google.protobuf.Timestamp started_at = 7;
+  google.protobuf.Timestamp finished_at = 8;
+}
+
+// FoundrySlack is a workspace's Slack: Helix's own Slack app, Helix Foundry,
+// which answers people in a Slack workspace as Founder, each linked Slack
+// user as their own Foundry user.
+message FoundrySlack {
+  string workspace_id = 1;
+  // The workspace may add the app: Helix offers it to every workspace, or
+  // this one is on the list Helix offers it to until Slack's Marketplace
+  // review (foundry.slack.install_allowlist).
+  bool install_allowed = 2;
+  // The caller is an owner or admin: they add and disconnect the app and
+  // see who is linked.
+  bool can_manage = 3;
+  // The workspace's install; unset while it has none.
+  FoundrySlackInstall install = 4;
+  // The caller's own Slack account in the install; unset while it has none.
+  FoundrySlackLink my_link = 5;
+}
+
+// FoundrySlackInstall is a Slack workspace's install of the app.
+message FoundrySlackInstall {
+  // The Slack workspace (team) and, inside an Enterprise Grid org, the org.
+  string team_id = 1;
+  string team_name = 2;
+  string enterprise_id = 3;
+  // The app's bot user there, which people message.
+  string bot_user_id = 4;
+  // Who installed it, last: the Foundry user and their name.
+  string installed_by_user_id = 5;
+  string installed_by_name = 6;
+  // When it was first installed, and last installed again.
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  // The permissions it lacks that what Helix offers here needs (a Slack
+  // connection through the app, follow-ups without a mention): adding the
+  // app again asks for them. Empty while those are off.
+  repeated string missing_scopes = 9;
+  // A Slack workspace admin or owner installed it, as Slack said when it
+  // was last installed: a connection reads through it only then.
+  bool installer_admin = 10;
+  // When Slack last dropped the team's events, past its 30,000 an hour;
+  // set only within the last 24 hours.
+  google.protobuf.Timestamp events_limited_at = 11;
+  // Whom its bot acts as: PER_PERSON or BOT.
+  FoundrySlackIdentityMode identity_mode = 12;
+  // The shared bot; set in BOT mode only.
+  FoundrySlackBot bot = 13;
+}
+
+// FoundrySlackIdentityMode is whom an install's bot acts as.
+enum FoundrySlackIdentityMode {
+  FOUNDRY_SLACK_IDENTITY_MODE_UNSPECIFIED = 0;
+  // Each linked Slack user as their own Foundry user.
+  FOUNDRY_SLACK_IDENTITY_MODE_PER_PERSON = 1;
+  // One shared bot: anyone in the Slack workspace may ask it, it reads what
+  // its scope says (FoundrySlackBotScope), and owners and admins run what it
+  // proposes as themselves.
+  FOUNDRY_SLACK_IDENTITY_MODE_BOT = 2;
+}
+
+// FoundrySlackBotScope is what an install's shared bot reads. Either way it
+// only reads and asks, and proposes what owners and admins run.
+enum FoundrySlackBotScope {
+  FOUNDRY_SLACK_BOT_SCOPE_UNSPECIFIED = 0;
+  // Everything in the workspace an unrestricted member reads: every
+  // ontology, its current load and documents. A new bot's scope.
+  FOUNDRY_SLACK_BOT_SCOPE_WORKSPACE = 1;
+  // Only the sources Settings › Access grants its credential.
+  FOUNDRY_SLACK_BOT_SCOPE_SOURCES = 2;
+}
+
+// FoundrySlackBot is an install's shared bot: the workspace service
+// credential it acts as.
+message FoundrySlackBot {
+  // Under the SOURCES scope Settings › Access chooses its sources, as
+  // principal service_credential:<credential_id>.
+  string credential_id = 1;
+  // Its name in the workspace's keys; empty when Helix can't read it.
+  string credential_name = 2;
+  // The credential was revoked, deleted, expired or given database
+  // permissions: the bot's turns fail until bot mode is turned off and on
+  // again.
+  bool broken = 3;
+  // What it reads: WORKSPACE or SOURCES.
+  FoundrySlackBotScope scope = 4;
+}
+
+// FoundrySlackLink is a Slack user who acts as a Foundry user: the bot
+// answers them, in Slack, as that user.
+message FoundrySlackLink {
+  string slack_user_id = 1;
+  string user_id = 2;
+  // The Foundry user's name, as Foundry shows it.
+  string user_name = 3;
+  google.protobuf.Timestamp created_at = 4;
+  // FULL on hosted Helix, and for a standalone install's owner (the app's
+  // installer); READ for a Slack user the owner allowed.
+  FoundrySlackLinkAccess access = 5;
+}
+
+// FoundrySlackLinkAccess is what a linked Slack user may do.
+enum FoundrySlackLinkAccess {
+  FOUNDRY_SLACK_LINK_ACCESS_UNSPECIFIED = 0;
+  // Acts as its Foundry user in full.
+  FOUNDRY_SLACK_LINK_ACCESS_FULL = 1;
+  // Reads and asks as a standalone install's owner, changing nothing.
+  FOUNDRY_SLACK_LINK_ACCESS_READ = 2;
+  // No access: SetFoundrySlackAccess removes it.
+  FOUNDRY_SLACK_LINK_ACCESS_NONE = 3;
+}
+
+// FoundrySlackAccessRequest is a Slack user who asked to use a standalone
+// install, until its owner allows them or drops the request.
+message FoundrySlackAccessRequest {
+  string slack_user_id = 1;
+  // Their name in Slack.
+  string slack_name = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+// FoundryRelay is a standalone install's link to Helix's Slack relay.
+message FoundryRelay {
+  // Linked to a Helix workspace; the rest is unset while not.
+  bool linked = 1;
+  // Helix's origin, such as https://ingest.helix-db.com.
+  string hosted_origin = 2;
+  // The email of the Helix member who linked it.
+  string account_email = 3;
+  google.protobuf.Timestamp linked_at = 4;
+  // When Helix last answered its claim; unset until it has.
+  google.protobuf.Timestamp last_ok_at = 5;
+  // The owner's Slack account may approve changes through Slack: off, the
+  // relay only reads and asks.
+  bool slack_approvals = 6;
+}
+
+// FoundryRelayLink is a standalone install linked to a Helix workspace.
+message FoundryRelayLink {
+  string id = 1;
+  // The install's name, as its owner calls it.
+  string name = 2;
+  // Who linked it, and their name.
+  string created_by_user_id = 3;
+  string created_by_name = 4;
+  google.protobuf.Timestamp created_at = 5;
+  // Its last claim or call, written at most once a minute; unset until then.
+  google.protobuf.Timestamp last_seen_at = 6;
+  // Its Slack installs, one per local workspace.
+  repeated FoundryRelayLinkInstall installs = 7;
+  // What it did today (UTC): Slack's requests held for it, its calls to
+  // Slack made and refused, and channel messages held.
+  int64 deliveries_today = 8;
+  int64 calls_today = 9;
+  int64 refused_today = 10;
+  int64 feed_rows_today = 11;
+}
+
+// FoundryRelayLinkInstall is a Slack workspace a linked install serves.
+message FoundryRelayLinkInstall {
+  string team_id = 1;
+  string team_name = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+// FoundrySlackLinkRefusal is why a Slack user can't be linked to the caller.
+enum FoundrySlackLinkRefusal {
+  // None: they can be.
+  FOUNDRY_SLACK_LINK_REFUSAL_UNSPECIFIED = 0;
+  // The Slack user's email isn't the caller's, or Slack hides it.
+  FOUNDRY_SLACK_LINK_REFUSAL_EMAIL_MISMATCH = 1;
+  // Slack hasn't confirmed the Slack user's email.
+  FOUNDRY_SLACK_LINK_REFUSAL_EMAIL_UNCONFIRMED = 2;
+  // The Slack user isn't a full member of the installed Slack workspace: a
+  // guest, a bot, a deactivated account, or someone of another
+  // organisation or workspace.
+  FOUNDRY_SLACK_LINK_REFUSAL_NOT_A_MEMBER = 3;
+}

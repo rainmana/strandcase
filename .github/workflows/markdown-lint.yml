@@ -21,3 +21,5 @@ jobs:
 
       - name: Lint Markdown files
         uses: DavidAnson/markdownlint-cli2-action@v20
+        with:
+          globs: "**/*.{md,markdown}"
