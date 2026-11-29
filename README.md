@@ -29,7 +29,11 @@ The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Win
 
 ### Native packages
 
-The build matrix assembles a Debian package on Linux, an app bundle on macOS and a per-user NSIS installer on Windows. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. Engineering CI retains these reports. Publication of binary artifacts awaits the license decision. To package a locally compiled release, generate the reports from the repository root, then run the same bundler used by CI. Replace `deb` with `app` or `nsis` on the matching OS.
+The build matrix assembles a Debian package on Linux, an app bundle on macOS and a per-user NSIS installer on Windows. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. CI extracts the Debian package, opens the macOS app bundle or installs the Windows package, then runs graph and web smoke tests against the packaged executable. Linux checks the rendered sample. macOS and Windows check for an app window when the runner has an interactive desktop.
+
+Pull requests and pushes to `main` retain the dependency reports. After approving distribution of a particular revision, a maintainer can run **Strandcase build** manually on that revision and select **Retain tested native packages after license approval**. The run provides a Debian package, a compressed macOS app and a Windows installer as Actions artifacts. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
+
+To package a locally compiled release, generate the reports from the repository root, then run the same bundler used by CI. Replace `deb` with `app` or `nsis` on the matching OS.
 
 ```sh
 python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt > license-inventory.json

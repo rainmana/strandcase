@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      retain_installers:
+        description: Retain tested native packages after license approval
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,20 +22,19 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            binary: desktop/target/release/strandcase
             bundle: deb
+            package_path: desktop/target/release/bundle/deb/*.deb
           - os: macos-15
-            binary: desktop/target/release/strandcase
             bundle: app
+            package_path: desktop/target/release/bundle/Strandcase.app.tar.gz
           - os: windows-2025
-            binary: desktop/target/release/strandcase.exe
             bundle: nsis
+            package_path: desktop/target/release/bundle/nsis/*-setup.exe
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
     env:
-      STRANDCASE_BINARY: ${{ matrix.binary }}
       CARGO_INCREMENTAL: '0'
 
     steps:
@@ -90,16 +94,29 @@ jobs:
             THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
 
-      - name: Scan compiled artifacts for known upstream tracker signatures
+      - name: Package the native executable
+        working-directory: desktop
+        env:
+          BUNDLE_FORMAT: ${{ matrix.bundle }}
+        run: |
+          # 2.12.6 packages the viewer without adding the optional GStreamer asset plugin.
+          npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
+            --ci --no-binary-patching --bundles "$BUNDLE_FORMAT" \
+            --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt"}}}'
+
+      - name: Extract or install the package and verify its notices
+        run: python scripts/ci/unpack_package.py desktop/target/release/bundle "$GITHUB_ENV"
+
+      - name: Scan packaged executable and browser asset for known upstream tracker signatures
         run: python scripts/check_telemetry.py "$STRANDCASE_BINARY" desktop/dist/app.js
 
-      - name: Check the command line entry point
+      - name: Check the packaged command line entry point
         run: '"$STRANDCASE_BINARY" --help'
 
-      - name: Verify graph persistence across restarts
+      - name: Verify packaged graph persistence across restarts
         run: python native/smoke.py "$STRANDCASE_BINARY"
 
-      - name: Verify offline web serving
+      - name: Verify packaged offline web serving
         run: python desktop/smoke_web.py "$STRANDCASE_BINARY"
 
       - name: Open the native window and check its rendered sample
@@ -110,12 +127,24 @@ jobs:
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
         run: dbus-run-session -- xvfb-run -a /usr/bin/python3 scripts/ci/smoke_linux_window.py "$STRANDCASE_BINARY"
 
-      - name: Package the tested executable
-        working-directory: desktop
-        env:
-          BUNDLE_FORMAT: ${{ matrix.bundle }}
-        run: |
-          # 2.12.6 packages the viewer without adding the optional GStreamer asset plugin.
-          npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
-            --ci --no-binary-patching --bundles "$BUNDLE_FORMAT" \
-            --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt"}}}'
+      - name: Check the packaged macOS window
+        if: runner.os == 'macOS'
+        run: xcrun swift scripts/ci/smoke_macos_window.swift "$STRANDCASE_BINARY"
+
+      - name: Check the installed Windows window
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/smoke_windows_window.ps1 -Binary $env:STRANDCASE_BINARY
+
+      - name: Archive macOS app with its executable modes and symlinks
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_installers && runner.os == 'macOS'
+        working-directory: desktop/target/release/bundle
+        run: tar -czf Strandcase.app.tar.gz -C macos Strandcase.app
+
+      - name: Retain the tested native package
+        if: github.event_name == 'workflow_dispatch' && inputs.retain_installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: strandcase-${{ matrix.os }}-${{ runner.arch }}
+          path: ${{ matrix.package_path }}
+          if-no-files-found: error

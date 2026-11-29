@@ -19,6 +19,7 @@
     "resources": {
       "../LICENSE": "licenses/LICENSE",
       "../NOTICE": "licenses/NOTICE",
+      "../templates/LICENSE": "licenses/template-MIT.txt",
       "../CHANGES.md": "licenses/UPSTREAM-CHANGES.md",
       "../docs/LICENSING.md": "licenses/LICENSING.md",
       "../upstream/foundry/public/connectors/LICENSE": "licenses/connector-icons-MIT.txt",
