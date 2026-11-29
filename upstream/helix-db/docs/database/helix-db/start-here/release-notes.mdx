@@ -1,0 +1,330 @@
+---
+title: 'Release notes'
+description: 'New features and changes in HelixDB, Helix Cloud, the SDKs, and the CLI'
+rss: true
+pageType: "Reference"
+---
+
+<div className="flex flex-wrap gap-2"><Badge color="gray" size="sm">Reference</Badge></div>
+
+<Update
+  label="November 2026"
+  rss={{
+    title: "Docker v0.0.19: in-memory vector builds, index drops through compaction and faster opens and searches under a backlog",
+    description: "Vector indexes can be built in memory, dropped indexes are removed by compaction, drained index queues are deleted, searches share one copy of pending work, and a fenced writer reports unready. Storage version 8"
+  }}
+>
+- **In-memory vector index builds (opt-in).** With `HELIX_VECTOR_BULK_BUILD_MEMORY_BYTES` set (`auto` or a byte count), an unpartitioned vector index is built in memory: 100k 1536-dimension vectors in 34 s instead of 616 s one at a time. Off by default; see [How an index is built](/database/helix-db/query-guides/vector-indexes#how-an-index-is-built) before turning it on.
+- **Dropped indexes are removed by compaction** instead of deleted row by row.
+- **Drained index operation queues are deleted.** Acknowledged operations no longer pile up in storage: on a 75 GB store, cold opens fell from about 27 s to 5 s and search p50 from 0.39 s to 0.03 s. The first open deletes queues that are already empty.
+- **Searches share one copy of pending index work.** During heavy ingest, 32 concurrent searches peaked at 8.1 GB instead of 71.5 GB, and publication stays flat instead of slowing down as the backlog grows.
+- **Vector search finds every row by its own vector** more reliably: inserts seed the bottom graph layer from several entry points, so it no longer splits into unreachable parts.
+- **A fenced writer reports unready.** When another container opens the same storage as writer, `/readyz` turns 503 with `"storage": "fenced"` and background work stops. `/healthz` stays 200.
+- **Upgrading:** this release publishes storage version 8 on first open, and v0.0.18 and earlier then refuse the data (`Unsupported index storage version 8`). Take a backup first, and upgrade readers before the writer. An older image started as writer on upgraded storage fences the running writer before it refuses, so keep older images out of rollbacks and standbys. Turn in-memory builds on only once every server that can become the writer runs v0.0.19.
+</Update>
+
+<Update
+  label="November 2026"
+  rss={{
+    title: "Docker v0.0.18: the datetime string migration no longer stalls on text- or vector-indexed properties",
+    description: "Properties under a text or vector index keep their RFC 3339 strings, and a store whose conversion stalled on v0.0.17 resumes and completes"
+  }}
+>
+- **Fix: the datetime string migration no longer stalls on text- or vector-indexed properties.** On v0.0.17, converting an RFC 3339 property that a text or vector index covers failed its batch, and the job retried it forever, so later properties were never converted. Such a property now keeps its strings, and the server logs `datetime string migration leaves a property with RFC3339 strings as stored` with reason `TextIndexed` or `VectorIndexed`. The check runs again before every conversion batch, so an index created after detection is also respected.
+- **A store stuck on v0.0.17 resumes and completes** on upgrade, with the indexed property left as stored and the rest converted. Equality, range and unique indexes accept datetimes, so their properties are converted as before.
+- **Upgrading:** storage version 7 and the datetime conversion are as in v0.0.17. The migration's job record can now hold the new reasons, which v0.0.17 cannot read, so upgrade straight to v0.0.18 and do not go back to v0.0.17 once it has run.
+</Update>
+
+<Update
+  label="November 2026"
+  rss={{
+    title: "Docker v0.0.17: typed datetimes, exact label index keys and Google Cloud Storage",
+    description: "date_time parameters are stored as datetimes, stored RFC 3339 strings are converted in the background, label index rows are keyed by the exact label, and Google Cloud Storage is an object storage backend"
+  }}
+>
+- **Behavior change: `date_time` parameters are stored as datetimes**, not strings. Cypher and SQL read and write datetimes, and `datetime()` and `timestamp()` work as index bounds. A datetime compared with text is unknown on every plan, so filter datetime properties with a `date_time` parameter or a `{"date_time": <ms>}` constant, not a string.
+- **Stored RFC 3339 strings become datetimes.** On first open, a background job converts each property whose every value is an RFC 3339 string at millisecond precision or coarser. Properties holding other values, dates without a time, or sub-millisecond times stay as they are. The server serves reads and writes while it runs, and logs `datetime string migration completed` when done.
+- **Label index rows are keyed by the exact label.** On first open, a background copy writes the new rows, publishes them and deletes the old ones. Lifecycle index builds then read from the label's bitmap.
+- **Google Cloud Storage** is an object storage backend.
+- **Faster index builds:** a build no longer waits on the object store at each step or rescans deltas it has applied.
+- **Background migrations** are isolated, paced and back off independently. Responses report execution, commit and durable-wait time in `Server-Timing`.
+- **Upgrading:** this release changes stored data. The label copy publishes storage version 7, and the datetime conversion rewrites stored values. Both run on first open. After that, v0.0.16 and earlier cannot read the data, so take a backup before you upgrade if you may need to go back.
+- **Known issue:** the datetime conversion stalls on a property that a text or vector index covers, and later properties are never converted. Fixed in v0.0.18 (above); upgrade to it instead.
+</Update>
+
+<Update
+  label="November 2026"
+  rss={{
+    title: "Docker v0.0.16 and CLI 3.7.0: bounded durable waits and faster bulk writes",
+    description: "Durable requests stop waiting for storage after 30 seconds, bulk inserts run faster, index activation pauses less, and telemetry honors DO_NOT_TRACK"
+  }}
+>
+- **Durable requests time out after 30 s.** While the object store is unreachable, durable writes and native no-op requests fail with `query_deadline_exceeded` (HTTP 408) instead of hanging. The commit may still have happened, so reconcile before you resend. Index definition changes still wait without a limit.
+- **Faster bulk inserts:** 1.6–2.3x as many nodes per second in an in-process insert with 8 clients and 8 indexes. p99 at 8 clients rose from about 0.5 s to 1.1–3.1 s.
+- **Shorter pause when a secondary index activates:** the longest write gap during a 600K-row build fell from 11.9 s to 1.3 s.
+- **Responses are serialized without copying the returned rows.**
+- **Telemetry:** the server, embedded runtime and CLI turn telemetry off when `DO_NOT_TRACK` is anything but empty, `0`, `false` or `no`. `HELIX_TELEMETRY_LEVEL` also accepts `on`/`true`/`yes`/`1` for `basic` and `false`/`no`/`0` for `off`. `basic` now sends pseudonymous project and deployment IDs and a per-session query count; see [`helix metrics`](/cli/command-reference/metrics).
+- **Upgrading:** no storage changes since v0.0.15, so no migration.
+- **CLI 3.7.0** defaults to image v0.0.16 and passes its project ID, CI markers and `HELIX_DEPLOYMENT_ID` to the containers it starts. Projects that saved a `tag` in `helix.toml` keep using it until you change it.
+</Update>
+
+<Update
+  label="November 2026"
+  rss={{
+    title: "Docker v0.0.15 and CLI 3.6.2: optional durability waits and non-blocking index builds",
+    description: "await_durable false now skips the WAL wait, the WAL interval and SST codec are configurable, and index builds no longer stall reads"
+  }}
+>
+- **Behavior change: `X-Helix-Await-Durable: false` now skips the durability wait.** Before, every write waited for its WAL upload whatever the header said. With `false`, the server answers once the writer applies the write, so a crash before the next WAL upload loses it. Without the header, or with `true`, success still means durable. See [execution headers](/database/helix-db/query-guides/http-api#execution-headers).
+- **Writes that send `true` no longer flush twice**, which stalled writers under load: from about 60 to 1,200 vector writes per second with 128 clients on S3.
+- **`HELIX_WAL_FLUSH_INTERVAL_MS`** sets the milliseconds between WAL uploads, 1–60000 (default 100). Durable writes wait for the next upload, so a lower value cuts their latency and costs more object-store PUTs.
+- **`HELIX_SST_COMPRESSION`** sets the codec of new storage files: `none` (default) or `zstd`. Either setting reads both, but once `zstd` is on, v0.0.14 and earlier cannot read the data.
+- **Index builds no longer stall reads:** from about 66K to 205K reads per second during a 300K-row build with 32 readers and 4 writers. Builds take longer, since they share the machine with live traffic.
+- **Duplicates are rejected while a unique index builds.** A write that duplicates a value the build already indexed fails with `unique_constraint_violation` (409). Before, it was accepted and the build then blocked on it.
+- **A filter that combines a unique equality with other conditions reads one row:** five guarded claims over 1M jobs went from about 34 s to 35 ms.
+- **A large index publication no longer freezes the server** (for about 1.6 s).
+- **Very large merged index-queue rows no longer get the server OOM-killed** under sustained vector writes.
+- **A `SET` on a node no longer aborts concurrent edge inserts on it.**
+- **Faster node deletes:** `DETACH DELETE` of 6,000 connected nodes takes about half as long.
+- **Cypher `CREATE` and `SET` batch their storage work across rows.**
+- **Faster vector publication:** the index worker publishes 1.4–1.8x as many vectors per second.
+- **Upgrading:** new storage files index rows of 1 MiB or more by their full key. Older and newer images read both forms, and nothing is rewritten. Encodings, merge operators and the WAL format are unchanged.
+- **CLI 3.6.2** defaults to image v0.0.15.
+</Update>
+
+<Update
+  label="November 2026"
+  rss={{
+    title: "Docker v0.0.14 and CLI 3.6.1: concurrent request throughput",
+    description: "The planning catalog is reused until it changes, so concurrent requests no longer queue behind one another"
+  }}
+>
+- **Concurrent requests no longer queue on the planner**, which capped a scope at about 2,500 requests per second. Single-client writes are unchanged.
+- **A dropped index finishes dropping** when its client disconnects. A drop that races a build step retries instead of failing with `transaction_conflict`.
+- **Upgrading:** no storage changes since v0.0.13.
+- **CLI 3.6.1** defaults to image v0.0.14.
+</Update>
+
+<Update
+  label="November 2026"
+  rss={{
+    title: "Docker v0.0.13 and CLI 3.6.0: SQL, diagnostics, and one status per error code",
+    description: "SQL queries, helix doctor, breaking changes to empty returns and error statuses, fsync on local disk, and index builds that finish under writes"
+  }}
+>
+- **Breaking: an empty single-row return is `[]`, not `null`.** Returns the planner proves have at most one row (a one-ID source, `limit(1)`, a search with `k` of 1) returned `null` when nothing matched. Every row return is now an array, so test for an empty array. `count()` and `exists()` keep their scalar values. See [the query walkthrough](/database/helix-db/core-concepts/overview).
+- **Breaking: each error code has one HTTP status.** The code alone sets the HTTP status, gRPC status and `retryable` hint, so branch on the error code, not the status. See [failure classes](/database/helix-db/query-guides/error-handling#failure-classes). Changes:
+  - A duplicate unique value: `409` instead of `500`.
+  - `node_not_found` and the other not-found codes: `404`.
+  - `query_deadline_exceeded`: `408`. `query_memory_limit_exceeded`: `429`.
+  - Several invalid-input codes: `400`.
+  - A writer-only request sent to a reader: `writer_mode_required`.
+- **Breaking for Cypher clients: Cypher error codes are lower snake case:** `resource_limit` and `memory_limit` instead of `ResourceLimit` and `MemoryLimit`.
+- **[SQL](/database/helix-db/query-guides/sql).** `POST /v2/sql` and `POST /v2/sql/explain` translate one SQL statement into Cypher and run it on the same planner. gRPC and embedded databases serve SQL too.
+- **[`helix doctor`](/cli/command-reference/doctor) and `GET /v2/diagnostics`** check a server's storage, S3 bucket region, disk cache, memory, index publication, and recent queries' index use.
+- **Local disk storage (`HELIX_DATA_DIR`) fsyncs every write**, with no durable-write throughput loss in testing. Before, a write acknowledged as durable could sit in the page cache, so a crash or a full host disk could leave a database that would not open.
+- **Disk storage deletes old manifest and compaction files again.**
+- **Secondary index builds finish under sustained writes.** Before, a build could stay in catch-up while writes kept arriving, so equality lookups kept scanning their label and each write batch got slower.
+- **Faster writes** to busy labels, hub nodes and low-cardinality equality values, and to requests that add edges node by node.
+- **Typed Cypher relationship patterns start from relationship-label bitmaps.**
+- **Embedded readers reopened on the same disk root stop leaking file descriptors**, and a writer and its readers share one disk cache.
+- **Upgrading:** encodings, merge operators and the WAL format are unchanged.
+- **CLI 3.6.0** defaults to image v0.0.13 and adds `helix doctor`. `helix auth login` supports every sign-in method.
+- SDK methods for Cypher and SQL are not in a published SDK release yet; send direct HTTP requests.
+</Update>
+
+<Update
+  label="October 2026"
+  rss={{
+    title: "Docker v0.0.12 and CLI 3.5.1: Cypher and faster request handling",
+    description: "Cypher on its own routes, faster planning and request parsing, and the CLI's helix explorer and helix cypher commands"
+  }}
+>
+- **[Cypher](/database/helix-db/query-guides/cypher).** `POST /v2/cypher`, `POST /v2/cypher/explain` and the matching gRPC methods run Cypher on the same planner as native queries. `helix cypher` sends a statement to a local instance. The Cypher guide describes v0.0.13 and later, which renamed the Cypher error codes.
+- **Faster requests:** planning is about 1.8x as fast, parsing and allocation are faster, and request memory is freed sooner.
+- **Query and request JSON may nest at most 255 levels.**
+- **Faster full-text search:** a split hydrated to disk reopens from disk instead of the object store, and BM25 resolves live state only for candidates that can reach the top `k`.
+- **CLI 3.5.1** defaults to image v0.0.12.
+- **CLI 3.5.0** (default image still v0.0.11) adds [`helix explorer`](/cli/command-reference/explorer), which opens the graph Explorer for a running local instance on `127.0.0.1`. The CLI pins the Explorer image to v0.1.0.
+</Update>
+
+<Update
+  label="October 2026"
+  rss={{
+    title: "Docker v0.0.11 and CLI 3.4.4: faster, bounded index queues",
+    description: "Strong searches decode pending index work once per request, strong text search keeps working during ingest, writers reopen faster, and queue admission tracks real memory"
+  }}
+>
+- **Strong text search keeps working during ingest.** A `strong` text search now has its own bound, 512 MiB of unpublished text per partition by default (it was one publication's 64 MiB), and reuses analyses of pending text across searches. Ingest bursts of 20K–40K documents that made v0.0.10's strong text searches fail with `index_backpressure` now complete with no rejections, and a strong text search behind 5,000 pending documents dropped from about 200 ms to 30 ms. Set `HELIX_STRONG_TEXT_SEARCH_MAX_ANALYSIS_BYTES` to change the bound; past it the search fails with retryable `index_backpressure` (`pending_text_analysis_bytes`).
+- **Strong searches decode pending index work once per request.** Several searches in one request share one decoded copy of the pending queue, decoding and exact scoring run off the async workers so they no longer stall other requests, and four strong vector searches in one request behind 160K pending 768-dimension changes went from about 5.0 s to 2.2 s.
+- **Strong vector searches are bounded.** A `strong` vector search decodes and scores at most the index's retained-byte limit of unpublished work by default (1 GB, so writes reach backpressure first). Set `HELIX_STRONG_VECTOR_SEARCH_MAX_PENDING_BYTES` to lower it; past it the search fails with retryable `index_backpressure` (`pending_vector_bytes`).
+- **Queue admission tracks real memory.** Each queued index operation now counts its encoded size plus 576 bytes against the 1 GB per-index limit, so a backlog of many small operations, such as deletes, can no longer use several times the limit in memory. Such backlogs reach `index_backpressure` sooner; the 250,000 pending-entity limit is unchanged.
+- **Writers reopen faster with a large backlog.** Opening a writer loads its queued index work one queue at a time instead of decoding every queue at once: a 2.26 GB backlog opened in about 5 s instead of 25 s, with peak memory bounded by the largest queue instead of the whole backlog.
+- **Publication drains in linear time.** Selecting work to publish no longer rescans the whole queue each time, which was 9.4 s of bookkeeping per 250K-operation drain and is now 0.16 s, and a queue retired by an index drop is discarded without being re-read.
+- No storage changes since v0.0.10: upgrading from v0.0.10 needs no migration. Upgrading from v0.0.9 or earlier follows the v0.0.10 notes below.
+- **CLI 3.4.4** defaults to image v0.0.11. Projects that saved a `tag` in `helix.toml` keep using it until you change it.
+</Update>
+
+<Update
+  label="October 2026"
+  rss={{
+    title: "Docker v0.0.10 and CLI 3.4.3: asynchronous vector and text indexing",
+    description: "Vector and text index work moves off the write path, searches choose strong or eventual consistency, and counts over range indexes with other filters are fixed"
+  }}
+>
+- **Upgrading: index storage version 5.** The first time a v0.0.10 writer opens a database, it upgrades the index storage version from 4 to 5. It rewrites only the version marker and rebuilds no index. After that, v0.0.9 and earlier refuse to open the database with `unsupported_index_storage_version`:
+  - Upgrade readers before the writer; v0.0.10 readers serve both versions.
+  - Never start a v0.0.9-or-earlier writer against an upgraded database.
+  - Take a backup before upgrading if you may need to roll back.
+- **[Vector and text indexes publish asynchronously](/database/helix-db/query-guides/search-consistency).** A write commits its graph change together with a durable queued index operation, and a background index worker publishes it into the vector or text index, so writes no longer wait on index maintenance. Steady vector insert publication went from 6.2 to 239 per second. Index builds no longer livelock under concurrent writes: on a c7i.8xlarge with 100 writes/s during the build, backfilling 100K 768-dimension vectors on disk finished in about 2,500 s, where v0.0.9 never finished.
+- **Search consistency.** Read requests set `search_consistency` to `strong` (the default) or `eventual`. `strong` searches include every committed write, published or not. `eventual` searches include a bounded amount of unpublished work and serve the rest as last published, so they can return a node or edge that has since changed tenant, label or indexed property. Write requests always search `strong`, and a write batch that searches an index fails with a retryable `transaction_conflict` if the index worker publishes into that index first. The SDK options ship in the next SDK releases; until then, send `search_consistency` in a direct HTTP request.
+- **[Index backpressure](/database/helix-db/query-guides/search-consistency#index-backpressure).** Each index retains at most 1,000,000,000 bytes or 250,000 pending entities of unpublished work. Three cases fail with `index_backpressure` (HTTP 429, `retryable: true`) before the request takes effect: a write past either limit, a whole-index `strong` search behind more than 800 unpublished changes, and a `strong` text search that would analyze more unpublished text than one publication may (64 MiB by default). Retry it unchanged with bounded backoff. A single write that stages more than 8 MiB of index work for one index fails with `index_operation_batch_too_large` (HTTP 400); split it.
+- **[Text write limits are per document](/database/helix-cloud/operate/limits#active-text-mutation-admission).** `active_text_mutation_limit_exceeded` now checks each indexed document against its own allowances, about 16,000 unique terms, instead of limiting a write to 512 text-indexed entities.
+- **A failing index entry no longer stalls its index.** An entry whose index update fails the same way every time, for example on damaged index data, is held back while the rest of the index keeps publishing. `GET /healthz` counts it under `blocked_index_entity_count`, the server logs an error naming it, and the worker retries it about once a minute. See [troubleshooting](/database/helix-db/query-guides/troubleshooting).
+- **Fixed: `missing simhash` after re-embedding and then deleting a node** (the v0.0.9 known issue). Re-embedding a node no longer loses track of the vector index (HNSW) links that point at it, so deleting it later removes them all, and a node is never linked to itself. Indexes written by v0.0.9 and earlier can still hold such links; drop and recreate the vector index to repair them.
+- **Fixed: counts over a range index with other indexed filters.** A `.count()` over `N<L>.where(...)` or `E<L>.where(...)` that combined a range condition with other indexed conditions counted the range alone, for example 149 rows instead of 49. Counts now apply every filter.
+- **CLI 3.4.3** defaults to image v0.0.10. Projects that saved a `tag` in `helix.toml` keep using it until you change it.
+</Update>
+
+<Update
+  label="October 2026"
+  rss={{
+    title: "Docker v0.0.9 and CLI 3.4.2: an always-on S3 disk cache and faster cold vector search",
+    description: "S3 storage always caches on local disk, first vector searches after a restart are much faster, and source filters and counts always use indexes"
+  }}
+>
+- **Upgrading S3 deployments** — S3 storage now always writes a local disk cache, so an S3 container that ran v0.0.8 or earlier can fail or use more resources after the upgrade:
+  - The cache directory, `/var/cache/helix` unless `HELIX_DISK_CACHE_DIR` names another, must be writable. Mount a volume there (required with a read-only root filesystem), and set `HELIX_DISK_CACHE_DIR` when running as a user other than `65532`.
+  - The hard open-file limit must be at least 26,600 at the default budget (about 8,200 or fewer at 1 GiB or less). Raise it with `--ulimit nofile=65536:65536`.
+  - RSS grows by the block cache's index, about 20–70 MiB at the default budget and twice that briefly after a restart.
+  - Without `HELIX_DISK_CACHE_BYTES`, the 8 GiB default budget must fit the cache's filesystem, or startup fails.
+- **[S3 always uses a local disk cache](/database/helix-db/start-here/local-development/local-server#add-a-local-disk-cache)** in `/var/cache/helix` by default, with an 8 GiB default budget. Memory-only S3 is gone: once a vector index outgrew the memory cache, every graph hop waited on its own S3 request. `HELIX_DATA_DIR` and in-memory storage are unchanged.
+- **Faster first vector searches on S3.** Cold batch reads overlap their block fetches, expansions read parents concurrently, and projections prefetch the records they need. After open, the server also warms vector search rows into the disk cache in the background; readiness never waits for it. `HELIX_DISK_CACHE_WARM=off` (default `on`) turns startup warming off. On 2 CPUs, 4 GiB of memory and an 8 GiB cache over S3, the first global vector top-50 after open went from 30.8 s on v0.0.7 to 714 ms once the ~26 s warm finished.
+- **Index sets are kept across `ForEach` iterations and unrelated writes** in the same request, which removes the v0.0.8 known limitation. A set is read again only when an iteration binds a parameter it depends on, or a write creates, deletes or changes indexed properties of nodes with its label. A batch that expands, filters on an index and adds an edge per iteration runs about twice as fast.
+- **Source filters and counts always use indexes.** `N<L>.where(...)`, `E<L>.where(...)` and counts on indexed properties no longer scan the label, including partly indexed ORs, long `IN` lists, parameter lists, `== null`, and counts over `.as()` / `.store()`. A label scan only happens when no condition has an index. On 50k rows, counts after `.as()` went from up to 1.1 s to under 5 ms, and 200-value `IN` lists from up to 1.5 s to about 0.2 s.
+- **Upgrading** — the stored data format is unchanged. Databases written by v0.0.8 open directly with v0.0.9.
+- **Known issue** — updating a node's vector (re-embedding it) and later deleting that node can leave vector index (HNSW) links pointing at the deleted node, and searches that reach them fail with `missing simhash`. Earlier releases are affected too, and a fix is in progress. To repair an affected index, drop and recreate the vector index.
+- **CLI 3.4.2** defaults to image v0.0.9. With `--disk` or S3 storage, `helix start` mounts a per-instance `helix-<project>-<instance>-cache` volume at `/var/cache/helix` for the disk cache, with a 64 MiB budget in disk mode and 1 GiB for an S3 bucket. `helix stop` keeps it and `helix prune` removes it.
+</Update>
+
+<Update
+  label="September 2026"
+  rss={{
+    title: "Docker v0.0.8 and CLI 3.4.1: indexed filters after traversals",
+    description: "Filters after an expansion always use their indexes, and multi-index filters read them concurrently"
+  }}
+>
+- **Filters after a traversal always use indexes.** A `.where(...)` on indexed properties after `.out()`, `.in()` or another expansion is answered from the index, including in counts, limits, `exists` checks and branch or union bodies, instead of reading records one by one. A filter that combines several indexes with AND or OR reads them concurrently, and label-only filters use label bitmaps. On 312k nodes, an indexed count after an expansion went from 41 ms to 33 ms (13 ms to 3 ms on 31k nodes), and the first cold query from about 280 ms to 33 ms.
+- **Known limitation** — inside `ForEach` bodies (`forEachParam` / `for_each_param`), and after a write in the same request, index sets are re-read once per iteration or write. An improvement is in progress.
+- **Upgrading** — the stored data format is unchanged. Databases written by v0.0.7 open directly with v0.0.8.
+- **CLI 3.4.1** defaults to image v0.0.8.
+</Update>
+
+<Update
+  label="September 2026"
+  rss={{
+    title: "Docker v0.0.7 and CLI 3.4.0: fast traversal-scoped search and a local disk cache",
+    description: "Scoped vector search in tens of milliseconds, an opt-in disk cache, and SeaweedFS for local disk mode"
+  }}
+>
+- **Traversal-scoped search** is much faster. A `.where(...)` after a traversal is answered from equality-index bitmaps instead of reading every record. Scopes of up to 8,192 candidates (at 768 dimensions) are scored exactly, and larger scopes use a bounded graph walk. On 312k 768-d nodes in S3 with a warm disk cache, scoped vector queries that took 2–6 s, and a combined filter and scope that did not finish in 30 s, now return in about 60–110 ms. See [prefiltering](/database/helix-db/query-guides/prefiltering).
+- **[Local disk cache](/database/helix-db/start-here/local-development/local-server#add-a-local-disk-cache)** — set `HELIX_DISK_CACHE_DIR` to keep recently read data on local disk, ideally NVMe, across restarts.
+- **Planner** — a conjunction of four or more indexed equalities no longer falls back to a full label scan.
+- **Vector index builds** keep their planning cache across backfill steps, so large backfills run several times faster.
+- **Upgrading** — the stored data format is unchanged. Databases written by v0.0.6 open directly with v0.0.7.
+- **CLI 3.4.0** defaults to image v0.0.7. Cloud commands resolve workspaces, projects and databases without IDs, and a global `--json` flag gives machine-readable output. `helix --quiet query` now prints the result.
+- **Local `--disk` mode now uses SeaweedFS**, because MinIO withdrew its community images. Existing MinIO disk data is not moved automatically; see [Migrate MinIO disk data](/cli/workflows/local#migrate-minio-disk-data).
+</Update>
+
+<Update
+  label="September 2026"
+  rss={{
+    title: "TypeScript SDK 3.1.0: structured transaction errors",
+    description: "Stable error codes and HTTP status metadata in the npm package"
+  }}
+>
+- **[TypeScript SDK 3.1.0](/database/helix-db/start-here/sdk-setup/typescript-project-setup)** exposes `HelixError.code`, `statusCode`, `serverMessage`, `rawBody`, and explicit `retryable` metadata. npm 3.0.4 did not expose these fields. Legacy response formats and unknown future codes remain readable.
+- **[Transaction conflicts](/database/helix-db/query-guides/error-handling#typescript-release-compatibility)** can be recognized with `error.statusCode === 409` and `error.code === "transaction_conflict"`. Docker v0.0.5 already supplies this contract; no Docker or CLI release is required. A lost response remains distinct from a confirmed abort, and mutations are never automatically replayed.
+- This release updates the TypeScript SDK only. Embedded runtime packages and the Rust, Python, and Go SDK versions are unchanged.
+</Update>
+
+<Update
+  label="August 2026"
+  rss={{
+    title: "Go SDK v0.3.1 and asynchronous Python SDK client",
+    description: "The Go server SDK and reusable asynchronous Python clients"
+  }}
+>
+- **[Go SDK v0.3.1](/database/helix-db/start-here/sdk-setup/go-project-setup)** — operation-tree query construction, typed parameters, `/v2/query` execution, index lifecycle requests, and traversal-scoped vector and BM25 search. Upgrade from v0.3.0: this patch keeps unreleased embedded adapters out of public module discovery. Embedded execution and native graph bindings are not distributed in this release.
+- **[Python async client](/database/helix-db/start-here/sdk-setup/python-project-setup#async-execution)** — `helix-db` 0.3.3 adds reusable HTTPX connection pooling, concurrent requests, cancellation-safe response cleanup, and asynchronous embedded writer and reader clients.
+</Update>
+
+<Update
+  label="July 2026"
+  rss={{
+    title: "HelixDB is now open source",
+    description: "Open-source HelixDB, a new query planner, embedded execution, and vector prefiltering"
+  }}
+>
+- **Open-source database** — the engine moved out of `helix-hyperscale` into the public, modular `helix-db` workspace.
+- **New query planner** — a dedicated logical and physical planning layer optimizes the typed operation-tree AST before execution.
+- **[Embedded database](/database/helix-db/start-here/local-development/embedded-database)** — run the same engine and queries in process with memory, disk, or object storage.
+- **[Vector prefiltering](/database/helix-db/query-guides/prefiltering#vector-prefiltering)** — traverse and filter an exact candidate set before vector ranking, so results cannot escape graph or permission boundaries.
+</Update>
+
+<Update
+  label="June 2026"
+  rss={{
+    title: "Row bindings, Python SDK, and CLI improvements",
+    description: "Multi-hop row bindings across the TypeScript/Rust/Go SDKs, a new Python SDK, and CLI 3.0.6 improvements"
+  }}
+>
+- **[Row bindings](/database/helix-db/query-guides/advanced)** — `bind` + `projectBindings` / `projectDistinctBindings` correlate values captured at different hops of a single traversal.
+- **Python SDK** — new zero-dependency synchronous SDK (`helix-db`, imported as `helixdb`).
+- **CLI 3.0.6** — `--path` flag on `helix add`.
+</Update>
+
+<Update
+  label="May 2026"
+  rss={{
+    title: "SDK updates & query improvements",
+    description: "Better cache metrics for better query insights, query plan improvements, `helix chef` command for local bootstrap, and CLI DX improvements"
+  }}
+>
+- **Go SDK**
+- **Better cache metrics for better query insights**
+- **Query plan improvements**
+- **`helix chef` command for local bootstrap**
+- **CLI DX improvements**
+</Update>
+
+<Update
+  label="April 2026"
+  rss={{
+    title: "Better, Faster, Stronger",
+    description: "Major performance improvements and better reliability"
+  }}
+>
+- **Local docker deployment**
+- **Query plan improvements**
+- **Query insights, metrics and suggestions**
+- **Stability and reliability improvements**
+- **Better memory usage and caching**
+</Update>
+
+<Update
+  label="April 2026"
+  rss={{
+    title: "HelixDB Enterprise v1.0.0",
+    description: "HelixDB Enterprise launched on April 2, 2026"
+  }}
+>
+
+## Launch 🚀
+
+- Graph database with vector search and full-text search
+- Fully ACID
+- Queries via Rust DSL
+- Backed by object storage
+- Multi-tenancy included by default
+</Update>

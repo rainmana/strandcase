@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package helixdb.server.v1;
+
+service HelixDbServer {
+  rpc ExecuteQuery(QueryJsonRequest) returns (QueryJsonResponse);
+  // body is the same lossless JSON request/result contract as POST /v2/cypher.
+  rpc ExecuteCypher(QueryJsonRequest) returns (QueryJsonResponse);
+  // body is the POST /v2/cypher/explain request/result contract. The
+  // statement is planned, never executed, so request options apply as a read.
+  rpc ExplainCypher(QueryJsonRequest) returns (QueryJsonResponse);
+  // body is the POST /v2/sql request; the result and errors are those of
+  // ExecuteCypher for the translated statement.
+  rpc ExecuteSql(QueryJsonRequest) returns (QueryJsonResponse);
+  // body is the POST /v2/sql/explain request/result contract, applied like
+  // ExplainCypher.
+  rpc ExplainSql(QueryJsonRequest) returns (QueryJsonResponse);
+  rpc Health(HealthRequest) returns (HealthResponse);
+}
+
+message QueryJsonRequest {
+  bytes body = 1;
+  bool warm_only = 2;
+  bool require_writer = 3;
+  // Unset or true returns a write once it is durable. False returns once it is
+  // applied on the writer, so a crash before its WAL upload loses it. Presence
+  // matters: a plain bool could not tell a client that never set this from one
+  // that chose to skip the wait.
+  optional bool await_durable = 4;
+}
+
+message QueryJsonResponse {
+  bytes body = 1;
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  bool ready = 1;
+  string mode = 2;
+  string index_runtime = 3;
+  reserved 4;
+  reserved "text_index_runtime";
+  // Entities the index worker holds back because a queued operation of
+  // theirs can never fit a publication under the current limits, or because
+  // applying their queued change fails the same way every time. Only the
+  // count: the writer's logs name each one.
+  uint64 blocked_index_entity_count = 5;
+  // Whether storage still serves: "open", or "fenced" once a newer writer
+  // opened the same store, "failed" once a storage task failed, "closed"
+  // while shutting down. Only "open" can be ready.
+  string storage = 6;
+}

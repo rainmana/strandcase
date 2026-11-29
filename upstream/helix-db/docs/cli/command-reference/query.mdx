@@ -1,0 +1,170 @@
+---
+title: "helix query"
+sidebarTitle: "query"
+description: "Execute a direct Helix v3 query against a local instance or a Cloud database"
+pageType: "Reference"
+---
+
+<div className="flex flex-wrap gap-2"><Badge color="gray" size="sm">Reference</Badge></div>
+
+Send one v3 query request to a local instance or a Helix Cloud database and print the JSON
+response. Local and Cloud.
+
+## Usage
+
+```bash
+helix query [INSTANCE] --file <request.json>
+helix query [INSTANCE] --body '<v3-json>'
+helix query [INSTANCE] -e '<typescript-expression>'
+helix query [INSTANCE] --ts-file <query.ts>
+```
+
+Exactly one input is required. Query bundles are not supported.
+
+## Request shape
+
+A `--file` or `--body` request is one JSON object, the envelope `POST /v2/query` accepts.
+`helix init local` writes this one, which counts `User` nodes, to `examples/request.json`:
+
+```json
+{
+  "request_type": "read",
+  "query_name": "node_count",
+  "query": {
+    "read": {
+      "entries": [
+        {
+          "query": {
+            "name": "node_count",
+            "root": {
+              "count": {
+                "input": {
+                  "nodes_where": {
+                    "predicate": {
+                      "eq": {
+                        "left": { "property": "$label" },
+                        "right": { "constant": { "string": "User" } }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "returns": ["node_count"]
+    }
+  }
+}
+```
+
+| Field | Description |
+| --- | --- |
+| `request_type` | Required. Lowercase `"read"` or `"write"`, matching the batch under `query`. |
+| `query` | Required. One `read` or `write` batch with `entries[]` and `returns[]`. Each entry names one operation tree whose innermost input is a source operation. |
+| `query_name` | Optional name for logs and query diagnostics. May be `null`. |
+| `parameters`, `parameter_types` | Optional named values and their declared types. |
+
+The CLI checks only `request_type` and that `query` exists; the server validates the rest. See the
+[request envelope](/database/helix-db/query-guides/http-api#request-envelope) for every field, and
+[Reading data](/database/helix-db/query-guides/reading-data) and
+[Writing data](/database/helix-db/query-guides/writing-data) for the operations. `-e` and
+`--ts-file` build this JSON with the TypeScript SDK.
+
+## Arguments
+
+| Argument | Description |
+| --- | --- |
+| `INSTANCE` | Instance name from `helix.toml`, or an explicit `tenant:<id>` / `cluster:<id>` Cloud database. See [Target resolution](#target-resolution) for the default. |
+
+## Options
+
+### Input (pick one)
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `-f`, `--file <REQUEST.json>` | Read the request from a JSON file. | — |
+| `--body <JSON>` | Read the request from an inline JSON string. | — |
+| `-e`, `--ts <TS>` | Build the request from a TypeScript DSL expression, like `mysql -e`. | — |
+| `--ts-file <QUERY.ts>` | Build the request from a TypeScript DSL file. | — |
+
+### Connection (local only)
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--host <HOST>` | Override the host. | `localhost` |
+| `--port <PORT>` | Override the port. | The instance's port in `helix.toml` |
+| `--warm` | `read` requests only: pre-warm caches with the `X-Helix-Warm` header. | Off |
+
+### Output
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print the response as compact JSON only, with no footer. | Off (highlighted, pretty-printed) |
+
+## Behavior
+
+### Target resolution
+
+- A typed `tenant:<id>` / `cluster:<id>` target works without a `helix.toml`.
+- With no target, the CLI uses the `dev` instance (local or Cloud), then the only instance, then a picker in a terminal.
+- Otherwise it fails and lists the instances you can pass.
+
+### Local queries
+
+- Local queries post to the auth-disabled local `/v2/query`.
+- `--host`, `--port`, and read-only `--warm` are local options; Cloud targets reject them.
+- If nothing is listening, the error suggests `helix start <instance>`.
+
+### Cloud queries
+
+Cloud queries use your WorkOS session and go through the broker, the Helix Cloud backend service
+that forwards them to your database. The CLI never calls the gateway (the endpoint applications
+reach with an application key) directly.
+
+- `read` posts to `/v1/databases:query-read` and needs `database.query.read` on the database's
+  project; `write` posts to `/v1/databases:query-write` and needs `database.query.write`.
+- The body is `{"database":{"tenantId":"<id>"},"queryJson":"<base64 request>"}` (`clusterId` for a
+  dedicated cluster); the CLI decodes the reply's `responseJson` and `statusCode`. This API accepts
+  only WorkOS sessions, not service credentials or application keys; see
+  [Run in CI](/cli/scripting#helix-cloud).
+- The backend rejects an operation/envelope mismatch before gateway dispatch.
+- No database key, custom auth header, or direct gateway URL is accepted.
+- A mutation is never retried after dispatch, timeout, or ambiguous transport failure.
+- Cloud query bodies, parameters, results, operational gateway authorization, and credentials are not logged by the broker.
+
+### TypeScript input
+
+- `-e` and `--ts-file` need Node.js 20+ on `PATH`. The expression must evaluate to a `readBatch()` or `writeBatch()` builder. No running instance is needed to build the request.
+- The first run `npm install`s the pinned `@helix-db/helix-db@4.0.0` SDK into `ts-runtime/` under the Helix cache directory (override with `HELIX_CACHE_DIR`), so it needs npm and npm registry access. Later runs reuse it.
+- Without Node.js the command fails with `Node.js is required to run TypeScript queries`; without npm on the first run, with `npm is required to install the TypeScript query runtime`. Use `--file` or `--body` instead.
+
+### Output
+
+- The response goes to stdout as syntax-highlighted, pretty-printed JSON. A dim footer with the HTTP status, latency, and target (for example `200 OK · 12ms · dev`) goes to stderr, so stdout stays pipeable.
+- `--json` prints only the compact JSON response. `--quiet` still prints the response but drops the footer.
+- An empty response prints nothing. A non-2xx response fails with the HTTP status and body.
+
+## Examples
+
+```bash
+# Send a request file to the default target
+helix query --file examples/request.json
+
+# Target a named local instance and print one line of JSON
+helix query dev --file examples/request.json --json
+
+# Build the request from a TypeScript DSL expression
+helix query -e 'readBatch().varAs("c", g().nWithLabel("User").count()).returning(["c"])'
+
+# Query an explicit Cloud database, no helix.toml needed
+helix query tenant:<id> --file request.json
+```
+
+## Related
+
+- [`helix shell`](/cli/command-reference/shell) — send several requests interactively.
+- [`helix start`](/cli/command-reference/start) — start the local instance you query.
+- [Local workflow](/cli/workflows/local) — iterate on queries locally.
+- [Helix Cloud workflow](/cli/workflows/helix_cloud) — query a Cloud database.

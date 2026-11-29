@@ -1,0 +1,2655 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "HelixDB HTTP API",
+    "version": "2.0.0",
+    "summary": "Execute operation-tree and Cypher queries against HelixDB",
+    "description": "The v2 operation-tree query contract and the Cypher execution and read-only planning contract are available on local servers and Helix Cloud gateways. Local servers have no authentication. A Helix Cloud gateway decodes `Content-Encoding: gzip` or `x-gzip` request bodies and applies its 2 MiB limit after decoding, refuses other codings with 415, and gzips responses for `Accept-Encoding: gzip`; local servers do neither. The health operations describe a local server; a gateway instead serves unauthenticated `GET /health` and `GET /readyz`, whose bodies this document does not describe. On a local server, an unknown path or method returns an empty 404 or 405; Helix Cloud gateways answer unknown paths with 403 forbidden for a database key, or 400 invalid_request without authorization.",
+    "termsOfService": "https://www.helix-db.com/terms",
+    "contact": {
+      "name": "HelixDB",
+      "url": "https://www.helix-db.com/developers"
+    },
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    }
+  },
+  "externalDocs": {
+    "description": "HelixDB HTTP API documentation",
+    "url": "https://docs.helix-db.com/database/helix-db/query-guides/http-api"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:6969",
+      "description": "Default local HelixDB server"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Queries",
+      "description": "Execute serialized HelixDB operation trees."
+    },
+    {
+      "name": "Cypher",
+      "description": "Execute or explain the supported Cypher profile on a local HelixDB server or a Helix Cloud gateway."
+    },
+    {
+      "name": "SQL",
+      "description": "Execute or explain SQL statements on a local HelixDB server or a Helix Cloud gateway by translating them to the supported Cypher profile."
+    },
+    {
+      "name": "Health",
+      "description": "Inspect a local server's liveness, readiness, and setup. A Helix Cloud gateway serves GET /health and GET /readyz instead."
+    }
+  ],
+  "paths": {
+    "/v2/query": {
+      "post": {
+        "operationId": "executeQuery",
+        "summary": "Execute a HelixDB query",
+        "description": "Executes one read or write batch. request_type must match the closed read or write variant under query. Local servers accept request bodies up to 16 MiB and apply no execution deadline; a write that waits for durability still returns 408 if its WAL upload exceeds 30 seconds. Helix Cloud gateways accept request bodies up to 2 MiB after gzip decoding.",
+        "x-helix-request-body-limits": {
+          "localBytes": 16777216,
+          "helixCloudBytes": 2097152
+        },
+        "servers": [
+          {
+            "url": "http://localhost:6969",
+            "description": "Default local HelixDB server"
+          },
+          {
+            "url": "https://{gatewayHost}",
+            "description": "Helix Cloud query gateway from the database connection details",
+            "variables": {
+              "gatewayHost": {
+                "default": "cluster.helix-db.com",
+                "description": "Placeholder only. Replace it with the managed gateway hostname shown in the Helix Cloud dashboard."
+              }
+            }
+          }
+        ],
+        "tags": [
+          "Queries"
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DatabaseId"
+          },
+          {
+            "$ref": "#/components/parameters/WarmOnly"
+          },
+          {
+            "$ref": "#/components/parameters/RequireWriter"
+          },
+          {
+            "$ref": "#/components/parameters/AwaitDurable"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "Maximum body size: 16 MiB on a local HelixDB server, and 2 MiB after gzip decoding on a Helix Cloud gateway. Only Helix Cloud decodes `Content-Encoding: gzip`.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QueryRequest"
+              },
+              "examples": {
+                "read": {
+                  "summary": "Count User nodes",
+                  "value": {
+                    "request_type": "read",
+                    "query_name": "node_count",
+                    "query": {
+                      "read": {
+                        "entries": [
+                          {
+                            "query": {
+                              "name": "node_count",
+                              "root": {
+                                "count": {
+                                  "input": {
+                                    "nodes_where": {
+                                      "predicate": {
+                                        "eq": {
+                                          "left": {
+                                            "property": "$label"
+                                          },
+                                          "right": {
+                                            "constant": {
+                                              "string": "User"
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        ],
+                        "returns": [
+                          "node_count"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "write": {
+                  "summary": "Create one User node",
+                  "value": {
+                    "request_type": "write",
+                    "query_name": "create_user",
+                    "query": {
+                      "write": {
+                        "entries": [
+                          {
+                            "query": {
+                              "name": "user",
+                              "root": {
+                                "add_n": {
+                                  "label": "User",
+                                  "properties": [
+                                    [
+                                      "name",
+                                      {
+                                        "value": {
+                                          "string": "Alice"
+                                        }
+                                      }
+                                    ]
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ],
+                        "returns": [
+                          "user"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Query executed successfully.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QueryResponse"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Helix Cloud completed a cache-warming read and intentionally omitted the response body."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "$ref": "#/components/responses/PaymentRequired"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "408": {
+            "$ref": "#/components/responses/RequestTimeout"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/PayloadTooLarge"
+          },
+          "415": {
+            "$ref": "#/components/responses/UnsupportedContentEncoding"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Unavailable"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Get process health",
+        "description": "Reports process liveness and the current database, storage and index-runtime state. Liveness returns 200 even when ready is false, including for a writer a newer writer fenced: restarting it would fence that writer in turn. It returns 503 only once storage failed, when a restart may help.",
+        "tags": [
+          "Health"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The server process is alive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage failed (`storage` is `failed`). Restart the process.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "getReadiness",
+        "summary": "Get database readiness",
+        "description": "Returns 200 when the database's storage is open and its index runtime is ready to serve queries, and 503 from when storage stops serving: once a newer writer opened the same store and fenced this writer, for good, or once storage failed. A fenced writer notices within about a second, with or without traffic.",
+        "tags": [
+          "Health"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The database is ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Storage no longer serves (`storage` is not `open`). A fenced writer stays 503 until it is restarted, which should wait until the writer that fenced it is gone.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v2/diagnostics": {
+      "get": {
+        "operationId": "getDiagnostics",
+        "summary": "Diagnose the server's setup",
+        "description": "Runs read-only checks of how this server is set up and returns each verdict: storage durability, the S3 bucket's region and round-trip time, the disk cache's device, free space and startup warm, memory headroom, vector and text index publication, and the missing indexes and unbounded scans of recent queries. Checks that do not apply to the configured storage are left out. Nothing is changed; the only outbound requests are HEADs of a key that does not exist in the bucket, an unsigned HEAD of the bucket for its region, and the EC2 or ECS metadata endpoint, each bounded by a short timeout. `?audit=labels` also audits stored data: `indexes.label_bitmaps` reads every node and edge row once and checks that each is in its label's bitmap, which label scans and index builds read. Audits run only when asked for, one at a time; requests that arrive while one runs share its result. `helix doctor` renders this report.",
+        "tags": [
+          "Health"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "audit",
+            "in": "query",
+            "required": false,
+            "description": "An audit of stored data to run after the checks. `labels` adds the `indexes.label_bitmaps` check. Any other value is rejected with `invalid_request_option`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "labels"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every applicable check, in report order, then the requested audit's check.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticsReport"
+                },
+                "example": {
+                  "uptime_secs": 3600,
+                  "checks": [
+                    {
+                      "id": "storage.s3_region",
+                      "category": "storage",
+                      "status": "pass",
+                      "summary": "S3 bucket is in this server's region",
+                      "detail": "Bucket helix-data and this server are both in us-east-2."
+                    },
+                    {
+                      "id": "cache.device",
+                      "category": "cache",
+                      "status": "warn",
+                      "summary": "The disk cache is on network block storage",
+                      "detail": "/var/cache/helix is on nvme0n1 (Amazon Elastic Block Store). Each cache miss pays network-disk latency and draws on the volume's IOPS limit; local NVMe answers several times faster.",
+                      "fix": "Run on an instance with local NVMe (for example the i4i, i8g, m7gd or c7gd families) and mount it at /var/cache/helix, or point HELIX_DISK_CACHE_DIR at it."
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/v2/cypher": {
+      "post": {
+        "operationId": "executeCypher",
+        "summary": "Execute a Cypher statement",
+        "description": "Executes the supported Cypher read/CRUD profile. The server derives read/write effects from the statement; Helix Cloud routes reads to readers and writes to the elected writer. Modifying statements execute atomically in one write transaction. X-Helix-Warm is valid only for reads; X-Helix-Await-Durable:true is valid only for writes. Local servers accept request bodies up to 16 MiB. Helix Cloud gateways accept request bodies up to 2 MiB. Local servers apply a 30-second default deadline and Helix Cloud applies the database's query time limit. The response limit is 16 MiB, and resource exhaustion returns an error instead of truncation.",
+        "tags": [
+          "Cypher"
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-helix-request-body-limits": {
+          "localBytes": 16777216,
+          "helixCloudBytes": 2097152
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DatabaseId"
+          },
+          {
+            "$ref": "#/components/parameters/WarmOnly"
+          },
+          {
+            "$ref": "#/components/parameters/RequireWriter"
+          },
+          {
+            "$ref": "#/components/parameters/AwaitDurable"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CypherRequest"
+              },
+              "examples": {
+                "read": {
+                  "summary": "Find people by a parameter",
+                  "value": {
+                    "query": "MATCH (n:Person) WHERE n.age >= $age RETURN n.name AS name",
+                    "parameters": {
+                      "age": 30
+                    },
+                    "query_name": "adults"
+                  }
+                },
+                "write": {
+                  "summary": "Create a labeled node",
+                  "value": {
+                    "query": "CREATE (n:Person {name:$name}) RETURN n",
+                    "parameters": {
+                      "name": "Ada"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Statement executed successfully, including writes without RETURN.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherResponse"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Helix Cloud completed a cache-warming read and intentionally omitted the response body."
+          },
+          "400": {
+            "description": "Malformed or oversized body, invalid request options, a missing or disallowed Helix Cloud database header, or a classified Cypher compile/runtime error. The local 16 MiB body limit returns invalid_request_body with this status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Helix Cloud API key is invalid. Gateway errors use the native {error,msg} envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Helix Cloud query processing is disabled because the tenant has exhausted its credit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Helix Cloud API key cannot run this statement; a read-only key can read and explain but not write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The statement reached a missing index.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The statement exceeded its deadline: 30 seconds on a local server (`query_deadline_exceeded`), or the Helix Cloud query time limit (`query_timeout`). A write that waits for durability also returns 408, once applied, if its WAL upload exceeds 30 seconds. A write may have committed: read the state back before resending.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A storage transaction conflict (`transaction_conflict`, `retryable: true`) or a conflict with the database's state, such as `unique_constraint_violation` (`retryable: false`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The Helix Cloud gateway rejected a request body larger than 2 MiB before parsing it, with payload_too_large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A Helix Cloud gateway refused a Content-Encoding other than gzip or identity (`unsupported_content_encoding`).",
+            "headers": {
+              "Accept-Encoding": {
+                "description": "The content coding the gateway accepts.",
+                "schema": {
+                  "const": "gzip"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Branch on `error`: a Cypher resource limit (`resource_limit`; inspect details.detail) fails again when resent unchanged and carries no retryable; a Helix Cloud rate limit (`rate_limited`) carries Retry-After; `index_backpressure` carries `retryable: true` and committed nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal planner, storage, execution-control, or serialization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Writer required, server access mode unavailable, or uncertain write commit. A local uncertain outcome carries retryable:false; Helix Cloud reports one as write_outcome_unknown with retryable:false, like native queries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "http://localhost:6969",
+            "description": "Default local HelixDB server"
+          },
+          {
+            "url": "https://{gatewayHost}",
+            "description": "Helix Cloud query gateway from the database connection details",
+            "variables": {
+              "gatewayHost": {
+                "default": "cluster.helix-db.com",
+                "description": "Placeholder only. Replace it with the managed gateway hostname shown in the Helix Cloud dashboard."
+              }
+            }
+          }
+        ]
+      }
+    },
+    "/v2/cypher/explain": {
+      "post": {
+        "operationId": "explainCypher",
+        "summary": "Explain a Cypher statement",
+        "description": "Parses, binds, and plans one statement against the current catalog without executing it. Uses read request options even for a modifying statement, so Helix Cloud routes it as a read and a read-only key may explain writes. X-Helix-Await-Durable:true is invalid. Local servers accept request bodies up to 16 MiB. Helix Cloud gateways accept request bodies up to 2 MiB. Local servers apply a 30-second default deadline and Helix Cloud applies the database's query time limit. The response limit is 16 MiB, and resource exhaustion returns an error instead of truncation.",
+        "tags": [
+          "Cypher"
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-helix-request-body-limits": {
+          "localBytes": 16777216,
+          "helixCloudBytes": 2097152
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DatabaseId"
+          },
+          {
+            "$ref": "#/components/parameters/WarmOnly"
+          },
+          {
+            "$ref": "#/components/parameters/RequireWriter"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CypherRequest"
+              },
+              "examples": {
+                "read": {
+                  "summary": "Find people by a parameter",
+                  "value": {
+                    "query": "MATCH (n:Person) WHERE n.age >= $age RETURN n.name AS name",
+                    "parameters": {
+                      "age": 30
+                    },
+                    "query_name": "adults"
+                  }
+                },
+                "write": {
+                  "summary": "Create a labeled node (plan only)",
+                  "value": {
+                    "query": "CREATE (n:Person {name:$name}) RETURN n",
+                    "parameters": {
+                      "name": "Ada"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Statement planned without execution.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherExplanation"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Helix Cloud completed a cache-warming read and intentionally omitted the response body."
+          },
+          "400": {
+            "description": "Malformed or oversized body, invalid request options, a missing or disallowed Helix Cloud database header, or a classified Cypher compile/runtime error. The local 16 MiB body limit returns invalid_request_body with this status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Helix Cloud API key is invalid. Gateway errors use the native {error,msg} envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Helix Cloud query processing is disabled because the tenant has exhausted its credit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Helix Cloud API key cannot run this statement; a read-only key can read and explain but not write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Planning exceeded its deadline: 30 seconds on a local server (`query_deadline_exceeded`), or the Helix Cloud query time limit (`query_timeout`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The Helix Cloud gateway rejected a request body larger than 2 MiB before parsing it, with payload_too_large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A Helix Cloud gateway refused a Content-Encoding other than gzip or identity (`unsupported_content_encoding`).",
+            "headers": {
+              "Accept-Encoding": {
+                "description": "The content coding the gateway accepts.",
+                "schema": {
+                  "const": "gzip"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Branch on `error`: a Cypher resource limit (`resource_limit`; inspect details.detail) fails again when resent unchanged and carries no retryable; a Helix Cloud rate limit (`rate_limited`) carries Retry-After; `index_backpressure` carries `retryable: true` and committed nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal planner, storage, execution-control, or serialization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A request option requires a writer but the server is read-only, or no ready Helix Cloud database is available.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "http://localhost:6969",
+            "description": "Default local HelixDB server"
+          },
+          {
+            "url": "https://{gatewayHost}",
+            "description": "Helix Cloud query gateway from the database connection details",
+            "variables": {
+              "gatewayHost": {
+                "default": "cluster.helix-db.com",
+                "description": "Placeholder only. Replace it with the managed gateway hostname shown in the Helix Cloud dashboard."
+              }
+            }
+          }
+        ]
+      }
+    },
+    "/v2/sql": {
+      "post": {
+        "operationId": "executeSql",
+        "summary": "Execute a SQL statement",
+        "description": "Translates one SQL statement to the supported Cypher profile and executes it exactly like POST /v2/cypher: the same read/write routing, request headers, authentication, results, lossless values, and error body. SELECT becomes MATCH and RETURN, INSERT becomes CREATE, UPDATE becomes SET, and DELETE and TRUNCATE delete. Tables map to node labels and joins to relationships by syntax alone; `mappings` renames tables and join columns. `?` placeholders bind to `parameters` given as a list, in written order; `:name`, `$name` and `@name` bind to an object. Translation errors use the Cypher error body with a span in the SQL text. Helix Cloud routes reads to readers and writes to the elected writer. Local servers accept request bodies up to 16 MiB. Helix Cloud gateways accept request bodies up to 2 MiB. Local servers apply a 30-second default deadline and Helix Cloud applies the database's query time limit. The response limit is 16 MiB, and resource exhaustion returns an error instead of truncation.",
+        "tags": [
+          "SQL"
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-helix-request-body-limits": {
+          "localBytes": 16777216,
+          "helixCloudBytes": 2097152
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DatabaseId"
+          },
+          {
+            "$ref": "#/components/parameters/WarmOnly"
+          },
+          {
+            "$ref": "#/components/parameters/RequireWriter"
+          },
+          {
+            "$ref": "#/components/parameters/AwaitDurable"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SqlRequest"
+              },
+              "examples": {
+                "read": {
+                  "summary": "Join through a relationship table",
+                  "value": {
+                    "query": "SELECT p.name, m.title FROM Person p JOIN ACTED_IN r ON r.person_id = p.id JOIN Movie m ON m.id = r.movie_id WHERE p.born > ?",
+                    "parameters": [
+                      1950
+                    ]
+                  }
+                },
+                "write": {
+                  "summary": "Insert rows with table mappings",
+                  "value": {
+                    "query": "INSERT INTO people (name, born) VALUES (:name, :born)",
+                    "parameters": {
+                      "name": "Ada",
+                      "born": 1815
+                    },
+                    "mappings": {
+                      "tables": {
+                        "people": "Person"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Statement translated and executed successfully, including writes without RETURNING.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherResponse"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Helix Cloud completed a cache-warming read and intentionally omitted the response body."
+          },
+          "400": {
+            "description": "Malformed or oversized body, invalid request options, a missing or disallowed Helix Cloud database header, a SQL statement outside the translation, or a classified Cypher compile/runtime error of the translated statement. The local 16 MiB body limit returns invalid_request_body with this status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Helix Cloud API key is invalid. Gateway errors use the native {error,msg} envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Helix Cloud query processing is disabled because the tenant has exhausted its credit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Helix Cloud API key cannot run this statement; a read-only key can read and explain but not write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The statement reached a missing index.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The statement exceeded its deadline: 30 seconds on a local server (`query_deadline_exceeded`), or the Helix Cloud query time limit (`query_timeout`). A write that waits for durability also returns 408, once applied, if its WAL upload exceeds 30 seconds. A write may have committed: read the state back before resending.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A storage transaction conflict (`transaction_conflict`, `retryable: true`) or a conflict with the database's state, such as `unique_constraint_violation` (`retryable: false`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The Helix Cloud gateway rejected a request body larger than 2 MiB before parsing it, with payload_too_large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A Helix Cloud gateway refused a Content-Encoding other than gzip or identity (`unsupported_content_encoding`).",
+            "headers": {
+              "Accept-Encoding": {
+                "description": "The content coding the gateway accepts.",
+                "schema": {
+                  "const": "gzip"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Branch on `error`: a Cypher resource limit (`resource_limit`; inspect details.detail) fails again when resent unchanged and carries no retryable; a Helix Cloud rate limit (`rate_limited`) carries Retry-After; `index_backpressure` carries `retryable: true` and committed nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal planner, storage, execution-control, or serialization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Writer required, server access mode unavailable, or uncertain write commit. A local uncertain outcome carries retryable:false; Helix Cloud reports one as write_outcome_unknown with retryable:false, like native queries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "http://localhost:6969",
+            "description": "Default local HelixDB server"
+          },
+          {
+            "url": "https://{gatewayHost}",
+            "description": "Helix Cloud query gateway from the database connection details",
+            "variables": {
+              "gatewayHost": {
+                "default": "cluster.helix-db.com",
+                "description": "Placeholder only. Replace it with the managed gateway hostname shown in the Helix Cloud dashboard."
+              }
+            }
+          }
+        ]
+      }
+    },
+    "/v2/sql/explain": {
+      "post": {
+        "operationId": "explainSql",
+        "summary": "Explain a SQL statement",
+        "description": "Translates one SQL statement exactly like POST /v2/sql, then plans the translated Cypher like POST /v2/cypher/explain: against the current catalog, without executing it. Uses read request options even for a modifying statement, so Helix Cloud routes it as a read and a read-only key may explain writes. X-Helix-Await-Durable:true is invalid. Planning checks parameters, so supply every value the statement uses. Local servers accept request bodies up to 16 MiB. Helix Cloud gateways accept request bodies up to 2 MiB. The response limit is 16 MiB, and resource exhaustion returns an error instead of truncation.",
+        "tags": [
+          "SQL"
+        ],
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-helix-request-body-limits": {
+          "localBytes": 16777216,
+          "helixCloudBytes": 2097152
+        },
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DatabaseId"
+          },
+          {
+            "$ref": "#/components/parameters/WarmOnly"
+          },
+          {
+            "$ref": "#/components/parameters/RequireWriter"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SqlRequest"
+              },
+              "examples": {
+                "read": {
+                  "summary": "Join through a relationship table",
+                  "value": {
+                    "query": "SELECT p.name, m.title FROM Person p JOIN ACTED_IN r ON r.person_id = p.id JOIN Movie m ON m.id = r.movie_id WHERE p.born > ?",
+                    "parameters": [
+                      1950
+                    ]
+                  }
+                },
+                "write": {
+                  "summary": "Insert rows with table mappings (plan only)",
+                  "value": {
+                    "query": "INSERT INTO people (name, born) VALUES (:name, :born)",
+                    "parameters": {
+                      "name": "Ada",
+                      "born": 1815
+                    },
+                    "mappings": {
+                      "tables": {
+                        "people": "Person"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Statement translated and planned without execution.",
+            "headers": {
+              "Server-Timing": {
+                "$ref": "#/components/headers/ServerTiming"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherExplanation"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Helix Cloud completed a cache-warming read and intentionally omitted the response body."
+          },
+          "400": {
+            "description": "Malformed or oversized body, invalid request options, a missing or disallowed Helix Cloud database header, a SQL statement outside the translation, or a classified Cypher compile error of the translated statement. The local 16 MiB body limit returns invalid_request_body with this status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The Helix Cloud API key is invalid. Gateway errors use the native {error,msg} envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Helix Cloud query processing is disabled because the tenant has exhausted its credit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The Helix Cloud API key cannot run this statement; a read-only key can read and explain but not write.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Planning exceeded its deadline: 30 seconds on a local server (`query_deadline_exceeded`), or the Helix Cloud query time limit (`query_timeout`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The Helix Cloud gateway rejected a request body larger than 2 MiB before parsing it, with payload_too_large.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "A Helix Cloud gateway refused a Content-Encoding other than gzip or identity (`unsupported_content_encoding`).",
+            "headers": {
+              "Accept-Encoding": {
+                "description": "The content coding the gateway accepts.",
+                "schema": {
+                  "const": "gzip"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Branch on `error`: a Cypher resource limit (`resource_limit`; inspect details.detail) fails again when resent unchanged and carries no retryable; a Helix Cloud rate limit (`rate_limited`) carries Retry-After; `index_backpressure` carries `retryable: true` and committed nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal planner, storage, execution-control, or serialization failure.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "A request option requires a writer but the server is read-only, or no ready Helix Cloud database is available.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CypherError"
+                }
+              }
+            }
+          }
+        },
+        "servers": [
+          {
+            "url": "http://localhost:6969",
+            "description": "Default local HelixDB server"
+          },
+          {
+            "url": "https://{gatewayHost}",
+            "description": "Helix Cloud query gateway from the database connection details",
+            "variables": {
+              "gatewayHost": {
+                "default": "cluster.helix-db.com",
+                "description": "Placeholder only. Replace it with the managed gateway hostname shown in the Helix Cloud dashboard."
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Helix Cloud cluster API key. Local servers have no authentication and ignore it."
+      }
+    },
+    "parameters": {
+      "DatabaseId": {
+        "name": "X-Helix-Database-Id",
+        "in": "header",
+        "required": false,
+        "description": "Database identifier shown in Helix Cloud connection details. Required by the GA shared gateway, not needed by a standalone local server, and not allowed by a database-specific cluster-mode gateway. The legacy X-Helix-Tenant-Id alias is also accepted in GA mode.",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "WarmOnly": {
+        "name": "X-Helix-Warm",
+        "in": "header",
+        "required": false,
+        "description": "Warm read execution state. Valid only for read requests.",
+        "schema": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "RequireWriter": {
+        "name": "X-Helix-Require-Writer",
+        "in": "header",
+        "required": false,
+        "description": "Require the writer. A local server that is not a writer rejects the request with 503 `writer_mode_required`; a Helix Cloud gateway routes the request to the writer instead of a reader.",
+        "schema": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "AwaitDurable": {
+        "name": "X-Helix-Await-Durable",
+        "in": "header",
+        "required": false,
+        "description": "Omit it or send true, on write requests only, and success means the write is durable. Send false to acknowledge a write once it is applied on the writer, before its WAL upload; a crash before that upload loses it. A Helix Cloud gateway rejects false on a write with 400 `invalid_request`.",
+        "schema": {
+          "type": "boolean"
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Invalid JSON, query plan, vector input, request option, or Helix Cloud authentication header.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "The Helix Cloud API key is invalid.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      },
+      "PaymentRequired": {
+        "description": "Helix Cloud query processing is disabled because the tenant has exhausted its credit.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      },
+      "Forbidden": {
+        "description": "The Helix Cloud API key does not have permission to execute the query.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "The query named a node, edge, index or index operation that does not exist.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      },
+      "RequestTimeout": {
+        "description": "The query exceeded a deadline: `query_deadline_exceeded` from the engine, or `query_timeout` from a Helix Cloud wall-clock limit. A local server applies no execution deadline to /v2/query, but a write that waits for durability returns 408, once applied, if its WAL upload exceeds 30 seconds. A write may have committed: read the state back before resending.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "A conflict. `transaction_conflict` (`retryable: true`) lost to concurrent work and can be retried; a conflict with the database's state, such as `unique_constraint_violation` (`retryable: false`), committed nothing and fails again when resent.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      },
+      "PayloadTooLarge": {
+        "description": "The Helix Cloud gateway rejected a request body larger than 2 MiB before query parsing.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            },
+            "example": {
+              "error": "payload_too_large",
+              "msg": "request body exceeds the maximum allowed size"
+            }
+          }
+        }
+      },
+      "UnsupportedContentEncoding": {
+        "description": "The Helix Cloud gateway refused a Content-Encoding other than gzip or identity.",
+        "headers": {
+          "Accept-Encoding": {
+            "description": "The content coding the gateway accepts.",
+            "schema": {
+              "const": "gzip"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            },
+            "example": {
+              "error": "unsupported_content_encoding",
+              "msg": "Content-Encoding must be gzip or identity"
+            }
+          }
+        }
+      },
+      "RateLimited": {
+        "description": "Branch on `error`. `rate_limited`: the Helix Cloud gateway rate limit was exceeded; wait for Retry-After. `query_memory_limit_exceeded`: the query exceeded its memory budget; it fails again when resent unchanged and carries no retryable. `index_backpressure` (`retryable: true`): the database rejected a write because a vector or text index already retains its maximum unpublished work, or a whole-index strong search whose answer lies behind more than 800 unpublished changes (eventual and prefiltered searches are never rejected this way), or a strong text search that would analyze more unpublished text in its partition than its bound allows (512 MiB of analysis by default), or a strong vector search that would score more unpublished vector work than its bound allows (by default the index's retained-byte limit, which writes reach first). Eventual searches are never rejected for unpublished text or vector work. Backpressure rejects the whole request (writes before commit).",
+        "headers": {
+          "Retry-After": {
+            "description": "Delay before retrying, when supplied by the gateway.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "An internal query, storage, or serialization failure occurred.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      },
+      "Unavailable": {
+        "description": "A required writer or ready database is unavailable, or, with `retryable: false`, a write's commit outcome is unknown.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/QueryError"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "QueryRequest": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ReadQueryRequest"
+          },
+          {
+            "$ref": "#/components/schemas/WriteQueryRequest"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "request_type",
+          "mapping": {
+            "read": "#/components/schemas/ReadQueryRequest",
+            "write": "#/components/schemas/WriteQueryRequest"
+          }
+        }
+      },
+      "ReadQueryRequest": {
+        "type": "object",
+        "required": [
+          "request_type",
+          "query"
+        ],
+        "properties": {
+          "request_type": {
+            "const": "read"
+          },
+          "query_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional diagnostic name. It does not create a stored endpoint."
+          },
+          "query": {
+            "$ref": "#/components/schemas/ReadBatchQuery"
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/QueryParameters"
+          },
+          "parameter_types": {
+            "$ref": "#/components/schemas/QueryParameterTypes"
+          },
+          "search_consistency": {
+            "type": "string",
+            "enum": [
+              "strong",
+              "eventual"
+            ],
+            "default": "strong",
+            "description": "Visibility of committed vector/text changes the index worker has not published yet. `strong` searches every committed change; `eventual` overlays a bounded budget of unpublished changes per search and may omit the rest until publication."
+          }
+        },
+        "dependentRequired": {
+          "parameter_types": [
+            "parameters"
+          ]
+        },
+        "additionalProperties": false
+      },
+      "WriteQueryRequest": {
+        "type": "object",
+        "required": [
+          "request_type",
+          "query"
+        ],
+        "properties": {
+          "request_type": {
+            "const": "write"
+          },
+          "query_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional diagnostic name. It does not create a stored endpoint."
+          },
+          "query": {
+            "$ref": "#/components/schemas/WriteBatchQuery"
+          },
+          "parameters": {
+            "$ref": "#/components/schemas/QueryParameters"
+          },
+          "parameter_types": {
+            "$ref": "#/components/schemas/QueryParameterTypes"
+          },
+          "search_consistency": {
+            "const": "strong",
+            "description": "Write batches always search strongly and see their own uncommitted changes."
+          }
+        },
+        "dependentRequired": {
+          "parameter_types": [
+            "parameters"
+          ]
+        },
+        "additionalProperties": false
+      },
+      "ReadBatchQuery": {
+        "type": "object",
+        "required": [
+          "read"
+        ],
+        "properties": {
+          "read": {
+            "$ref": "#/components/schemas/Batch"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WriteBatchQuery": {
+        "type": "object",
+        "required": [
+          "write"
+        ],
+        "properties": {
+          "write": {
+            "$ref": "#/components/schemas/Batch"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Batch": {
+        "type": "object",
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BatchEntry"
+            }
+          },
+          "returns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          }
+        },
+        "additionalProperties": false
+      },
+      "BatchEntry": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "query"
+            ],
+            "properties": {
+              "query": {
+                "$ref": "#/components/schemas/NamedQuery"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "for_each"
+            ],
+            "properties": {
+              "for_each": {
+                "type": "object",
+                "required": [
+                  "param",
+                  "body"
+                ],
+                "properties": {
+                  "param": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "body": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/BatchEntry"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "NamedQuery": {
+        "type": "object",
+        "required": [
+          "root"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "root": {
+            "$ref": "#/components/schemas/OperationTree"
+          },
+          "condition": {
+            "$ref": "#/components/schemas/BatchCondition"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BatchCondition": {
+        "description": "Externally tagged condition for a conditional batch entry.",
+        "oneOf": [
+          {
+            "type": "string",
+            "const": "prev_not_empty"
+          },
+          {
+            "type": "object",
+            "required": [
+              "var_not_empty"
+            ],
+            "properties": {
+              "var_not_empty": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "var_empty"
+            ],
+            "properties": {
+              "var_empty": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "var_min_size"
+            ],
+            "properties": {
+              "var_min_size": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                ],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "OperationTree": {
+        "type": "object",
+        "minProperties": 1,
+        "maxProperties": 1,
+        "description": "One externally tagged, snake_case HelixDB AstNode operation. Source operations start a traversal; subsequent operations contain their predecessor under input. Use a typed HelixDB SDK or the query documentation to construct this recursive tree.",
+        "additionalProperties": true,
+        "examples": [
+          {
+            "nodes": {
+              "reference": "all"
+            }
+          },
+          {
+            "count": {
+              "input": {
+                "nodes": {
+                  "reference": "all"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "QueryParameters": {
+        "type": "object",
+        "propertyNames": {
+          "minLength": 1
+        },
+        "additionalProperties": {
+          "$ref": "#/components/schemas/QueryParameterValue"
+        }
+      },
+      "QueryParameterValue": {
+        "description": "JSON-compatible runtime parameter. Datetimes are RFC 3339 strings when declared as date_time. Raw bytes cannot be represented on the JSON route. Integer and floating-point JSON numbers are accepted for f32 and f64 declarations and converted to the declared type. Values must be finite; f32 values must fit within its finite range.",
+        "anyOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer",
+            "format": "int64"
+          },
+          {
+            "type": "number",
+            "format": "double"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryParameterValue"
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/QueryParameterValue"
+            }
+          }
+        ]
+      },
+      "QueryParameterTypes": {
+        "type": "object",
+        "description": "When present, keys must exactly match parameters. Typed and untyped parameters cannot be mixed. Floating-point declarations accept integer or floating-point JSON numbers and convert them to the declared f32 or f64 type.",
+        "propertyNames": {
+          "minLength": 1
+        },
+        "additionalProperties": {
+          "$ref": "#/components/schemas/QueryParameterType"
+        }
+      },
+      "QueryParameterType": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "bool",
+              "i64",
+              "f32",
+              "f64",
+              "string",
+              "date_time",
+              "value",
+              "object"
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "array"
+            ],
+            "properties": {
+              "array": {
+                "$ref": "#/components/schemas/QueryParameterType"
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "object"
+            ],
+            "properties": {
+              "object": {
+                "type": "object",
+                "description": "Declared fields of an object parameter. A value must have these fields, except nullable ones, which it may omit (they stay absent); it must not have others. Each is normalized to its declared type; null satisfies only a value or nullable field. Field names must be unique.",
+                "minProperties": 1,
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/QueryParameterType"
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "required": [
+              "nullable"
+            ],
+            "properties": {
+              "nullable": {
+                "$ref": "#/components/schemas/QueryParameterType",
+                "description": "null, or a value of this type normalized to it."
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "QueryResponse": {
+        "type": "object",
+        "description": "Returned variables keyed by the names listed in the batch returns array.",
+        "additionalProperties": true,
+        "example": {
+          "node_count": 42
+        }
+      },
+      "QueryError": {
+        "type": "object",
+        "description": "Stable error envelope returned by local servers and Helix Cloud gateways.",
+        "required": [
+          "error",
+          "msg"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Stable snake_case error code."
+          },
+          "msg": {
+            "type": "string",
+            "description": "Human-readable diagnostic message."
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Present only when the code's failure class settles it: true for a retryable conflict (409) and `index_backpressure` (429), which committed nothing; false for a conflict with the database's state (409), such as `unique_constraint_violation`, and for an unknown write outcome (503). Absence is not permission to retry."
+          }
+        },
+        "additionalProperties": false,
+        "example": {
+          "error": "invalid_query_json",
+          "msg": "invalid query JSON: expected value"
+        }
+      },
+      "HealthResponse": {
+        "type": "object",
+        "required": [
+          "ready",
+          "mode",
+          "storage",
+          "index_runtime",
+          "blocked_index_entity_count"
+        ],
+        "properties": {
+          "ready": {
+            "type": "boolean",
+            "description": "Whether the server serves queries: storage is open and the index runtime is ready."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "reader",
+              "writer"
+            ],
+            "description": "Configured database mode."
+          },
+          "storage": {
+            "type": "string",
+            "enum": [
+              "open",
+              "fenced",
+              "failed",
+              "closed"
+            ],
+            "description": "Whether storage still serves. `fenced`: a newer writer opened the same store, so this writer fails every request with `writer_fenced_commit_outcome_unknown` until it is restarted. `failed`: a storage task failed. `closed`: storage was closed; the server stops accepting requests before it closes storage, so its probes do not report this state. Every state but `open` is final for the process."
+          },
+          "index_runtime": {
+            "type": "string",
+            "enum": [
+              "ready"
+            ],
+            "description": "Stable index-runtime readiness code."
+          },
+          "blocked_index_entity_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Nodes and edges whose queued vector or text index work the index worker holds back: either it can never fit a publication under the current limits, typically after the limits were lowered, or applying it fails the same way every time, for example on damaged index data. Only the count: the writer logs an error naming each one when it is held back. Always 0 on a reader. Rebuilt after a restart as publication reaches them again."
+          }
+        },
+        "additionalProperties": false,
+        "example": {
+          "ready": true,
+          "mode": "writer",
+          "storage": "open",
+          "index_runtime": "ready",
+          "blocked_index_entity_count": 0
+        }
+      },
+      "DiagnosticsReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "uptime_secs",
+          "checks"
+        ],
+        "properties": {
+          "uptime_secs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Seconds since the server opened its database."
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiagnosticCheck"
+            }
+          }
+        }
+      },
+      "DiagnosticCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "category",
+          "status",
+          "summary",
+          "detail"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable check identifier.",
+            "enum": [
+              "storage.durability",
+              "storage.data_device",
+              "storage.s3_region",
+              "storage.s3_latency",
+              "cache.device",
+              "cache.space",
+              "cache.warm",
+              "resources.memory",
+              "indexes.publication",
+              "indexes.label_bitmaps",
+              "indexes.dropped_storage",
+              "queries.missing_indexes",
+              "queries.unbounded_scans"
+            ]
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "storage",
+              "cache",
+              "resources",
+              "indexes",
+              "queries"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "warn",
+              "fail",
+              "skip"
+            ],
+            "description": "`warn`: works but costs performance or money. `fail`: risks losing data. `skip`: the check could not run; `detail` says why."
+          },
+          "summary": {
+            "type": "string",
+            "description": "One-line verdict."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What was observed, or why the check was skipped. May span several lines."
+          },
+          "fix": {
+            "type": "string",
+            "description": "What to change; present only for `warn` and `fail`. May contain `<instance>`, which a client that knows the instance's name substitutes."
+          }
+        }
+      },
+      "CypherInteger": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "$type",
+          "value"
+        ],
+        "properties": {
+          "$type": {
+            "const": "integer"
+          },
+          "value": {
+            "type": "string",
+            "pattern": "^[+-]?[0-9]+$",
+            "description": "Signed 64-bit decimal integer. Use this envelope outside the JavaScript safe integer range to avoid precision loss."
+          }
+        }
+      },
+      "CypherFloat": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "$type",
+          "value"
+        ],
+        "properties": {
+          "$type": {
+            "const": "float"
+          },
+          "value": {
+            "type": "string",
+            "enum": [
+              "NaN",
+              "Infinity",
+              "-Infinity"
+            ]
+          }
+        }
+      },
+      "CypherParameterMap": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "$type",
+          "value"
+        ],
+        "properties": {
+          "$type": {
+            "const": "map"
+          },
+          "value": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CypherParameterValue"
+            }
+          }
+        }
+      },
+      "CypherParameterValue": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "number",
+            "description": "Finite JSON number. Signed integers outside ±9007199254740991 should use the integer envelope. Fractional or exponent-form values retain floating-point semantics."
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CypherParameterValue"
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CypherParameterValue"
+            },
+            "not": {
+              "required": [
+                "$type"
+              ],
+              "properties": {
+                "$type": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/CypherInteger"
+          },
+          {
+            "$ref": "#/components/schemas/CypherFloat"
+          },
+          {
+            "$ref": "#/components/schemas/CypherParameterMap"
+          }
+        ],
+        "description": "Scalar, list, or map parameter. Graph elements cannot be supplied as parameters. Escape a map whose $type is a string with the map envelope. Integer input must fit signed 64-bit range."
+      },
+      "CypherMap": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "$type",
+          "value"
+        ],
+        "properties": {
+          "$type": {
+            "const": "map"
+          },
+          "value": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CypherValue"
+            }
+          }
+        }
+      },
+      "CypherValue": {
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "number",
+            "description": "Finite JSON number. Signed integers outside ±9007199254740991 should use the integer envelope. Fractional or exponent-form values retain floating-point semantics."
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CypherValue"
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CypherValue"
+            },
+            "propertyNames": {
+              "not": {
+                "const": "$type"
+              }
+            }
+          },
+          {
+            "$ref": "#/components/schemas/CypherInteger"
+          },
+          {
+            "$ref": "#/components/schemas/CypherFloat"
+          },
+          {
+            "$ref": "#/components/schemas/CypherMap"
+          },
+          {
+            "$ref": "#/components/schemas/CypherNode"
+          },
+          {
+            "$ref": "#/components/schemas/CypherRelationship"
+          },
+          {
+            "$ref": "#/components/schemas/CypherPath"
+          }
+        ],
+        "description": "Lossless recursive result value. Escape literal maps containing $type with the map envelope. Graph IDs are unsigned decimal strings; id() instead uses checked signed conversion."
+      },
+      "CypherId": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]{0,19})$",
+        "maxLength": 20,
+        "description": "Unsigned 64-bit graph identifier, 0 through 18446744073709551615, encoded as a decimal string. Never convert implicitly to a JavaScript number."
+      },
+      "CypherNode": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "$type",
+          "id",
+          "labels",
+          "properties"
+        ],
+        "properties": {
+          "$type": {
+            "const": "node"
+          },
+          "id": {
+            "$ref": "#/components/schemas/CypherId"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1
+          },
+          "properties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CypherValue"
+            },
+            "description": "User properties only; internal Helix metadata is omitted."
+          }
+        }
+      },
+      "CypherRelationship": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "$type",
+          "id",
+          "start",
+          "end",
+          "type",
+          "properties"
+        ],
+        "properties": {
+          "$type": {
+            "const": "relationship"
+          },
+          "id": {
+            "$ref": "#/components/schemas/CypherId"
+          },
+          "start": {
+            "$ref": "#/components/schemas/CypherId"
+          },
+          "end": {
+            "$ref": "#/components/schemas/CypherId"
+          },
+          "type": {
+            "type": "string",
+            "description": "Stored relationship type."
+          },
+          "properties": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CypherValue"
+            }
+          }
+        }
+      },
+      "CypherPath": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "$type",
+          "nodes",
+          "relationships"
+        ],
+        "properties": {
+          "$type": {
+            "const": "path"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CypherNode"
+            },
+            "minItems": 1
+          },
+          "relationships": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CypherRelationship"
+            }
+          }
+        },
+        "description": "Ordered walk with exactly one more node than relationship. Relationship endpoints retain their stored direction, including when traversed backwards."
+      },
+      "CypherRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Unknown fields are rejected with invalid_query_json, as is a body nested more than 127 levels deep.",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "One statement in the supported Cypher profile; empty or unsupported statements return a classified query error."
+          },
+          "parameters": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CypherParameterValue"
+            },
+            "default": {}
+          },
+          "query_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional caller-supplied query name."
+          }
+        }
+      },
+      "CypherResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "columns",
+          "rows"
+        ],
+        "properties": {
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "$ref": "#/components/schemas/CypherValue"
+              }
+            }
+          }
+        },
+        "description": "Column order defines each row. Every row has exactly columns.length cells. Duplicates are preserved unless the query removes them. Row order is guaranteed only by ORDER BY. A successful statement without RETURN has empty columns and rows. Planner diagnostics are returned separately by the explain operation."
+      },
+      "CypherErrorDetails": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "detail",
+          "phase",
+          "span"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "The specific condition within the category, in lower snake case, such as `undefined_variable` or `memory_limit`.",
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+            "examples": [
+              "undefined_variable",
+              "memory_limit"
+            ]
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "compile",
+              "runtime"
+            ]
+          },
+          "span": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "start",
+                  "end"
+                ],
+                "properties": {
+                  "start": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "end": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            ],
+            "description": "Optional half-open source span [start,end), measured in UTF-8 bytes; null when unavailable."
+          }
+        }
+      },
+      "CypherError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error",
+          "msg"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Machine-readable lower snake case code: a Cypher category, such as `syntax_error` or `resource_limit`, or a native transport or storage error code.",
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+            "examples": [
+              "syntax_error",
+              "resource_limit",
+              "transaction_conflict"
+            ]
+          },
+          "msg": {
+            "type": "string"
+          },
+          "details": {
+            "$ref": "#/components/schemas/CypherErrorDetails"
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Present only on native-envelope bodies, which have no details, when the code's failure class settles it: true for `transaction_conflict`, `request_read_view_changed`, `stale_index_generation` and `index_backpressure`; false for a conflict with the database's state, such as `unique_constraint_violation`, and for an uncertain commit outcome. Do not retry a modifying statement automatically on false."
+          }
+        },
+        "description": "Query errors include details and never retryable. Request, storage, and transaction errors retain the native envelope without details, including its optional retryable. An uncertain commit returns retryable:false; a missing retryable is not permission to retry."
+      },
+      "CypherExplainedOperator": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "position",
+          "logical",
+          "contract",
+          "graph",
+          "batch_consumer",
+          "blocking"
+        ],
+        "properties": {
+          "position": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "logical": {
+            "type": "object",
+            "description": "Resolved frontend-independent logical operator; detailed planner representation may evolve."
+          },
+          "contract": {
+            "type": "object",
+            "description": "Derived input/output slots, effects, references, correlation, multiplicity, and optimization boundaries."
+          },
+          "graph": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Selected access steps and sources, estimated_rows_per_input, and cartesian_products for MATCH; null for other operators."
+          },
+          "batch_consumer": {
+            "type": [
+              "string",
+              "object",
+              "null"
+            ],
+            "description": "Selected downstream batch consumer, or null when the selected plan materializes the relation."
+          },
+          "blocking": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "aggregation",
+                "distinct",
+                "ordering",
+                "hash_build",
+                "materialized_relation",
+                "input_before_mutation"
+              ]
+            }
+          }
+        }
+      },
+      "CypherExplanation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "effect",
+          "bindings",
+          "returns",
+          "operators",
+          "planner",
+          "notices"
+        ],
+        "properties": {
+          "effect": {
+            "type": "string",
+            "enum": [
+              "Read",
+              "Write"
+            ]
+          },
+          "bindings": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "returns": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "operators": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CypherExplainedOperator"
+            }
+          },
+          "planner": {
+            "type": "object",
+            "description": "Selected costs, cardinality/cost estimates, memo/rule work, and guardrail exhaustion. Estimates do not limit results."
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "optimizer_budget_exhausted",
+                    "cartesian_product",
+                    "cursor_dependent_batching",
+                    "buffered_response"
+                  ]
+                },
+                "operator": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        },
+        "description": "Read-only planning response. Explaining a modifying statement does not execute it. Planner internals may evolve independently of the stable columns/rows execution response."
+      },
+      "SqlRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Unknown fields are rejected with invalid_query_json, as is a body nested more than 127 levels deep.",
+        "required": [
+          "query"
+        ],
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "One SQL statement: SELECT, INSERT, UPDATE, DELETE or TRUNCATE. Statements outside the translation return a classified query error."
+          },
+          "parameters": {
+            "description": "Values for `?` placeholders as a list in written order (the first binds `$1`), or named values for `:name` and `$name` placeholders.",
+            "oneOf": [
+              {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/CypherParameterValue"
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/CypherParameterValue"
+                }
+              }
+            ],
+            "default": {}
+          },
+          "query_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional caller-supplied query name."
+          },
+          "mappings": {
+            "$ref": "#/components/schemas/SqlMappings"
+          }
+        }
+      },
+      "SqlMappings": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "How SQL names map onto the graph; keys match case-insensitively.",
+        "properties": {
+          "tables": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Table name to node label, or to relationship type for the middle table of a join.",
+            "default": {}
+          },
+          "join_columns": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "`table.column` of a join condition to relationship type; the table is the join's left table.",
+            "default": {}
+          }
+        }
+      }
+    },
+    "headers": {
+      "ServerTiming": {
+        "description": "Where the server time of the request went, in milliseconds, measured from the fully received body. `exec` is parsing, planning and execution. `commit` (graph writes) is applying the commit on the writer. `durable` is the wait for the WAL upload, present when the request waited: a graph write unless X-Helix-Await-Durable is false, and index creation or removal always. The three never overlap. Sent by local servers; an error response or an explain response reports `exec` alone.",
+        "schema": {
+          "type": "string"
+        },
+        "example": "exec;dur=1.204, commit;dur=0.310, durable;dur=41.870"
+      }
+    }
+  }
+}

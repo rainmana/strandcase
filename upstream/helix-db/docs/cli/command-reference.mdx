@@ -1,0 +1,135 @@
+---
+title: "CLI command reference"
+sidebarTitle: "All commands"
+description: "Every Helix CLI command, grouped by what it manages"
+pageType: "Reference"
+---
+
+<div className="flex flex-wrap gap-2"><Badge color="gray" size="sm">Reference</Badge></div>
+
+Every `helix` command, grouped the same way as `helix --help`. **Scope** shows whether a command
+works with local instances, Helix Cloud, or both.
+
+Cloud commands authenticate only with the WorkOS session created by `helix auth login`.
+They never accept or store application database keys or service credentials.
+
+## Getting started
+
+| Command | Scope | Purpose |
+| --- | --- | --- |
+| [`helix chef`](/cli/command-reference/chef) | Local | Bootstrap a first app with a coding agent (alias: `cook`) |
+| [`helix init`](/cli/command-reference/init) | Local, Cloud | Create a project and link an instance |
+| [`helix add`](/cli/command-reference/add) | Local, Cloud | Add an instance to `helix.toml` |
+
+## Instances and queries
+
+| Command | Scope | Purpose |
+| --- | --- | --- |
+| [`helix start`](/cli/command-reference/start) | Local | Start a local instance in the background (alias: `run`) |
+| [`helix stop`](/cli/command-reference/stop) | Local | Stop a local instance and remove its containers |
+| [`helix restart`](/cli/command-reference/restart) | Local | Restart a local instance |
+| [`helix status`](/cli/command-reference/status) | Local, Cloud | Inspect runtime or database status |
+| [`helix doctor`](/cli/command-reference/doctor) | Local | Check a local or self-hosted server's setup and recent queries' index use. A Cloud database gets only the CLI version check. |
+| [`helix logs`](/cli/command-reference/logs) | Local, Cloud | Follow local logs or list Cloud query errors |
+| [`helix query`](/cli/command-reference/query) | Local, Cloud | Execute one v3 JSON/SDK query |
+| [`helix cypher`](/cli/command-reference/cypher) | Local | Execute or explain one Cypher statement |
+| [`helix shell`](/cli/command-reference/shell) | Local, Cloud | Execute line-oriented v3 JSON queries |
+| [`helix explorer`](/cli/command-reference/explorer) | Local | Browse a running local instance in the graph Explorer |
+| [`helix prune`](/cli/command-reference/prune) | Local | Remove Helix-owned local containers, volumes, and state |
+| [`helix delete`](/cli/command-reference/delete) | Local, Cloud | Remove an instance from `helix.toml` and clean up its local state |
+
+## Helix Cloud
+
+| Command | Scope | Purpose |
+| --- | --- | --- |
+| [`helix auth`](/cli/command-reference/auth) | Cloud | Log in, inspect, or revoke the WorkOS session |
+| [`helix workspace`](/cli/command-reference/workspace) | Cloud | List or get workspaces; no global selection |
+| [`helix project`](/cli/command-reference/project) | Cloud | List, get, create, delete, or link a project |
+| [`helix cluster`](/cli/command-reference/cluster) | Cloud | List or get clusters and their active indexes |
+| [`helix database`](/cli/command-reference/database) | Cloud | Manage tenants, indexes, and application keys |
+| [`helix service-credential`](/cli/command-reference/service-credential) | Cloud | Manage workspace-owned headless credentials |
+| [`helix api`](/cli/command-reference/api) | Cloud | Call an authenticated `/v1/...` Helix Cloud API endpoint |
+
+## CLI utilities
+
+| Command | Scope | Purpose |
+| --- | --- | --- |
+| [`helix skills`](/cli/command-reference/skills) | CLI | Install, update, and list the Helix agent skills |
+| [`helix metrics`](/cli/command-reference/metrics) | CLI | Configure CLI telemetry collection |
+| [`helix update`](/cli/command-reference/update) | CLI | Update the CLI to the latest version |
+| [`helix feedback`](/cli/command-reference/feedback) | CLI | Open a pre-filled feedback issue on GitHub |
+
+## Global options
+
+These flags work with every command, except `-V`, which works only as `helix --version`.
+
+| Flag | Description |
+| --- | --- |
+| `--json` | Print the result as compact JSON on stdout, print nothing else, and never prompt. Conflicts with `--quiet` and `--verbose`. |
+| `--quiet` | Errors and final result only. |
+| `-v`, `--verbose` | Detailed output with timing information. |
+| `-h`, `--help` | Show help. `helix <command> --help` shows that command's options. |
+| `-V`, `--version` | Show the CLI version. |
+
+## Output
+
+- stdout carries only the command's result: tables, detail views, query results, one-time tokens, or the `--json` payload. It is always safe to pipe.
+- stderr carries everything else: progress sessions, spinners, warnings, hints, and errors.
+- Destructive Cloud commands (`project delete`, `database delete`, `database key revoke`, `service-credential revoke`) ask for confirmation in a terminal. Without one, or with `--json`, they fail before any request unless you pass `-y`/`--yes`. They never act on an "only candidate" they were not told about: the target must be named, linked in `helix.toml`, or picked in a terminal.
+
+See [Scripting and CI](/cli/scripting) for exit codes, JSON errors, each command's `--json` payload,
+and the commands that refuse `--json`.
+
+## Targets and resolution
+
+Instance names come from `helix.toml`. Helix Cloud workspaces, projects, clusters, and databases
+have their own IDs, slugs, and names, resolved through the Helix Cloud API. The namespaces are
+separate: `helix query production` looks for an instance named `production`, while
+`helix database get orders` looks for a Cloud database named `orders`.
+
+| Command | `INSTANCE` accepts | When omitted |
+| --- | --- | --- |
+| `start`, `stop`, `restart`, `explorer` | A local instance | `dev`, then the only local instance, then a picker in a terminal |
+| `query`, `shell`, `doctor` | Any instance, or a typed `tenant:<id>` / `cluster:<id>` Cloud database, which needs no `helix.toml` | `dev`, then the only instance, then a picker in a terminal |
+| `logs` | Any instance | Same as `query` |
+| `cypher` | A local instance | Same as `query`; a Cloud instance fails |
+| `status` | Any instance | Every instance; never prompts |
+| `prune` | A local instance | A picker in a terminal; otherwise pass `--all` |
+| `delete` | Any instance; required | — |
+
+`logs`, `status`, `cypher`, and `explorer` reject typed `tenant:<id>` / `cluster:<id>` targets; link
+the database with `helix add cloud` first. Without a terminal, a command that cannot pick a default
+fails with `no default query target` or `no default local instance` and lists the instances.
+
+## Cloud resource resolution
+
+Workspace, project, cluster, and database arguments are optional and accept an ID, slug, or display
+name, matched in that order (names are case-insensitive). Databases also accept `tenant:<id>` and
+`cluster:<id>`. Application keys and service credentials are passed by ID or name. Exception:
+`helix service-credential --grant` takes a project ID only; find it with `helix project get <project>`.
+
+An omitted resource resolves to:
+
+1. the project or databases linked in `helix.toml`;
+2. the only candidate, announced on stderr (for example `Using project <name>`);
+3. an interactive picker, in a terminal and without `--json`;
+4. otherwise, an error that lists the candidates and how to pass one.
+
+A name you pass that matches more than one resource is always an error listing the matches, even in
+a terminal; pickers only fill in arguments you left out. A resource passed by ID or as
+`tenant:<id>` / `cluster:<id>` must belong to any `--project` / `--workspace` you also pass, so
+`helix database delete tenant:<id> --project <other>` fails instead of acting outside that project.
+
+There is no global or persisted workspace or project selection. A group run without a subcommand
+lists its resources with the defaults above: `helix project` is `helix project list`. Flags such as
+`--project` go after the subcommand: `helix database list --project <project>`, not
+`helix database --project <project>`, which fails as an unexpected argument.
+
+## Removed and unsupported commands
+
+`push`, `sync`, `config`, `auth create-key`, `workspace switch`, and `project update` are not commands.
+`compile`, `check`, and `deploy` were removed; running them prints a pointer to the current workflow.
+`--format` and `--compact` were replaced by `--json`; the inline request body of `helix query` and
+`helix api` is now `--body`. `--workspace-id`, `--project-id`, and `--cluster-id` were replaced by
+the resolution above, and `helix logs --range` by plain `--start`/`--end`. Cloud resource lifecycle
+is exposed only where documented above.
