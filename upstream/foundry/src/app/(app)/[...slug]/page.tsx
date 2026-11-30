@@ -9,9 +9,7 @@ import { ClientOnly } from "./client";
 // /login/callback, /papi) is the single-page app; react-router owns the URL
 // from here. Hosted pages can be cached. The native site's MCP port is a
 // runtime setting, so its local pages read the endpoint for this server.
-export function generateStaticParams() {
-  return [];
-}
+export const generateStaticParams = LOCAL ? undefined : () => [];
 
 export default async function Page() {
   if (LOCAL) {

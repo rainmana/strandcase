@@ -42,18 +42,70 @@ def require_ports_free(ports):
                 raise RuntimeError(f"Workspace port {port} is already in use") from error
 
 
+def process_identity(pid):
+    # Linux /proc fields after "(comm)" start at field 3. PPID is 4, starttime is 22.
+    try:
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        return int(fields[1]), int(fields[19])
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        return None
+
+
+def descendants(supervisor):
+    by_parent = {}
+    for path in Path("/proc").glob("[0-9]*"):
+        pid = int(path.name)
+        identity = process_identity(pid)
+        if identity:
+            by_parent.setdefault(identity[0], []).append((pid, identity))
+    tracked = {}
+    pending = [supervisor]
+    while pending:
+        for pid, identity in by_parent.get(pending.pop(), []):
+            tracked[pid] = identity
+            pending.append(pid)
+    return tracked
+
+
+def still_exists(pid, saved):
+    identity = process_identity(pid)
+    return identity is not None and identity[1] == saved[1]
+
+
+def startup_error(code, stderr, directory):
+    # CI gets service names and known error categories without secret-bearing log lines.
+    stderr.seek(0)
+    output = stderr.read().lower()
+    logs = ("mysql-init", "mysql", "mysql-check", "graph", "storage", "foundry", "site")
+    named = [name for name in logs if (name + ".log") in output]
+    hints = []
+    for name in named or logs:
+        path = directory / "logs" / (name + ".log")
+        if path.is_file():
+            content = path.read_text(errors="replace").lower()
+            for phrase in ("error while loading shared libraries", "permission denied",
+                           "no space left on device", "address already in use", "access denied"):
+                if phrase in content:
+                    hints.append(f"{name}: {phrase}")
+    detail = ", ".join(hints or named) or "check the native service binaries and workspace ports"
+    return RuntimeError(f"Workspace exited during startup (status {code}): {detail}")
+
+
 @contextlib.contextmanager
 def running(command, env, directory, stop_signal, mcp_port, *, with_site):
     ports = (*PORTS, mcp_port, 3000) if with_site else (*PORTS, mcp_port)
     require_ports_free(ports)
-    # Signal the supervisor itself. Signalling the group here could disguise orphaned children.
-    with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL, start_new_session=True) as proc:
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as stderr, subprocess.Popen(
+        command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr,
+        start_new_session=True,
+    ) as proc:
+        tracked = {}
         try:
             token_file = directory / "secrets/site-token"
             deadline = time.monotonic() + 180
             while time.monotonic() < deadline:
-                require(proc.poll() is None, f"Workspace exited during startup (status {proc.returncode})")
+                if proc.poll() is not None:
+                    raise startup_error(proc.returncode, stderr, directory)
                 try:
                     if token_file.exists() and request(18083, "/readyz")[0] == 200:
                         break
@@ -74,24 +126,28 @@ def running(command, env, directory, stop_signal, mcp_port, *, with_site):
             require(status == 401, "Owner endpoint accepted an invalid bearer")
             if with_site:
                 verify_site()
+            tracked = descendants(proc.pid)
+            require(len(tracked) >= (5 if with_site else 4), "Expected supervised services are missing")
             yield client, token
             require(proc.poll() is None, "Workspace exited before the shutdown signal")
         finally:
+            tracked.update(descendants(proc.pid))
+            # Signal only the supervisor, then check the actual PIDs across process groups.
+            # A PID's start time prevents confusing an unrelated process which reused its ID.
             try:
                 if proc.poll() is None:
                     proc.send_signal(stop_signal)
                     require(proc.wait(timeout=90) == 0, "Supervisor returned a shutdown error")
+                require(not any(still_exists(pid, saved) for pid, saved in tracked.items()),
+                        "A native service survived supervisor shutdown")
                 require_ports_free(ports)
-                try:
-                    os.killpg(proc.pid, 0)
-                except ProcessLookupError:
-                    pass
-                else:
-                    raise RuntimeError("A child survived supervisor shutdown")
             finally:
-                # On a broken build, remove any survivors from this disposable test's process group.
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGKILL)
+                if proc.poll() is None:
+                    proc.kill()
+                for pid, saved in tracked.items():
+                    if still_exists(pid, saved):
+                        with contextlib.suppress(ProcessLookupError):
+                            os.kill(pid, signal.SIGKILL)
 
 
 def verify_site():
