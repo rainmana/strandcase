@@ -18,7 +18,7 @@ Strandcase modified the following files. This notice also identifies the modific
 | File | Modification by Strandcase contributors |
 | --- | --- |
 | [Foundry package manifest](upstream/foundry/package.json) | Removed the product tracking SDK and registered the pinned Next.js patch. |
-| [Foundry dependency lock](upstream/foundry/pnpm-lock.yaml) | Removed the tracking SDK and locked the replacement framework dependency using its patch hash. |
+| [Foundry dependency lock](upstream/foundry/pnpm-lock.yaml) | Removed the tracking SDK. Pinned Next.js 16.4.6 with the Strandcase telemetry patch and updated the Vite dependency used by Vitest to 8.3.8 for upstream security fixes. |
 | [Foundry MCP Apps view](upstream/foundry/backend/integration/apps/answer.html) | Regenerated the embedded HTML, script and style from the modified frontend. Its byte-for-byte reproduction is covered by the MCP Apps test. |
 | [HelixDB workspace lock](upstream/helix-db/Cargo.lock) | Recorded the modified workspace dependency graph. |
 | [HelixDB database fuzz lock](upstream/helix-db/crates/db/fuzz/Cargo.lock) | Updated the fuzz workspace’s locked database dependencies. |
@@ -147,7 +147,7 @@ tests/unit/workspaces.test.ts
 <summary>Added · 2 files</summary>
 
 ```text
-patches/next@16.3.8.patch
+patches/next@16.4.6.patch
 tests/unit/framework-privacy.test.ts
 ```
 
