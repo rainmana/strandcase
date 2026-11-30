@@ -82,6 +82,9 @@ jobs:
           pnpm --dir upstream/foundry install --frozen-lockfile --ignore-scripts
           node desktop/build-ui.mjs
 
+      - name: Verify the patched Foundry framework keeps telemetry off
+        run: pnpm --dir upstream/foundry exec vitest run tests/unit/framework-privacy.test.ts
+
       - name: Compile the desktop and CLI executable
         run: cargo build --locked --release --manifest-path desktop/Cargo.toml
 
