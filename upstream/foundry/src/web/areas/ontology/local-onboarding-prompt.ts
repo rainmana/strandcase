@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to describe the native workspace launcher.
 import { GOAL_APPROACH, GOAL_FORMAT, inventory } from "./goal-prompt";
 import { STAR_ASK } from "../../../shared/github-star";
 import type { OnboardingPromptInput } from "./onboarding-prompt";
@@ -17,8 +18,10 @@ export function localOnboardingPrompt(input: OnboardingPromptInput): string {
   return [
     "# Set up my local Foundry with me",
     "",
-    `My Foundry runs at ${input.origin}. Connect to its MCP at ${input.mcpUrl}. If local/.env sets FOUNDRY_MCP_PORT, use that port instead. If nothing answers there, the checkout is from before Foundry published it: in it, run git pull and then docker compose up -d --wait, which restarts Foundry's containers and keeps its data (if the port is taken, set FOUNDRY_MCP_PORT in local/.env to a free port first).`,
-    "Configure the MCP client's Authorization header from the FOUNDRY_LOCAL_TOKEN environment variable as Bearer <token>. local/README.md explains how to read this install's existing owner token into the environment. Never print the token, put it in this conversation, or copy it into the prompt. This local MCP acts as the install's owner and needs no sign-in.",
+    `My Foundry runs at ${input.origin}. Connect to its MCP at ${input.mcpUrl}. Use the address printed by my launcher if it differs.`,
+    "If my Strandcase workspace is stopped, restart it on Linux with `strandcase workspace --data-dir <workspace-dir>`, using my existing directory and the same runtime options as before. Include `--site <path-to-server.js>` to serve the full Foundry site. See `strandcase workspace --help` for the runtime paths.",
+    "The local MCP acts as the workspace owner. Configure the MCP client to read its bearer token from the FOUNDRY_LOCAL_TOKEN environment variable. I will load it privately into the client's environment from the file named by FOUNDRY_LOCAL_TOKEN_FILE in the launcher output (`<workspace-dir>/secrets/site-token`). Never print the token or ask me to paste it into chat.",
+    "For another self-hosted setup, use its configured MCP address and owner-token instructions. See “Connect your agent” in the Helix Foundry checkout's `local/README.md`.",
     `Call helix_list_workspaces and select ${known ? `“${known.workspace.name}” (${workspace})` : "my workspace"}.`,
     ...(known?.ontology
       ? [

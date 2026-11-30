@@ -4,12 +4,28 @@ The local Foundry owner interface is the compatibility target for Strandcase. Fo
 
 | Interface | Upstream behavior | Integration work |
 | --- | --- | --- |
-| Local Foundry MCP | Workspace discovery, connectors, documents, ontology generation and revision, graph reads, Ask, review, dashboards, use cases and workflows. Long operations support MCP Tasks. Ask exposes an HTML answer view. | The native recipe runs the upstream Go service and directory. Installer work must retain owner authentication, confirmations, host and origin checks, tool schemas, elicitation and resource handling. [Tool registration](../upstream/foundry/backend/integration/foundry.go) |
+| Local Foundry MCP | Workspace discovery, connectors, documents, ontology generation and revision, graph reads, Ask, review, dashboards, use cases and workflows. Long operations support MCP Tasks. Ask exposes an HTML answer view. | The Linux workspace starts the upstream Go service and its directory. Installer work must retain owner authentication, confirmations, host and origin checks, tool schemas, elicitation and resource handling. [Tool registration](../upstream/foundry/backend/integration/foundry.go) |
 | Unified Helix Cloud MCP | A single hosted endpoint provides permission-scoped database queries, administration, observability and Foundry tools. The former separate query and admin endpoints are retired. API event sources and cloud administration belong to the hosted offering. | A compatible local query adapter would need real reads and one-use write confirmations. Cloud tenant administration, OAuth and cloud metrics depend on the hosted control plane. [Upstream contract](../upstream/helix-db/docs/database/helix-cloud/connect/mcp.mdx) |
 | Helix documentation MCP | The upstream CLI registers `https://docs.helix-db.com/mcp` in coding agents. | Remote docs access requires an explicit client connection. Offline documentation search would need an index over appropriately licensed material. [CLI registration](../upstream/helix-db/crates/cli/src/setup.rs) |
 | Earlier Python MCP | `helix-py[mcp]` exposed individual graph traversal and search tools for the earlier Helix API. | Existing clients that use names such as `out_step` or `search_keyword` need their own compatibility tests and translation to the current engine. [Versioned Python package](https://pypi.org/project/helix-py/0.2.31/) |
 
-## Try the native Foundry backend on Linux
+## Start a persistent workspace on Linux
+
+Use an unprivileged account on a trusted machine. Install the Strandcase desktop or headless database build, MySQL Server and client (tested with 8.0.46), and SeaweedFS (tested with 4.47). Build the matching Foundry executable once from this checkout with Go 1.26.3. From the repository root, run the following commands.
+
+```sh
+install -d "$HOME/.local/bin"
+(cd upstream/foundry/backend && go build -o "$HOME/.local/bin/foundry" ./cmd/foundry)
+strandcase workspace --data-dir "$HOME/strandcase-data" --foundry "$HOME/.local/bin/foundry"
+```
+
+The launcher finds `mysqld`, `mysql` and `weed` on your PATH. For an unpacked installation or a server in a system sbin directory, pass their absolute paths with `--mysqld`, `--mysql` and `--weed`. See `strandcase workspace --help` for MySQL installation-directory options. Supply a new data directory or an empty one you own with mode 0700. The launcher starts MySQL on a private Unix socket, SeaweedFS with usage reporting disabled, the embedded HelixDB server, and Foundry. The graph HTTP port is 16969 and its gRPC port is 16970. The services use loopback and support one running workspace per machine.
+
+Point your MCP client at `http://localhost:8081/mcp` using Streamable HTTP. If 8081 is in use, pass `--mcp-port PORT` and use the address the launcher prints. Configure bearer authentication from the private file `<data-dir>/secrets/site-token` through your client's secret store. The launcher prints the file path. The token grants owner access. The optional website, graph and storage services are also reachable by processes on the same machine.
+
+Stop with Ctrl-C. Start the same command with the same data directory to reopen the workspace. Stop the workspace before backing up the **entire directory**, including its hidden files and secrets, and preserve permissions when restoring. The stored keys are needed to reopen connections and authenticate clients. Service logs are in `<data-dir>/logs/`. The launcher uses local executables and needs neither Python nor Docker. [License considerations for external services](LICENSING.md)
+
+## Disposable Linux test setup
 
 Use a normal, unprivileged Linux account with Go 1.26.3, MySQL Server and its command-line client 8.0.46, SeaweedFS 4.47 (`weed`), and Python 3.9 or later. The database and object store here are separate native processes with their own licenses. See the [license inventory](LICENSING.md).
 
@@ -27,7 +43,7 @@ This setup was exercised with the production backend, a real MySQL directory and
 
 ## Open the full Foundry site
 
-Keep the native launcher running with `--serve`. In another terminal, set `FOUNDRY_LOCAL_TOKEN_FILE` to the **file path** it prints. Build the local edition with Node 24 and the project's pnpm 10.17.0 toolchain. Local mode is selected at build time.
+Build the local edition once from the repository root with Node 24 and pnpm 10.17.0. Local mode is selected at build time.
 
 ```sh
 cd upstream/foundry
@@ -37,7 +53,16 @@ cp -a public .next/standalone/
 cp -a .next/static .next/standalone/.next/
 ```
 
-From that directory, start the standalone Next server. Replace the sample token-file path with the value printed for this run.
+From the Foundry directory, start or restart the persistent workspace with the same runtime options and add the standalone site.
+
+```sh
+strandcase workspace --data-dir "$HOME/strandcase-data" --foundry "$HOME/.local/bin/foundry" \
+  --site "$PWD/.next/standalone/server.js"
+```
+
+Open `http://localhost:3000` in a browser or use `strandcase foundry --port 3000` from a second terminal with the desktop build. Strandcase starts Node on loopback, supplies the token file to the site, and shuts it down with the workspace. Keep this machine private because anyone who can reach the local site can act as the owner.
+
+For the disposable test setup, keep the Python launcher running with `--serve`. Start Node manually using the token-file path the launcher prints.
 
 ```sh
 FOUNDRY_LOCAL_TOKEN_FILE=/path/from/the/native-launcher/owner-token \
@@ -46,7 +71,7 @@ HOSTNAME=127.0.0.1 PORT=3000 NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 \
 NEXT_PUBLIC_FOUNDRY_MODE=local node .next/standalone/server.js
 ```
 
-Open `http://localhost:3000` in a browser, or use `strandcase foundry --port 3000` with the GUI build. Keep the hostname and port consistent with `FOUNDRY_ORIGIN`. The Next server authenticates `/papi` requests with the owner token on the server side. This site gives anyone who can reach it owner access, so the listener binds to IPv4 loopback. Stop the site before ending the disposable backend session. [Site configuration](../upstream/foundry/src/server/config.ts) · [Standalone layout](../upstream/foundry/Dockerfile)
+Use the same site address as above. The Next server authenticates `/papi` requests with the owner token on the server side. Stop the site before ending the disposable backend session. [Site configuration](../upstream/foundry/src/server/config.ts) · [Standalone layout](../upstream/foundry/Dockerfile)
 
 The production UI redirected its root to an HTML page, served its compiled JavaScript, and returned the real owner and seeded workspace through `/papi/v1/whoami` and `/papi/v1/workspaces` against the native backend. Those checks cover site-to-backend access. Ontology generation and graph-backed workflows also need the services and model described above.
 

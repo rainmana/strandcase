@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to use the local workspace MCP address.
+
 // Server-side auth configuration, read at request time. A missing or unsafe
 // value makes sign-in, sign-out and /papi refuse to run (503) instead of
 // running half-configured.
@@ -31,6 +33,17 @@ function parse(value: string | undefined): URL | null {
   } catch {
     return null;
   }
+}
+
+/** Address a local MCP client on this machine can reach. Container DNS names stay private. */
+export function localMcpUrl(apiOrigin: string | undefined): string {
+  const api = parse(apiOrigin);
+  if (!api || !LOOPBACK.has(api.hostname) || !isTrustedUrl(api)) {
+    return "http://localhost:8081/mcp";
+  }
+  const url = new URL("/mcp", api.origin);
+  url.hostname = "localhost";
+  return url.href;
 }
 
 export type LocalConfig = {

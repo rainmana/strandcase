@@ -2,18 +2,19 @@
 
 Strandcase is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). The goal is one local installation for people investigating relationships between sources, people, systems, and documents. HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
 
-**Engineering preview.** The executable contains Foundry’s schema viewer and the native HelixDB server. The viewer opens Foundry Definition v1 and agent-bundle JSON files. It uses Foundry’s own parsers, graph layout and interactive canvas. The database stores a graph on disk. The viewer and database run as separate modes of the same executable. A second desktop mode opens the complete UI of a running local Foundry site. The official Go MCP server also runs natively using separately installed MySQL and SeaweedFS. Full Foundry workflows still require additional services. Published installers and binary downloads are pending license decisions. [Compatibility and implementation plan](docs/PARITY.md) · [License decisions](docs/LICENSING.md) · [MCP compatibility](docs/MCP.md)
+**Engineering preview.** Strandcase runs Foundry’s schema viewer and a persistent HelixDB database on Linux, macOS and Windows. On Linux, one command also starts a persistent workspace with the original Foundry owner API and MCP server. It requires locally installed Foundry, MySQL and SeaweedFS executables. Add a prebuilt Foundry site to use the full interface in a browser or Tauri window. Ontology generation, ingestion and cited Ask still need the separate ontology agent and a configured model. Public installers are pending license review. [Feature parity](docs/PARITY.md) · [License decisions](docs/LICENSING.md) · [Native workspace setup](docs/MCP.md#start-a-persistent-workspace-on-linux)
 
 ## Run the preview
 
 | Command | What opens |
 | --- | --- |
 | `strandcase` | Tauri desktop schema viewer. Select **Open ontology** to read a local export. The initial view uses Foundry’s Acme billing fixture. |
+| `strandcase workspace --data-dir ./case-workspace` | Linux owner workspace. Starts the graph, SQL, object store and Foundry MCP. Add `--site /path/to/standalone/server.js` for the full site at `http://localhost:3000`. [Prerequisites and MCP access](docs/MCP.md#start-a-persistent-workspace-on-linux) |
 | `strandcase foundry --port 3000` | A Tauri window on the full Foundry site at `http://localhost:3000`. Start the local site and backend first. |
 | `strandcase web --port 8787` | The same viewer at `http://127.0.0.1:8787`. Files stay in the browser. Port `0` chooses a free port and prints the address. |
 | `strandcase serve --data-dir ./case-data` | A persistent HelixDB instance. HTTP defaults to `127.0.0.1:6969` and gRPC to `127.0.0.1:6970`. Use `serve --help` for options. |
 
-Closing the desktop window ends the viewer. Ctrl-C stops either server. Processes and data directories belong to the current OS user. The browser listener serves only the compiled viewer assets. The separate database listener gives local OS processes direct read/write access to that instance. Use a private user account for sensitive work.
+Closing the desktop window ends the viewer. Ctrl-C stops the foreground server or workspace. Reopen the same data directory to resume. Processes and data directories belong to the current OS user. The browser listener serves only the compiled viewer assets. The separate database listener gives local OS processes direct read/write access to that instance. Use a private user account for sensitive work.
 
 ## Build from source
 
@@ -25,7 +26,7 @@ node desktop/build-ui.mjs
 cargo build --locked --release --manifest-path desktop/Cargo.toml
 ```
 
-The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. It embeds its web assets. Running it requires no Node, pnpm, Docker, cloud account, or container registry. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web` and `serve`.
+The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. The schema viewer and graph engine embed everything they need beyond OS libraries. The Linux workspace uses the native services listed above. Only its optional full site requires Node at runtime. All modes run without Docker or a cloud account. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web`, `serve` and, on Linux, `workspace`.
 
 ### Native packages
 

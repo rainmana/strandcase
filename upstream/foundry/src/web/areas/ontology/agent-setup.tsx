@@ -1,8 +1,10 @@
+// Modified by Strandcase contributors to use the local workspace MCP address.
 import "./ontology.css";
 import { useQuery } from "@tanstack/react-query";
 import { Copy } from "lucide-react";
 import { LOCAL } from "../../../shared/deployment";
 import { Button, connectorLabel } from "../../kit";
+import { useMcpUrl } from "../../mcp-url";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorKindsQuery, connectorsQuery } from "../data/data-api";
 import { isEventSource, setFolders } from "../data/model";
@@ -16,9 +18,6 @@ import { isEventSourceSet } from "./model";
 import { onboardingPrompt, type OnboardingOntology } from "./onboarding-prompt";
 import { isSampleConnector, isSampleSet } from "./sample";
 
-// Set per stamp in next.config.ts.
-export const MCP_URL =
-  process.env.NEXT_PUBLIC_HELIX_MCP_URL || "https://mcp.helix-db.com/mcp";
 // Empty on a stamp without the HTTP endpoint (prod, local mode): no HTTP.
 const EVENTS_URL = process.env.NEXT_PUBLIC_HELIX_EVENTS_URL || "";
 const WHAT =
@@ -47,6 +46,7 @@ export function AgentSetup({
   compact?: boolean;
   keepSample?: boolean;
 }) {
+  const mcpUrl = useMcpUrl();
   // Both hosted and local owners can continue setup through their MCP.
   const { id, name, role, notify } = useWorkspace(),
     manage = canManage(role);
@@ -64,7 +64,7 @@ export function AgentSetup({
         onboardingPrompt({
           origin: window.location.origin,
           local: LOCAL,
-          mcpUrl: MCP_URL,
+          mcpUrl,
           eventsUrl: EVENTS_URL,
           workspace: { id, name },
           ontology: ontology ?? null,

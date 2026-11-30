@@ -2,9 +2,12 @@ use std::{env, error::Error, net::Ipv4Addr, process::ExitCode};
 
 use axum::{Router, http::header, response::IntoResponse, routing::get};
 
+#[cfg(all(target_os = "linux", feature = "database"))]
+mod workspace;
+
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-const HELP: &str = "Strandcase\n\n  strandcase                         Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)";
+const HELP: &str = "Strandcase\n\n  strandcase                         Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)\n  strandcase workspace --data-dir DIR  Start a persistent local Foundry API and MCP server (Linux, see workspace --help)";
 
 fn asset(mime: &'static str, contents: &'static [u8]) -> impl IntoResponse {
     (
@@ -119,6 +122,12 @@ fn run() -> Result<()> {
             return strandcase_native::serve_from_env();
             #[cfg(not(feature = "database"))]
             return Err("this build was compiled without the database feature".into());
+        }
+        Some("workspace") => {
+            #[cfg(all(target_os = "linux", feature = "database"))]
+            return workspace::run(args);
+            #[cfg(not(all(target_os = "linux", feature = "database")))]
+            return Err("workspace requires a Linux build with the database feature".into());
         }
         Some("foundry") => {
             #[cfg(feature = "desktop")]

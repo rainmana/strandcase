@@ -8,13 +8,20 @@ description = "Local Foundry schema viewer and HelixDB engine"
 [features]
 default = ["desktop", "database"]
 desktop = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
-database = ["dep:strandcase-native"]
+database = ["dep:strandcase-native", "dep:base64", "dep:clap", "dep:libc", "dep:reqwest", "dep:serde_json"]
 
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "signal"] }
 strandcase-native = { path = "../native", optional = true }
 tauri = { version = "2.13", optional = true , features = [] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+base64 = { version = "0.22", optional = true }
+clap = { version = "4.6", features = ["derive"], optional = true }
+libc = { version = "0.2", optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["blocking"], optional = true }
+serde_json = { version = "1", optional = true }
 
 [build-dependencies]
 tauri-build = { version = "2.8", optional = true , features = [] }

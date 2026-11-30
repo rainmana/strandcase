@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors to remove product analytics.
+// Modified by Strandcase contributors to remove product analytics and use the local workspace MCP address.
 // Workflows area (shown as Usage): an ontology's use cases (an agent's task)
 // and what their runs recorded, lazy-loaded by the Ontology area's route
 // table under /ontology/:ontologyId/usage. Owners and admins create and
@@ -64,7 +64,7 @@ import {
 import { paths } from "../../paths";
 import { RefreshFailed, canManage, useWorkspace } from "../../ui";
 import { automationQueries } from "../automations/queries";
-import { MCP_URL } from "../ontology/agent-setup";
+import { useMcpUrl } from "../../mcp-url";
 import { MAX_GOAL } from "../ontology/model";
 import { ontologyName, useOntology } from "../ontology/scope";
 import {
@@ -566,6 +566,7 @@ function NewWorkflowDialog({
 // Until its first run, connecting the agent; then a strip of its numbers
 // with where its runs went, its runs, and what to change for it.
 export function WorkflowPage() {
+  const mcpUrl = useMcpUrl();
   const { workflowId = "" } = useParams();
   const { id: ws, name: workspaceName, role, partial } = useWorkspace(),
     { id: o, ontology } = useOntology();
@@ -631,7 +632,7 @@ export function WorkflowPage() {
       </Page>
     );
   const prompt = workflowPrompt({
-    mcpUrl: MCP_URL,
+    mcpUrl,
     workspaceId: ws,
     ontologyId: o,
     ontologyName: ontologyName(ontology),

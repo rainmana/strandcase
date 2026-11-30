@@ -1,9 +1,11 @@
+// Modified by Strandcase contributors to use the local workspace MCP address.
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Copy, Terminal } from "lucide-react";
 import type { Connector } from "../../../shared/wfe";
 import { ApiError } from "../../api";
 import { Button, Dialog, SkeletonText } from "../../kit";
+import { useMcpUrl } from "../../mcp-url";
 import { useWorkspace } from "../../ui";
 import { Callout } from "../ontology/parts";
 import { connectorQuery, eventBatchesQuery } from "./data-api";
@@ -28,9 +30,6 @@ import {
 // source picker and its ?token=new dialog. The site never sends pieces:
 // apps and agents do, through the Helix MCP or over HTTP.
 
-// Set per stamp in next.config.ts.
-const MCP_URL =
-  process.env.NEXT_PUBLIC_HELIX_MCP_URL || "https://mcp.helix-db.com/mcp";
 // Empty on a stamp without the HTTP endpoint (prod, local mode): no HTTP.
 const EVENTS_URL = process.env.NEXT_PUBLIC_HELIX_EVENTS_URL || "";
 
@@ -59,13 +58,14 @@ export function EventSourceSend({
 // (../ontology/agent-setup.tsx), over eventSourcePrompt(): it names
 // HELIX_EVENT_TOKEN and never holds a token or the source's fields.
 function EventSourcePrompt({ source }: { source: Connector }) {
+  const mcpUrl = useMcpUrl();
   const { id, name, notify } = useWorkspace();
   const copy = () =>
     navigator.clipboard
       .writeText(
         eventSourcePrompt({
           origin: window.location.origin,
-          mcpUrl: MCP_URL,
+          mcpUrl,
           eventsUrl: EVENTS_URL,
           workspace: { id, name },
           source: {

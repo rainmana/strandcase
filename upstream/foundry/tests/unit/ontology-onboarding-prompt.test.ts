@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors to remove product analytics.
+// Modified by Strandcase contributors to remove product analytics and test native workspace instructions.
 
 import { describe, expect, it } from "vitest";
 import { STAR_ASK } from "@/shared/github-star";
@@ -1126,10 +1126,24 @@ describe("local onboarding through MCP", () => {
     expect(text).not.toContain("sign in as me");
     expect(text.endsWith(STAR_ASK)).toBe(true);
   });
-  it("says what the local tools answer and where a moved MCP is", () => {
-    expect(text).toContain("FOUNDRY_MCP_PORT");
-    expect(text).toContain("git pull and then docker compose up -d --wait");
-    expect(text).not.toContain("compose.mcp.yaml");
+  it("reopens the same native workspace and uses its private owner token", () => {
+    expect(text).toContain("strandcase workspace --data-dir <workspace-dir>");
+    expect(text).toContain("--site <path-to-server.js>");
+    expect(text).toContain("FOUNDRY_LOCAL_TOKEN_FILE");
+    expect(text).toContain("<workspace-dir>/secrets/site-token");
+    expect(text).toContain("Never print the token");
+    expect(text).toContain("local/README.md");
+    expect(text).not.toContain("docker compose");
+  });
+  it("uses the configured local MCP address and explains tool responses", () => {
+    const alternate = onboardingPrompt({
+      ...input(),
+      local: true,
+      origin: "http://localhost:3000",
+      mcpUrl: "http://localhost:18081/mcp",
+    });
+    expect(alternate).toContain("http://localhost:18081/mcp");
+    expect(alternate).not.toContain("http://localhost:8081/mcp");
     expect(text).toContain("helix_foundry_list_connectors");
     expect(text).toContain(
       "fails with failed_precondition: prepare it again with the same operation, target and payload",

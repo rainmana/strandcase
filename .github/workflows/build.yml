@@ -88,6 +88,11 @@ jobs:
       - name: Compile the desktop and CLI executable
         run: cargo build --locked --release --manifest-path desktop/Cargo.toml
 
+      - name: Test workspace state and process supervision
+        if: runner.os == 'Linux'
+        run: |
+          cargo test --locked --release --manifest-path desktop/Cargo.toml --bin strandcase workspace::
+
       - name: Collect dependency licenses and notices
         run: python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt > license-inventory.json
 
@@ -119,6 +124,10 @@ jobs:
       - name: Check the packaged command line entry point
         run: '"$STRANDCASE_BINARY" --help'
 
+      - name: Check the packaged Linux workspace entry point
+        if: runner.os == 'Linux'
+        run: '"$STRANDCASE_BINARY" workspace --help'
+
       - name: Verify packaged graph persistence across restarts
         run: python native/smoke.py "$STRANDCASE_BINARY"
 
@@ -132,6 +141,49 @@ jobs:
           GDK_BACKEND: x11
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
         run: dbus-run-session -- xvfb-run -a /usr/bin/python3 scripts/ci/smoke_linux_window.py "$STRANDCASE_BINARY"
+
+      - name: Free compiled Rust intermediates before building the workspace sidecars
+        if: runner.os == 'Linux'
+        run: rm -rf desktop/target/release/{deps,build,incremental}
+
+      - name: Set up Foundry's pinned Go toolchain
+        if: runner.os == 'Linux'
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: upstream/foundry/backend/go.mod
+          cache: false
+
+      - name: Prepare native MySQL, SeaweedFS and Foundry for the workspace test
+        if: runner.os == 'Linux'
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          bash scripts/ci/prepare_workspace_sidecars.sh
+          cd upstream/foundry/backend
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/workspace-sidecars/foundry" ./cmd/foundry
+
+      - name: Build the local Foundry standalone site
+        if: runner.os == 'Linux'
+        working-directory: upstream/foundry
+        env:
+          NEXT_PUBLIC_FOUNDRY_MODE: local
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: |
+          pnpm run postinstall
+          pnpm run build
+          cp -a public .next/standalone/
+          cp -a .next/static .next/standalone/.next/
+
+      - name: Verify the packaged workspace with the real Foundry site, MCP and stores
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          stage="$RUNNER_TEMP/workspace-sidecars"
+          python scripts/ci/smoke_foundry_workspace.py "$STRANDCASE_BINARY" \
+            --foundry "$stage/foundry" --weed "$stage/weed" \
+            --mysqld "$stage/mysql/usr/sbin/mysqld" --mysql "$stage/mysql/usr/bin/mysql" \
+            --mysql-basedir "$stage/mysql/usr" --mysql-messages "$stage/mysql/usr/share/mysql" \
+            --site upstream/foundry/.next/standalone/server.js --node "$(command -v node)"
 
       - name: Check the packaged macOS window
         if: runner.os == 'macOS'
