@@ -1,8 +1,14 @@
+// Modified by Strandcase contributors to use the local workspace MCP address.
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { authConfig, isTrustedUrl, localConfig } from "@/server/config";
+import {
+  authConfig,
+  isTrustedUrl,
+  localConfig,
+  localMcpUrl,
+} from "@/server/config";
 import { csrfCookieName, loginCookiePrefix } from "@/server/cookies";
 import { withSessionHeaders } from "@/server/session-headers";
 
@@ -102,6 +108,19 @@ describe("session response headers", () => {
     ]);
     expect(out.headers.get("cache-control")).toBe("private, no-store");
     expect(out.headers.get("vary")).toBe("Accept, Cookie");
+  });
+});
+
+describe("local MCP address", () => {
+  it.each([
+    ["http://127.0.0.1:8081", "http://localhost:8081/mcp"],
+    ["http://127.0.0.1:18081", "http://localhost:18081/mcp"],
+    ["https://[::1]:8123", "https://localhost:8123/mcp"],
+    ["http://localhost", "http://localhost/mcp"],
+    ["http://pod:8081", "http://localhost:8081/mcp"],
+    [undefined, "http://localhost:8081/mcp"],
+  ])("maps %s to the endpoint on this machine", (origin, expected) => {
+    expect(localMcpUrl(origin)).toBe(expected);
   });
 });
 

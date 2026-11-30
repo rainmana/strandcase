@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors to remove product analytics.
+// Modified by Strandcase contributors to remove product analytics and check the runtime MCP port.
 import {
   expect,
   test as base,
@@ -178,7 +178,7 @@ test("opens a new install in its workspace's onboarding, never the workspace pic
   await expect(page.getByRole("button", { name: "Set up here" })).toBeVisible();
   await page.getByRole("button", { name: "Copy prompt", exact: true }).click();
   const prompt = await page.evaluate(() => navigator.clipboard.readText());
-  expect(prompt).toContain("http://localhost:8081/mcp");
+  expect(prompt).toContain(`http://localhost:${e2eLocalPorts.mock}/mcp`);
   expect(prompt).toContain("FOUNDRY_LOCAL_TOKEN");
   expect(prompt).toContain("My workspace");
   expect(prompt).not.toContain("mcp.helix-db.com");

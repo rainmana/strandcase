@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to use the local workspace MCP address.
 import "./production.css";
 import {
   useId,
@@ -12,7 +13,7 @@ import { Check, ChevronDown, Copy } from "lucide-react";
 import type { FoundryOntology } from "../../../shared/wfe";
 import { Button, ButtonLink, cx, readStorage, writeStorage } from "../../kit";
 import { canManage, useWorkspace } from "../../ui";
-import { MCP_URL } from "./agent-setup";
+import { useMcpUrl } from "../../mcp-url";
 import { ontologyPaths as paths } from "./paths";
 import {
   cardStartsMinimised,
@@ -50,6 +51,7 @@ const subscribe = (listener: () => void) => {
  * remembers of them, and copying the prompt for an ontology.
  */
 function useProduction() {
+  const mcpUrl = useMcpUrl();
   const { id, name, notify } = useWorkspace(),
     key = productionKey(id);
   const raw = useSyncExternalStore(subscribe, () => readStorage(key)),
@@ -73,7 +75,7 @@ function useProduction() {
       .writeText(
         productionPrompt({
           origin: window.location.origin,
-          mcpUrl: MCP_URL,
+          mcpUrl,
           workspace: { id, name },
           ontology,
         }),

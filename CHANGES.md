@@ -7,7 +7,7 @@ Strandcase contributors modified Helix Foundry and HelixDB for local installatio
 | Helix Foundry | [17144c453f39d2ad3bace1f499543dda01791dfa](https://github.com/HelixDB/helix-foundry/tree/17144c453f39d2ad3bace1f499543dda01791dfa) |
 | HelixDB | [76904050cc5d8ef925e182e518bc01c30208628f](https://github.com/HelixDB/helix-db/tree/76904050cc5d8ef925e182e518bc01c30208628f) |
 
-Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. The reference Compose configuration disables upstream image reporting. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
+Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. The reference Compose configuration disables upstream image reporting and SeaweedFS master usage reporting. The local onboarding prompt describes Strandcase workspace startup and private owner authentication. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
 
 HelixDB changes remove the metrics crate, the CLI exporter and query reporting. The server’s loopback HTTP interface checks request authorities and browser origins. CLI documentation and tests describe these changes.
 
@@ -31,7 +31,7 @@ The paths below are relative to each imported tree. They describe the changes si
 ### Helix Foundry
 
 <details>
-<summary>Modified · 105 files</summary>
+<summary>Modified · 113 files</summary>
 
 ```text
 AGENTS.md
@@ -45,9 +45,12 @@ next.config.ts
 package.json
 playwright.config.ts
 pnpm-lock.yaml
+src/app/(app)/[...slug]/client.tsx
+src/app/(app)/[...slug]/page.tsx
 src/app/(app)/layout.tsx
 src/app/(app)/page.tsx
 src/server/agent-context.ts
+src/server/config.ts
 src/server/password.ts
 src/shared/github-star.ts
 src/shared/wfe.ts
@@ -70,6 +73,7 @@ src/web/areas/data/connection.tsx
 src/web/areas/data/data-api.ts
 src/web/areas/data/event-source-form.tsx
 src/web/areas/data/event-source-page.tsx
+src/web/areas/data/event-source-send.tsx
 src/web/areas/data/github-install-step.tsx
 src/web/areas/data/request-connector.tsx
 src/web/areas/data/sign-in.tsx
@@ -80,12 +84,15 @@ src/web/areas/documents/documents-api.ts
 src/web/areas/documents/sets.tsx
 src/web/areas/documents/uploads.tsx
 src/web/areas/explore/explorer/DatabaseExplorer.tsx
+src/web/areas/ontology/agent-setup.tsx
 src/web/areas/ontology/ask-start.tsx
 src/web/areas/ontology/ask.tsx
 src/web/areas/ontology/founder-suggestions.tsx
 src/web/areas/ontology/generate-parts.tsx
+src/web/areas/ontology/local-onboarding-prompt.ts
 src/web/areas/ontology/new-ontology.tsx
 src/web/areas/ontology/onboarding-prompt.ts
+src/web/areas/ontology/production.tsx
 src/web/areas/ontology/queries.ts
 src/web/areas/ontology/sample-ask.tsx
 src/web/areas/ontology/sample-tour.tsx
@@ -128,6 +135,7 @@ tests/e2e/root.spec.ts
 tests/stack/compose.yaml
 tests/unit/agent-context.test.ts
 tests/unit/api.test.ts
+tests/unit/config.test.ts
 tests/unit/data-api.test.ts
 tests/unit/local-compose.test.ts
 tests/unit/next-config.test.ts
@@ -144,10 +152,11 @@ tests/unit/workspaces.test.ts
 </details>
 
 <details>
-<summary>Added · 2 files</summary>
+<summary>Added · 3 files</summary>
 
 ```text
 patches/next@16.4.6.patch
+src/web/mcp-url.ts
 tests/unit/framework-privacy.test.ts
 ```
 

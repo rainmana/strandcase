@@ -108,7 +108,7 @@ def run(args):
         storage = start(stack, directory, "storage", [weed, "server", f"-dir={store_dir}",
             "-ip=127.0.0.1", "-ip.bind=127.0.0.1", "-s3", "-s3.ip.bind=127.0.0.1",
             "-s3.port=18333", f"-s3.config={config_file}", "-master.port=19333",
-            "-filer.port=18888", "-volume.port=18080", "-master.volumeSizeLimitMB=32",
+            "-filer.port=18888", "-volume.port=18080", "-master.telemetry=false", "-master.volumeSizeLimitMB=32",
             "-volume.max=8"], env)
         wait_ready(storage, "SeaweedFS S3", lambda: status(18333, "/") == 403)
         token = secrets.token_urlsafe(32)
