@@ -28,6 +28,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const CONFIG: &[u8] = include_bytes!("../../../upstream/foundry/backend/cmd/foundry/foundry.yaml");
+const LOCAL_TITLE_PORT: u16 = 50052;
+const OLLAMA_PORT: u16 = 11434;
 const POLL: Duration = Duration::from_millis(150);
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -65,6 +67,9 @@ struct Options {
     /// Loopback port of an independently running read title agent.
     #[arg(long, value_name = "PORT")]
     title_agent_port: Option<NonZeroU16>,
+    /// Probe an installed model on local Ollama (127.0.0.1:11434) for titles when a workspace has no AI setting.
+    #[arg(long, value_name = "MODEL")]
+    ollama_model: Option<String>,
     /// Serve the installed Foundry site on localhost:3000, or specify a standalone server.js.
     #[arg(long, num_args = 0..=1, value_name = "SERVER.JS")]
     site: Option<Option<PathBuf>>,
@@ -100,23 +105,25 @@ fn check_stop() -> io::Result<()> {
     Ok(())
 }
 
-// Reserve the fixed service group across workspace directories, then detect unrelated listeners.
-fn check_ports(
+fn workspace_ports(
     site: bool,
     mcp_port: u16,
     title_agent_port: Option<NonZeroU16>,
+    local_title: bool,
     backend: storage::Backend,
-) -> Result<UnixListener> {
-    let guard = UnixListener::bind_addr(&UnixAddr::from_abstract_name(
-        b"strandcase-foundry-workspace",
-    )?)
-    .map_err(|e| format!("workspace service ports already in use: {e}"))?;
+) -> Result<Vec<u16>> {
     let mut ports = vec![
         15061, 18083, 16969, 16970, 8097, 8098, 8099, 8100, 8101, 8102, 8103, 50068,
     ];
     ports.extend_from_slice(backend.ports());
     if site {
         ports.push(3000);
+    }
+    if local_title {
+        ports.push(LOCAL_TITLE_PORT);
+        if mcp_port == OLLAMA_PORT || title_agent_port.is_some_and(|p| p.get() == OLLAMA_PORT) {
+            return Err(format!("port {OLLAMA_PORT} is required by local Ollama").into());
+        }
     }
     if ports.contains(&mcp_port) {
         return Err(format!("MCP port {mcp_port} conflicts with another workspace service").into());
@@ -127,6 +134,22 @@ fn check_ports(
     {
         return Err(format!("title agent port {port} conflicts with a workspace service").into());
     }
+    Ok(ports)
+}
+
+// Reserve the fixed service group across workspace directories, then detect unrelated listeners.
+fn check_ports(
+    site: bool,
+    mcp_port: u16,
+    title_agent_port: Option<NonZeroU16>,
+    local_title: bool,
+    backend: storage::Backend,
+) -> Result<UnixListener> {
+    let ports = workspace_ports(site, mcp_port, title_agent_port, local_title, backend)?;
+    let guard = UnixListener::bind_addr(&UnixAddr::from_abstract_name(
+        b"strandcase-foundry-workspace",
+    )?)
+    .map_err(|e| format!("workspace service ports already in use: {e}"))?;
     for port in ports {
         TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .map_err(|e| format!("workspace port 127.0.0.1:{port} is unavailable: {e}"))?;
@@ -332,6 +355,16 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
     }
     let install = Installation::current()?;
     let foundry = install.bundled_program("foundry", opts.foundry.as_deref())?;
+    let local_title = opts
+        .ollama_model
+        .as_ref()
+        .map(|model| -> Result<_> {
+            Ok((
+                install.bundled_program("strandcase-title-agent", None)?,
+                model,
+            ))
+        })
+        .transpose()?;
     let mysql = install.system_program("/usr/bin/mysql", opts.mysql.as_deref())?;
     let mysqld = install.system_program("/usr/sbin/mysqld", opts.mysqld.as_deref())?;
     let basedir = opts.mysql_basedir.map(fs::canonicalize).transpose()?;
@@ -355,6 +388,7 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         site.is_some(),
         mcp_port,
         opts.title_agent_port,
+        local_title.is_some(),
         state.backend,
     )?;
     let client = Client::builder()
@@ -366,6 +400,23 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         state: &state,
         running: Vec::new(),
     };
+    if let Some((program, model)) = &local_title {
+        let ready_file = state.runtime.join("ollama-title.ready");
+        let mut cmd = command(program, &state);
+        cmd.arg("-probe-on-start")
+            .arg("-ready-file")
+            .arg(&ready_file)
+            .arg("-port")
+            .arg(LOCAL_TITLE_PORT.to_string())
+            .arg("-ollama-url")
+            .arg(format!("http://127.0.0.1:{OLLAMA_PORT}"))
+            .arg("-model")
+            .arg(model);
+        services.start(cmd, "ollama-title", 10)?;
+        // The helper publishes this in our fresh private runtime directory
+        // after both the title probe and listener bind succeed.
+        services.ready("local Ollama title probe", |_| Ok(ready_file.try_exists()?))?;
+    }
     let socket = state.runtime.join("mysql.sock");
     let server = |dir: &Path| {
         let mut cmd = command(&mysqld, &state);
@@ -472,6 +523,13 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         .env("HELIX_FOUNDRY__ONTOLOGY__AGENT__WORK_DIR", &work)
         .env("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "none")
         .env("HELIX_FOUNDRY__SLACK__ENABLED", "false");
+    if let Some((_, model)) = local_title {
+        api.env("HELIX_FOUNDRY__READ__LOCAL_TITLE__MODEL", model)
+            .env(
+                "HELIX_FOUNDRY__READ__LOCAL_TITLE__ADDR",
+                format!("127.0.0.1:{LOCAL_TITLE_PORT}"),
+            );
+    }
     if let Some(port) = opts.title_agent_port {
         api.env(
             "HELIX_FOUNDRY__READ__TITLE_AGENT_ADDR",
@@ -560,6 +618,40 @@ pub(crate) fn desktop(args: impl Iterator<Item = OsString>) -> Result<()> {
 #[cfg(test)]
 mod option_tests {
     use super::*;
+
+    #[test]
+    fn local_title_is_opt_in_and_preserves_the_external_title_route() {
+        let defaults = Options::try_parse_from(["workspace"]).unwrap();
+        assert!(defaults.ollama_model.is_none() && defaults.title_agent_port.is_none());
+        let both = Options::try_parse_from([
+            "workspace",
+            "--ollama-model",
+            "archive:local",
+            "--title-agent-port",
+            "51000",
+        ])
+        .unwrap();
+        assert_eq!(both.ollama_model.as_deref(), Some("archive:local"));
+        assert_eq!(both.title_agent_port.unwrap().get(), 51000);
+    }
+
+    #[test]
+    fn managed_titles_reject_port_collisions() {
+        for (mcp, title, error) in [
+            (LOCAL_TITLE_PORT, None, "MCP port"),
+            (8081, NonZeroU16::new(LOCAL_TITLE_PORT), "title agent port"),
+            (OLLAMA_PORT, None, "required by local Ollama"),
+            (
+                8081,
+                NonZeroU16::new(OLLAMA_PORT),
+                "required by local Ollama",
+            ),
+        ] {
+            let err =
+                workspace_ports(false, mcp, title, true, storage::Backend::Versity).unwrap_err();
+            assert!(err.to_string().contains(error), "{err}");
+        }
+    }
 
     #[test]
     fn site_flag_accepts_an_installed_or_explicit_standalone_site() {

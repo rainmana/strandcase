@@ -44,6 +44,10 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Test decision-provider request and response formats offline
+        if: runner.os == 'Linux'
+        run: python -m unittest scripts.test_evaluate_system1
+
       - name: Install the pinned HelixDB Rust toolchain
         run: |
           channel=$(python -c 'import tomllib; print(tomllib.load(open("upstream/helix-db/rust-toolchain.toml", "rb"))["toolchain"]["channel"], end="")')
@@ -179,7 +183,9 @@ jobs:
         if: runner.os == 'Linux'
         timeout-minutes: 10
         run: |
-          env PATH=/usr/sbin:/usr/bin:/bin /usr/bin/python3 scripts/ci/smoke_foundry_workspace.py /usr/bin/strandcase --installed-site
+          (cd upstream/foundry/backend && go build -mod=readonly -o "$RUNNER_TEMP/read-foundry-title" "$GITHUB_WORKSPACE/scripts/ci/read_foundry_title.go")
+          env PATH=/usr/sbin:/usr/bin:/bin /usr/bin/python3 scripts/ci/smoke_foundry_workspace.py /usr/bin/strandcase \
+            --installed-site --title-client "$RUNNER_TEMP/read-foundry-title"
 
       - name: Open and close the installed Foundry workspace through Tauri
         if: runner.os == 'Linux'

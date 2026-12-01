@@ -19,6 +19,7 @@ import time
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.ci import local_titles
 from native.smoke import cypher, request
 from scripts.check_foundry_mcp import FoundryClient, ProbeError, check
 
@@ -76,7 +77,7 @@ def startup_error(code, stderr, directory):
     # CI gets service names and known error categories without secret-bearing log lines.
     stderr.seek(0)
     output = stderr.read().lower()
-    logs = ("mysql-init", "mysql", "mysql-check", "graph", "storage", "foundry", "site")
+    logs = ("mysql-init", "mysql", "mysql-check", "graph", "storage", "foundry", "site", "ollama-title")
     named = [name for name in logs if (name + ".log") in output]
     hints = []
     for name in named or logs:
@@ -237,7 +238,9 @@ def verify_object(directory, path, phase):
 
 def smoke(args):
     binary = str(args.binary.resolve(strict=True))
-    with tempfile.TemporaryDirectory(prefix="strandcase-ci-") as temp:
+    title_model = args.real_title_model or local_titles.MODEL
+    ollama = local_titles.fixture() if args.title_client and not args.real_title_model else contextlib.nullcontext()
+    with tempfile.TemporaryDirectory(prefix="strandcase-ci-") as temp, ollama:
         directory = Path(temp) / "workspace"
         command = [binary, "workspace", "--data-dir", str(directory)]
         if args.mcp_port != 8081:
@@ -251,13 +254,34 @@ def smoke(args):
         # Do not pass cloud/model keys or configuration from the machine running the test.
         env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH") if key in os.environ}
         env["HOME"] = temp
+        if args.title_client:
+            local_titles.probe_cli(title_model, env)
+            missing = Path(temp) / "missing-model"
+            rejected = [str(missing) if arg == str(directory) else arg for arg in command]
+            attempt = subprocess.run([*rejected, "--ollama-model", local_titles.MISSING], env=env,
+                                     capture_output=True, timeout=120)
+            require(attempt.returncode != 0 and b"ollama-title.log" in attempt.stderr,
+                    "Managed workspace did not reject the missing local title model")
+            command.extend(("--ollama-model", title_model))
         with running(command, env, directory, signal.SIGINT, args.mcp_port, with_site=bool(args.site or args.installed_site)) as (client, original_token):
             reject_second_writer(command, env)
             ws = tool(client, "helix_list_workspaces", {})["workspaces"][0]["id"]
+            if args.title_client:
+                local_titles.verify_workspace(
+                    args.title_client.resolve(strict=True), ws, title_model, env,
+                    lambda: tool(client, "helix_foundry_get_ai_settings", {"workspace_id": ws}),
+                )
             ontology = action(client, "create_ontology", "workspace:" + ws, {
                 "name": "Evidence", "database": {"name": "Evidence DB", "slug": "evidence-db",
                                                  "project_name": "Investigation"},
             })["id"]
+            if args.title_client:
+                url = f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}:generate"
+                status, body = request(args.mcp_port, url, json.dumps({"goal": local_titles.GOAL}),
+                                       {"Authorization": "Bearer " + original_token, "Content-Type": "application/json"})
+                require(400 <= status < 500 and b"FOUNDRY_AI_NOT_CONFIGURED" in body,
+                        "Generation did not require a separate general AI setting")
+                print("Owner settings remain empty and ontology drafting requires a general AI provider.", flush=True)
             target = f"ontology:{ws}/{ontology}"
             set_id = action(client, "create_document_set", target, {"name": "Collected sources"})["id"]
             doc_id, path = upload_document(client, target, set_id)
@@ -288,13 +312,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Strandcase executable built with the database feature")
     parser.add_argument("--mcp-port", type=int, default=8081, help="Loopback Foundry REST/MCP port (default 8081)")
+    parser.add_argument("--title-client", type=Path, help="Exercise managed local titles with the compiled FoundryRead smoke client")
+    parser.add_argument("--real-title-model", help="Use this installed model on loopback Ollama instead of the title fixture")
     site = parser.add_mutually_exclusive_group()
     site.add_argument("--site", type=Path, help="Path to an external Foundry site")
     site.add_argument("--installed-site", action="store_true", help="Exercise automatic discovery in the installed package")
     for name in ("foundry", "mysqld", "mysql", "weed", "versitygw", "mysql-basedir", "mysql-messages", "node"):
         parser.add_argument("--" + name, type=Path, help="Pass this path to strandcase workspace")
     try:
-        smoke(parser.parse_args())
+        args = parser.parse_args()
+        if args.real_title_model and not args.title_client:
+            parser.error("--real-title-model requires --title-client")
+        smoke(args)
     except (RuntimeError, ProbeError) as error:
         sys.exit(str(error))
     except (OSError, subprocess.SubprocessError, http.client.HTTPException, ValueError, KeyError,

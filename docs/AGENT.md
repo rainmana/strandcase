@@ -1,26 +1,56 @@
 # Local generation titles
 
-The optional `strandcase-title-agent` command titles a Foundry ontology generation from its goal using an installed Ollama model. It serves `GetInfo` and `Title` from Foundry’s public `ontology_agent.v1.Agent` protocol. The new Go implementation is licensed under Apache-2.0. It uses the public contract at Foundry revision `17144c453f39d2ad3bace1f499543dda01791dfa`, version `4.35.0`. [Upstream protocol](https://github.com/HelixDB/helix-foundry/blob/17144c453f39d2ad3bace1f499543dda01791dfa/backend/pb/proto/ontology_agent/v1/agent.proto) · [Title request and result schemas](https://github.com/HelixDB/helix-foundry/tree/17144c453f39d2ad3bace1f499543dda01791dfa/backend/pb/proto/ontology_agent/v1/schema) · [Apache license](../LICENSE)
+The optional `strandcase-title-agent` command titles a Foundry ontology generation from its goal using an installed Ollama model. It serves `GetInfo`, `Title` and a title-role `Probe` from Foundry’s public `ontology_agent.v1.Agent` protocol. The new Go implementation is licensed under Apache-2.0. It uses the public contract at Foundry revision `17144c453f39d2ad3bace1f499543dda01791dfa`, version `4.35.0`. [Upstream protocol](https://github.com/HelixDB/helix-foundry/blob/17144c453f39d2ad3bace1f499543dda01791dfa/backend/pb/proto/ontology_agent/v1/agent.proto) · [Title request and result schemas](https://github.com/HelixDB/helix-foundry/tree/17144c453f39d2ad3bace1f499543dda01791dfa/backend/pb/proto/ontology_agent/v1/schema) · [Apache license](../LICENSE)
 
 ## Run with a workspace
 
-Use a Strandcase workspace and Foundry backend built from this revision. On the same trusted machine, start Ollama and install the model you intend to use. The active Foundry workspace setting must use Ollama, free pricing, and that model for generation titles. Foundry uses its document extraction model for a workspace’s titles. A new workspace still needs a compatible full ontology agent to probe and activate model settings. The Linux workspace package installs the helper at `/usr/bin/strandcase-title-agent`. [Foundry’s title model selection](../upstream/foundry/backend/ai/agent.go) · [Workspace setup](MCP.md)
-
-Start the helper in a terminal. Replace `MODEL:TAG` with the installed model’s name from `ollama list`.
+On the Ubuntu workspace installation, start Ollama on loopback and choose a model from `ollama list`. Substitute its installed name for `MODEL:TAG`. To check whether the model can produce a title, then generate one from your own goal, run the following commands.
 
 ```sh
-/usr/bin/strandcase-title-agent -model 'MODEL:TAG'
+strandcase-title-agent -model 'MODEL:TAG' -probe-title
+printf '%s\n' 'Map the donors and exhibitions in the museum archive.' |
+  strandcase-title-agent -model 'MODEL:TAG' -title-stdin
 ```
 
-In a second terminal, start the workspace with its usual options and select the title service.
+The probe sends a synthetic archive goal through the same inference path as a real title. Its JSON report includes the model identity, timing and usage on success. The second command reads the goal from standard input and writes the title to standard output. Both work before you create a workspace.
+
+To make that model available to Foundry’s title service in a fresh workspace, start either the desktop or browser version with the same option.
 
 ```sh
-strandcase workspace --title-agent-port 50052
+strandcase desktop --ollama-model 'MODEL:TAG'
+# For browser access instead:
+strandcase workspace --site --ollama-model 'MODEL:TAG'
 ```
 
-The helper listens on `127.0.0.1:50052` and calls `http://127.0.0.1:11434`. Use `-port` and `-ollama-url` to select other local ports. The address and model in the workspace setting must match the helper. For a separately launched Foundry backend, set `HELIX_FOUNDRY__READ__TITLE_AGENT_ADDR=127.0.0.1:50052`. The read service uses the dedicated address only for its title contract check and title request. The existing agent continues to handle reads, generation, ingestion, extraction, Ask and model probes. With no override, reads and titles share Foundry’s usual agent connection. [Foundry routing](../upstream/foundry/backend/services/foundry-read/service.go)
+The launcher starts the packaged helper, probes the model on `127.0.0.1:11434`, pins its digest for the session and stops the helper on workspace shutdown. A workspace without an active AI setting uses this route for title requests. Existing workspace or deployment AI settings take precedence. Foundry’s general **Test and save** flow checks draft, Ask, extract, verify and title together. The local helper can certify the title role. Creating a non-sample ontology generation through Foundry still requires the general AI setting and a compatible full agent. [Workspace setup](MCP.md) · [Foundry’s title routing](../upstream/foundry/backend/services/foundry-read/title.go)
 
-Creating a generation sends its goal to the selected model. The helper checks Ollama’s installed model list, local model metadata and any digest recorded by Foundry’s probe. It rejects cloud model aliases and forwarded model keys. It pins each request to the configured loopback HTTP origin, disables redirects and uses no tools. It submits one text completion with a ceiling of 128 output tokens and reports the model’s input and output token counts at zero cost. The helper accepts one title at a time, goals up to 32 KiB and requested context windows up to 131,072 tokens. Its request deadline is at most 30 seconds. Foundry itself gives titles four seconds and uses the goal’s first sentence when the model fails or takes longer. Every other agent RPC on the helper returns gRPC `UNIMPLEMENTED`. [Helper source](../upstream/foundry/backend/cmd/strandcase-agent/titleagent/agent.go) · [Foundry’s fallback](../upstream/foundry/backend/ontologygen/title.go)
+For a workspace with a separate, configured full agent, the existing manual route is also available. Start `strandcase-title-agent -model 'MODEL:TAG'` in one terminal and `strandcase workspace --title-agent-port 50052` in another. The saved setting must select that local Ollama model with free pricing for document extraction, which Foundry also uses for generation titles. Select other local ports for a standalone helper with `-port` and `-ollama-url`. [Foundry’s title model selection](../upstream/foundry/backend/ai/agent.go)
+
+The helper rejects cloud model aliases and forwarded model keys, disables redirects and calls only its configured loopback origin. It allows one model request at a time. A title goal can contain up to 32 KiB and its reply can use up to 128 output tokens. Foundry gives the title service four seconds and falls back to the first sentence of the goal if inference fails or takes longer. [Helper source](../upstream/foundry/backend/cmd/strandcase-agent/titleagent/agent.go) · [Foundry’s fallback](../upstream/foundry/backend/ontologygen/title.go)
+
+## Compare hosted decision models
+
+The developer evaluation checks whether six claims are supported, contradicted or unresolved by a set of fictional records. Two examples require abstaining, including a shared alias that could refer to either of two entities. Preview the exact evidence, questions and expected answers locally.
+
+```sh
+python3 scripts/evaluate_system1.py --show-fixture
+```
+
+Select a provider explicitly to send the fixture. Each selection makes one billable request. For a comparison, repeat `--provider` on the same command line. The report records the returned labels, correct answers, correct abstentions, elapsed time and available token usage. The evaluator runs separately from the installed application.
+
+| Provider | Selection | Environment variable | API |
+| --- | --- | --- | --- |
+| TypeSafe Jev | `--provider typesafe` | `TYPESAFE_API_KEY` | [TypeSafe System One](https://docs.typesafe.ai/api/system-one) |
+| OpenAI Decisions | `--provider openai` | `OPENAI_API_KEY` | [OpenAI Decisions](https://developers.openai.com/api/docs/guides/decisions) |
+| Jev through Venice | `--provider venice` | `VENICE_API_KEY` | [Venice Jev](https://docs.venice.ai/models/jev) |
+
+```sh
+python3 scripts/evaluate_system1.py --provider typesafe --provider openai
+```
+
+In a live run, TypeSafe Jev 1.14.0 classified all six correctly in 248 ms. Jev through Venice also scored six in 565 ms. Each route abstained on both unresolved claims. These were two routes to the Jev family using one batch. For a local comparison, CPU-only Qwen3.5 0.8B Q4_K_M received the same records and claims through Ollama with a constrained JSON response. It scored two of six in 7.64 seconds, correctly abstaining twice and missing all four determinate claims.
+
+This six-case fixture checks the integration and makes mistakes easy to inspect. Before using a model to propose graph links, evaluate it on a larger labeled set with ambiguous names, explicit negations and missing evidence. [Evaluation script](../scripts/evaluate_system1.py)
 
 ## Build from source
 
@@ -44,6 +74,8 @@ go test -mod=readonly ./cmd/strandcase-agent/... ./services/foundry-read ./confi
 The tests use Foundry’s Go gRPC client and vendored JSON schemas. An Ollama HTTP fixture on loopback checks the exact goal, request options, response and token accounting. A second test runs the Foundry read service’s title and graph read handlers with independent gRPC connections. These checks exercise transport and routing. Model-specific title quality and inference speed require an installed model. [Client interoperability test](../upstream/foundry/backend/cmd/strandcase-agent/titleagent/agent_test.go) · [Routing test](../upstream/foundry/backend/services/foundry-read/strandcase_title_test.go)
 
 A separate CPU-only run exercised Foundry’s title client, the compiled gRPC helper and Ollama 0.40.19 with SmolLM2 135M Instruct Q4_K_M. Across two cold starts and four warm requests on a four-CPU Linux VM, five requests returned a model title. One reached the 128-token limit and used Foundry’s fallback. All six completed within the four-second deadline. Warm requests took 149–320 ms. Some titles introduced details absent from the goal. The installer leaves the choice of model to the owner. [Model card](https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct) · [Test record](https://github.com/rainmana/strandcase/pull/7)
+
+A fresh Linux workspace with CPU-only Ollama and Qwen3.5 0.8B Q4_K_M answered a Foundry read-service title request in 0.50 seconds. The output was “Museum Object Catalog: Donors & Exhibitions”. The owner MCP endpoint showed no active or pending general AI setting before or after this call. A missing model failed the standalone probe. The public stdin command also generated a title without an ontology agent. [Model card](https://huggingface.co/Qwen/Qwen3.5-0.8B) · [Workspace acceptance test](../scripts/ci/smoke_foundry_workspace.py)
 
 The Linux amd64 build with Go 1.26.3 linked six external modules. gRPC and the generated Google RPC types carry Apache-2.0 terms. The Go runtime, Go networking, system and text modules, and Go protobuf implementation carry BSD-style terms outside the Apache-2.0/MIT preference. The inventory also records Go’s bundled notices and protobuf’s embedded edition defaults.
 

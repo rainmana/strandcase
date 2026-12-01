@@ -14,6 +14,8 @@ sudo apt install ./Strandcase_0.1.0-dev_amd64.deb
 
 Open **Strandcase** from the applications menu to start Foundry and its private workspace. The menu entry runs `strandcase desktop`. Close the window to stop its services. For a browser, run `strandcase workspace --site` and open `http://localhost:3000`. For MCP alone, run `strandcase workspace` and connect to `http://localhost:8081/mcp`. Each mode uses the same data directory. [Owner authentication, backup and existing workspaces](docs/MCP.md#start-a-persistent-workspace-on-linux)
 
+To check an installed Ollama model before using it, run `strandcase-title-agent -model 'MODEL:TAG' -probe-title`. To compare Jev, OpenAI Decisions or Venice on fictional evidence, see the separate developer evaluation. [Local title commands and decision-model evaluation](docs/AGENT.md)
+
 ## Run the preview
 
 | Command | What opens |
