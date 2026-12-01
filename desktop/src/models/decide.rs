@@ -264,12 +264,11 @@ impl<'a> SystemOne<'a> {
                     );
                 }
             }
-            if let Some(confidence) = answer.get("confidence") {
-                if !(probability(confidence)
+            if let Some(confidence) = answer.get("confidence")
+                && !(probability(confidence)
                     || matches!(question, Question::Box) && confidence.is_null())
-                {
-                    return Err("decision endpoint returned invalid confidence".into());
-                }
+            {
+                return Err("decision endpoint returned invalid confidence".into());
             }
         }
         Ok(())

@@ -66,53 +66,59 @@ fn valid_model(model: &str) -> Result<()> {
     Ok(())
 }
 
+fn advertised_limits(endpoint: &Endpoint, model: &str, catalog: bool) -> Result<Limits> {
+    let detail = ["models", model];
+    let path = if catalog { &detail[..1] } else { &detail[..] };
+    let reply = endpoint.get(path)?;
+    if matches!(
+        reply.status,
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
+    ) {
+        return Ok(Limits::default());
+    }
+    let data = reply.success()?;
+    let entry = if catalog {
+        let list = data
+            .get("data")
+            .or_else(|| data.get("models"))
+            .unwrap_or(&data);
+        list.as_array()
+            .ok_or("model list did not contain an array")?
+            .iter()
+            .find(|e| {
+                e.get("id")
+                    .or_else(|| e.get("name"))
+                    .and_then(Value::as_str)
+                    == Some(model)
+            })
+    } else {
+        let entry = data.get("data").unwrap_or(&data);
+        (entry.get("id").and_then(Value::as_str) == Some(model)).then_some(entry)
+    };
+    Ok(entry.map(Limits::from_model).unwrap_or_default())
+}
+
 fn lookup_model(endpoint: &Endpoint, model: &str, for_capped_chat: bool) -> Result<Limits> {
-    // A key scoped to inference can still send an enforceable wire cap when it
-    // cannot read the catalog. An explicit info command reports the access error.
-    let unavailable = |status| {
-        matches!(
-            status,
-            StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED
-        ) || (for_capped_chat && matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN))
+    // An inference-only key or endpoint may not expose either metadata route. The
+    // hard cap is enforced on the POST; info reports errors from catalog reads.
+    let read = |catalog| {
+        let limits = advertised_limits(endpoint, model, catalog);
+        if for_capped_chat {
+            Ok(limits.unwrap_or_default())
+        } else {
+            limits
+        }
     };
     let mut limits = Limits::default();
     if endpoint.provider() != Provider::Typesafe {
-        let reply = endpoint.get(&["models", model])?;
-        if reply.status.is_success() {
-            let data = reply.success()?;
-            let entry = data.get("data").unwrap_or(&data);
-            if entry.get("id").and_then(Value::as_str) == Some(model) {
-                limits = Limits::from_model(entry);
-                if limits.context.is_some() && limits.output.is_some() {
-                    return Ok(limits);
-                }
-            }
-        } else if !unavailable(reply.status) {
-            reply.success()?;
+        limits = read(false)?;
+        if limits.context.is_some() && limits.output.is_some() {
+            return Ok(limits);
         }
     }
-    let reply = endpoint.get(&["models"])?;
-    if unavailable(reply.status) {
-        return Ok(limits);
-    }
-    let data = reply.success()?;
-    let list = data
-        .get("data")
-        .or_else(|| data.get("models"))
-        .unwrap_or(&data);
-    let entries = list
-        .as_array()
-        .ok_or("model list did not contain an array")?;
-    if let Some(entry) = entries.iter().find(|e| {
-        e.get("id")
-            .or_else(|| e.get("name"))
-            .and_then(Value::as_str)
-            == Some(model)
-    }) {
-        let listed = Limits::from_model(entry);
-        limits.context = limits.context.or(listed.context);
-        limits.output = limits.output.or(listed.output);
-    }
+    let listed = read(true)?;
+    limits.context = limits.context.or(listed.context);
+    limits.output = limits.output.or(listed.output);
     Ok(limits)
 }
 
@@ -203,8 +209,11 @@ fn completion(body: &Value) -> Result<String> {
         _ => return Err("provider did not return a finished text completion".into()),
     }
     let message = &choice["message"];
-    if !message["refusal"].is_null() {
-        return Err("model refused the request".into());
+    match &message["refusal"] {
+        Value::Null => (),
+        Value::String(text) if text.is_empty() => (),
+        Value::String(_) => return Err("model refused the request".into()),
+        _ => return Err("assistant refusal field must be a string or null".into()),
     }
     if message["role"] != "assistant"
         || !message["function_call"].is_null()
@@ -468,6 +477,62 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_metadata_never_removes_or_blocks_the_wire_cap() {
+        let (result, seen) = scenario(
+            "compatible",
+            vec![
+                (503, Value::Null),
+                (200, json!({"unexpected":true})),
+                (200, reply_text()),
+            ],
+            |endpoint| chat(endpoint, "x", "Hello", Some(60)),
+        );
+        assert_eq!(result.unwrap(), "Mosaic");
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[2].0, "POST /v1/chat/completions HTTP/1.1");
+        assert_eq!(seen[2].1[MAX_TOKENS], 60);
+
+        let listed = json!({"data":[{"id":"x","max_output_tokens":25}]});
+        let (result, seen) = scenario(
+            "compatible",
+            vec![(500, Value::Null), (200, listed)],
+            |endpoint| chat(endpoint, "x", "Hello", Some(60)),
+        );
+        assert!(result.unwrap_err().to_string().contains("25"));
+        assert_eq!(seen.len(), 2);
+    }
+
+    #[test]
+    fn capped_chat_retains_direct_limits_when_the_supplementary_catalog_is_unusable() {
+        let direct = json!({"id":"x", "max_output_tokens":256});
+        for catalog in [(200, json!({})), (500, Value::Null)] {
+            let (result, seen) = scenario(
+                "compatible",
+                vec![(200, direct.clone()), catalog.clone(), (200, reply_text())],
+                |endpoint| chat(endpoint, "x", "Hello", Some(60)),
+            );
+            assert_eq!(result.unwrap(), "Mosaic");
+            assert_eq!(seen[2].1[MAX_TOKENS], 60);
+
+            let (result, seen) = scenario(
+                "compatible",
+                vec![(200, direct.clone()), catalog],
+                |endpoint| chat(endpoint, "x", "Hello", Some(257)),
+            );
+            assert!(result.unwrap_err().to_string().contains("256"));
+            assert_eq!(seen.len(), 2);
+        }
+        for catalog in [(200, json!({})), (403, Value::Null)] {
+            let (result, _) = scenario(
+                "compatible",
+                vec![(200, direct.clone()), catalog],
+                |endpoint| info(endpoint, "x"),
+            );
+            assert!(result.is_err());
+        }
+    }
+
+    #[test]
     fn rejects_an_advertised_limit_before_posting_and_propagates_nonshape_errors() {
         let model = json!({"id":"x","context_window":512,"max_output_tokens":64});
         let (result, _) = scenario("compatible", vec![(200, model.clone())], |endpoint| {
@@ -565,6 +630,10 @@ mod tests {
             assert!(completion(&data).is_err());
         }
         data["choices"][0]["finish_reason"] = json!("stop");
+        data["choices"][0]["message"]["refusal"] = json!("");
+        assert_eq!(completion(&data).unwrap(), "hello");
+        data["choices"][0]["message"]["refusal"] = json!(false);
+        assert!(completion(&data).is_err());
         data["choices"][0]["message"]["refusal"] = json!("refused");
         assert!(completion(&data).is_err());
         data["choices"][0]["message"]["refusal"] = Value::Null;
