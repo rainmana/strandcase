@@ -179,8 +179,13 @@ def unchanged(site, store, ws, ontology):
     require(count == "0", "advice wrote an analyst decision or scheduled a graph change")
 
 
-def check_configured(site, store, ws, ontology, doc, receiver):
-    original = site.call(f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}/reviews?reviewKeys={REVIEW}")
+def check_configured(site, store, ws, ontology, doc, receiver, backend_port, owner_token):
+    # The site renders a materialized card index. Read the original held review
+    # directly by key so this fixture does not depend on the indexer's schedule.
+    code, raw = request(backend_port, f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}/reviews?reviewKeys={REVIEW}",
+                        headers={"Authorization": "Bearer " + owner_token})
+    require(code == 200, f"original owner review lookup returned {code}")
+    original = json.loads(raw)
     card, = original["reviews"]
     require(original["loadId"] == LOAD and card["reviewKey"] == REVIEW and card["reason"] == "unverified"
             and card["docId"] == doc and card["quote"] == QUOTE and card["statementHash"] == STATEMENT_HASH,
@@ -236,5 +241,5 @@ JOIN foundry_load_decisions l ON l.id=d.id AND l.load_id='{LOAD}' WHERE d.ontolo
 def verify_saved(site, ws, ontology, decision_id):
     rows = decisions(site, ws, ontology)
     require(len(rows) == 1 and rows[0]["id"] == decision_id and rows[0]["statementHash"] == STATEMENT_HASH
-            and rows[0]["kind"] == "release" and rows[0].get("applied", {}).get("status") != "written",
+            and rows[0]["kind"] == "release" and rows[0]["applied"]["status"] in {"pending", "unconfirmed", "refused"},
             "review history lost or incorrectly marked the human approval as materialized")

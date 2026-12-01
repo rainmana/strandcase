@@ -304,8 +304,9 @@ def smoke(args):
             saved = tool(client, "helix_foundry_get_ontology", scope)
             require(saved["ontology"]["id"] == ontology and saved["ontology"]["name"] == "Evidence",
                     "Created ontology did not survive restart")
+            set_group = "document_sets" if receiver else "other_document_sets"
             require(any(s["id"] == set_id and s["name"] == "Collected sources"
-                        for s in saved["other_document_sets"]), "Document set did not survive restart")
+                        for s in saved[set_group]), "Document set did not survive restart in the expected version scope")
             documents = tool(client, "helix_foundry_list_documents", {**scope, "set_id": set_id})["documents"]
             require(any(d["id"] == doc_id and d["set_id"] == set_id and d["name"] == "source.txt"
                         and d["sha256"] == hashlib.sha256(CONTENT).hexdigest()
@@ -317,7 +318,7 @@ def smoke(args):
             if receiver:
                 store = review_evidence.Store(args.mysql, directory, pids, env)
                 site = review_evidence.Site()
-                previous = review_evidence.check_configured(site, store, ws, ontology, doc_id, receiver)
+                previous = review_evidence.check_configured(site, store, ws, ontology, doc_id, receiver, args.mcp_port, token)
                 decision = review_evidence.settle(site, store, ws, ontology, doc_id)
         if receiver:
             with running(command, env, directory, signal.SIGTERM, args.mcp_port, with_site=True):
@@ -328,7 +329,7 @@ def smoke(args):
             print("Verified the cited source, two explicit model requests and durable human approval. "
                   "The approval was recorded as pending.", flush=True)
     print("Workspace preserved its owner, MCP ontology, document set, original bytes and graph edge. "
-          "Concurrent access was rejected and both shutdowns released the listeners.")
+          "Concurrent access was rejected and every shutdown released the listeners.")
 
 
 def main():
