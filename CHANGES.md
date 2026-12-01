@@ -7,7 +7,7 @@ Strandcase contributors modified Helix Foundry and HelixDB for local installatio
 | Helix Foundry | [17144c453f39d2ad3bace1f499543dda01791dfa](https://github.com/HelixDB/helix-foundry/tree/17144c453f39d2ad3bace1f499543dda01791dfa) |
 | HelixDB | [76904050cc5d8ef925e182e518bc01c30208628f](https://github.com/HelixDB/helix-db/tree/76904050cc5d8ef925e182e518bc01c30208628f) |
 
-Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. HelixDB also merged the dependency-only Next.js and Vite security update. [Upstream contribution](https://github.com/HelixDB/helix-foundry/pull/441) The reference Compose configuration disables upstream image reporting and SeaweedFS master usage reporting. The local onboarding prompt describes Strandcase workspace startup and private owner authentication. The read service supports an explicitly selected local title model when a workspace has no general AI setting. The fork adds an optional native Ollama title server, a title-role capability check and tests against the public gRPC contract. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
+Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. HelixDB also merged the dependency-only Next.js and Vite security update. [Upstream contribution](https://github.com/HelixDB/helix-foundry/pull/441) The reference Compose configuration disables upstream image reporting and SeaweedFS master usage reporting. The local onboarding prompt describes Strandcase workspace startup and private owner authentication. The read service supports an explicitly selected local title model when a workspace has no general AI setting. Foundry Assistant negotiates an output-limit parameter with compatible providers while preserving its per-turn budget. The fork adds an optional native Ollama title server, a title-role capability check and tests against the public gRPC contract. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
 
 HelixDB changes remove the metrics crate, the CLI exporter and query reporting. The server’s loopback HTTP interface checks request authorities and browser origins. CLI documentation and tests describe these changes.
 
@@ -31,12 +31,16 @@ The paths below are relative to each imported tree. They describe the changes si
 ### Helix Foundry
 
 <details>
-<summary>Modified · 120 files</summary>
+<summary>Modified · 124 files</summary>
 
 ```text
 AGENTS.md
 Dockerfile
 README.md
+backend/agent/agent_test.go
+backend/agent/llm/chat.go
+backend/agent/llm/responses.go
+backend/agent/loop.go
 backend/ai/resolve.go
 backend/config/config.go
 backend/config/config_test.go
@@ -159,9 +163,11 @@ tests/unit/workspaces.test.ts
 </details>
 
 <details>
-<summary>Added · 9 files</summary>
+<summary>Added · 11 files</summary>
 
 ```text
+backend/agent/llm/output_limit.go
+backend/agent/llm/output_limit_test.go
 backend/cmd/strandcase-agent/main.go
 backend/cmd/strandcase-agent/titleagent/agent.go
 backend/cmd/strandcase-agent/titleagent/agent_test.go

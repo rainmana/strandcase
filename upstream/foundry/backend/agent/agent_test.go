@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to cover actionable output-limit errors.
 package agent
 
 import (
@@ -1208,6 +1209,12 @@ func TestFailuresSayWhetherToRetry(t *testing.T) {
 	h := newHarness(t)
 	h.model.err = &llm.Error{Kind: llm.ErrAuth, Err: errors.New("401")}
 	assert.True(t, failure(t, h).Permanent)
+	h = newHarness(t)
+	h.model.err = &llm.Error{Kind: llm.ErrInvalid, Err: llm.ErrOutputLimit}
+	limit := failure(t, h)
+	assert.True(t, limit.Permanent)
+	assert.Contains(t, limit.Message, "required output-token limit")
+	assert.Contains(t, limit.Message, "Settings › AI models")
 	h = newHarness(t)
 	h.model.err = &llm.Error{Kind: llm.ErrRateLimited, Err: errors.New("429")}
 	assert.False(t, failure(t, h).Permanent)

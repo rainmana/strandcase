@@ -30,7 +30,7 @@ The helper rejects cloud model aliases and forwarded model keys, disables redire
 
 ## Compare hosted decision models
 
-The developer evaluation checks whether six claims are supported, contradicted or unresolved by a set of fictional records. Two examples require abstaining, including a shared alias that could refer to either of two entities. Preview the exact evidence, questions and expected answers locally.
+To run your own questions with the installed command, see [Model commands](MODELS.md). The developer evaluation checks whether six claims are supported, contradicted or unresolved by a set of fictional records. Two examples require abstaining, including a shared alias that could refer to either of two entities. Preview the exact evidence, questions and expected answers locally.
 
 ```sh
 python3 scripts/evaluate_system1.py --show-fixture
@@ -45,7 +45,7 @@ Select a provider explicitly to send the fixture. Each selection makes one billa
 | Jev through Venice | `--provider venice` | `VENICE_API_KEY` | [Venice Jev](https://docs.venice.ai/models/jev) |
 
 ```sh
-python3 scripts/evaluate_system1.py --provider typesafe --provider openai
+python3 scripts/evaluate_system1.py --provider typesafe --provider venice
 ```
 
 In a live run, TypeSafe Jev 1.14.0 classified all six correctly in 248 ms. Jev through Venice also scored six in 565 ms. Each route abstained on both unresolved claims. These were two routes to the Jev family using one batch. For a local comparison, CPU-only Qwen3.5 0.8B Q4_K_M received the same records and claims through Ollama with a constrained JSON response. It scored two of six in 7.64 seconds, correctly abstaining twice and missing all four determinate claims.

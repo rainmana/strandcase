@@ -2,12 +2,13 @@ use std::{env, error::Error, net::Ipv4Addr, process::ExitCode};
 
 use axum::{Router, http::header, response::IntoResponse, routing::get};
 
+mod models;
 #[cfg(all(target_os = "linux", feature = "database"))]
 mod workspace;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-const HELP: &str = "Strandcase\n\n  strandcase                         Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)\n  strandcase workspace [--site]      Start a persistent Foundry API and MCP server (Linux, see workspace --help)\n  strandcase desktop                 Start the local workspace and open its Foundry window (Linux)";
+const HELP: &str = "Strandcase\n\n  strandcase                         Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase model decide|chat|info  Query a chosen model endpoint (see model --help)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)\n  strandcase workspace [--site]      Start a persistent Foundry API and MCP server (Linux, see workspace --help)\n  strandcase desktop                 Start the local workspace and open its Foundry window (Linux)";
 
 fn asset(mime: &'static str, contents: &'static [u8]) -> impl IntoResponse {
     (
@@ -147,6 +148,7 @@ fn run() -> Result<()> {
             #[cfg(not(feature = "desktop"))]
             return Err("the foundry window requires the desktop feature".into());
         }
+        Some("model") => models::run(args),
         Some("web") => {
             let port = port_option(args, 8787)?;
             tokio::runtime::Runtime::new()?.block_on(web(port))
