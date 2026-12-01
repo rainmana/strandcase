@@ -1,3 +1,4 @@
+/* Modified by Strandcase contributors to style the optional relationship evidence check. */
 /* Needs review, grouped by reason: a group's head says it once, its rows are compact. */
 .dc-review-head {
   display: grid;
@@ -554,4 +555,17 @@
   border-radius: var(--hf-radius-sm);
   font-family: var(--hf-font-mono);
   font-size: var(--hf-text-xs);
+}
+
+.rv-evidence-check {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 10px 12px;
+  border-inline-start: 2px solid var(--hf-border);
+  font-size: var(--hf-text-sm);
+}
+.rv-evidence-check p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }

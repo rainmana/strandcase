@@ -1,6 +1,8 @@
+// Modified by Strandcase contributors to support local relationship evidence review.
 import { describe, expect, it, vi } from "vitest";
 import { localConfig } from "@/server/config";
 import { createCsrfToken, verifyCsrfToken } from "@/server/csrf";
+import { allowedMethods } from "@/server/papi-allowlist";
 import { handleLocalPapiRequest } from "@/server/local";
 
 // /papi in a local build: only the configured loopback host, every request
@@ -78,6 +80,39 @@ describe("local /papi", () => {
       message: `Open Foundry at ${SITE}: it answers no other address.`,
     });
     expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it("exposes a local-only evidence route behind owner and CSRF checks", async () => {
+    const path = "/v1/strandcase/review-evidence";
+    expect(allowedMethods(path)).toEqual([]);
+    const status = await call(path);
+    expect(status.res.status).toBe(200);
+    expect(
+      new Headers(status.upstream.mock.calls[0]![1]!.headers).get(
+        "authorization",
+      ),
+    ).toBe(`Bearer ${config.token}`);
+    for (const other of [path + "/extra", "/v1/strandcase/other"]) {
+      expect((await call(other)).res.status).toBe(404);
+    }
+    expect((await call(path, { method: "DELETE" })).res.status).toBe(405);
+    const denied = await call(path, { method: "POST", body: "{}" });
+    expect(denied.res.status).toBe(403);
+    expect(denied.upstream).not.toHaveBeenCalled();
+    const token = createCsrfToken(config.csrfSecret, "local");
+    const body = JSON.stringify({ reviewId: "r1" });
+    const checked = await call(path, {
+      method: "POST",
+      headers: csrfFor(token),
+      body,
+    });
+    expect(checked.res.status).toBe(200);
+    expect(checked.upstream).toHaveBeenCalledOnce();
+    expect(
+      new TextDecoder().decode(
+        checked.upstream.mock.calls[0]![1]!.body as ArrayBuffer,
+      ),
+    ).toBe(body);
   });
 
   it("still refuses routes off the allowlist", async () => {

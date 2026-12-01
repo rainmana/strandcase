@@ -1,4 +1,5 @@
 //! Supervise a single owner's native Foundry services on Linux.
+mod decision;
 mod installation;
 #[cfg(feature = "desktop")]
 mod managed;
@@ -70,6 +71,8 @@ struct Options {
     /// Probe an installed model on local Ollama (127.0.0.1:11434) for titles when a workspace has no AI setting.
     #[arg(long, value_name = "MODEL")]
     ollama_model: Option<String>,
+    #[command(flatten)]
+    decision: decision::Settings,
     /// Serve the installed Foundry site on localhost:3000, or specify a standalone server.js.
     #[arg(long, num_args = 0..=1, value_name = "SERVER.JS")]
     site: Option<Option<PathBuf>>,
@@ -353,6 +356,10 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
     if opts.node.is_some() && opts.site.is_none() {
         return Err("--node requires --site".into());
     }
+    let program = env::current_exe()?;
+    let decision_env = opts
+        .decision
+        .environment(&program, |key| env::var_os(key))?;
     let install = Installation::current()?;
     let foundry = install.bundled_program("foundry", opts.foundry.as_deref())?;
     let local_title = opts
@@ -481,7 +488,7 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
     )?;
     services.ready("S3 object storage", |_| Ok(state.backend.ready(&client)))?;
 
-    let mut graph = command(&env::current_exe()?, &state);
+    let mut graph = command(&program, &state);
     graph
         .arg("serve")
         .arg("--data-dir")
@@ -503,7 +510,8 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
     fs::write(&config, CONFIG)?;
     let work = state.root.join("work");
     let mut api = command(&foundry, &state);
-    api.arg("-config")
+    api.envs(decision_env)
+        .arg("-config")
         .arg(&config)
         .env(
             "HELIX_DB_DSN",

@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to add optional relationship evidence checks.
 // One card of the review walkthrough (./walkthrough.tsx), and the parts every
 // card of the Review page shares: its head, its evidence (the quote, its
 // document and its section, first, before anything is said of it), a claim's
@@ -40,6 +41,7 @@ import {
   type Statement,
 } from "./model";
 import { BAND_TEXT, bandOf, scoreText } from "./queue";
+import { EvidenceCheck } from "./evidence-check";
 import { ClaimWritten } from "./settle";
 import { FounderSuggestion, effectText } from "./suggestion";
 import type { Outcome } from "./walk";
@@ -313,6 +315,7 @@ const Kbd = ({ children }: { children: ReactNode }) => (
  */
 export function ReviewCard({
   card,
+  loadId,
   advice,
   choices,
   layout,
@@ -330,6 +333,7 @@ export function ReviewCard({
   onChoose,
 }: {
   card: Decidable;
+  loadId: string;
   advice: Advice;
   choices: readonly Choice[];
   layout: ChoiceLayout;
@@ -421,6 +425,15 @@ export function ReviewCard({
         }
         label={layout.primary?.label}
       />
+      {card.kind === "claim" && !readOnly && open && (
+        <EvidenceCheck
+          workspaceId={ws}
+          ontologyId={o}
+          loadId={loadId}
+          settle={settleOf(card)}
+          quote={card.review.quote}
+        />
+      )}
       <OutcomeLine
         outcome={outcome}
         applied={applied}

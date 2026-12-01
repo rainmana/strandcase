@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to bind optional checks to the displayed load.
 // Modified by Strandcase contributors to remove product analytics.
 // The review walkthrough, the Facts tab's body (./index.tsx): the current
 // load's cards one at a time, in the index's order, each with Founder's
@@ -1238,6 +1239,7 @@ export function ReviewWalkthrough({
               <ReviewCard
                 key={card.key}
                 card={card}
+                loadId={load.id}
                 advice={advice}
                 choices={choices}
                 layout={layout}

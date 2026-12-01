@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to register owner-authenticated relationship evidence checks.
 package main
 
 import (
@@ -35,6 +36,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/local"
 	"github.com/helixdb/helix-foundry/backend/local/directory"
 	"github.com/helixdb/helix-foundry/backend/local/relay"
+	"github.com/helixdb/helix-foundry/backend/local/strandcasejev"
 	directoryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/directory/v1"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/pkg/helixgateway"
@@ -360,6 +362,12 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		turns = &foundryagent.Hosts{DB: st, Sessions: sessions, Keys: keys, Databases: dbs, Cfg: fcfg.Foundry.Agent, Now: time.Now}
 		f.turns = turns
 	}
+	reviewer, err := strandcasejev.FromEnv()
+	if err != nil {
+		_ = f.Stop(ctx)
+		return nil, err
+	}
+	ep.RegisterHTTPHandler(local.ReviewEvidencePath, local.StrandcaseReviewEvidenceHandler(auth, cfg.Local.SiteOrigin, foundrySvc.StrandcaseReviewEvidence, reviewer))
 	integrations := local.IntegrationHandler(auth, dir, ep.GatewayConn, fcfg.Foundry.Documents, fcfg.Foundry.Automations.Enabled, cfg.Local.SiteOrigin, turns, logger.With("component", "integration"))
 	ep.RegisterHTTPHandler("/mcp", integrations)
 	ep.RegisterHTTPHandler("/v1/ontologies/", integrations)
