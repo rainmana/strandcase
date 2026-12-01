@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support a separate local title service.
+
 // Package foundryread serves helix.foundryread.v1.FoundryRead: reads of
 // Foundry ontology loads for the backend, and generations' titles. Its pod
 // runs an ontology agent sidecar of the read profile (no secrets, no work
@@ -46,9 +48,36 @@ type Deps struct {
 }
 
 type Service struct {
-	ep    *endpoint.Endpoint
-	proxy *graphproxy.ReadProxy
-	agent *ontologyagent.Client
+	ep     *endpoint.Endpoint
+	proxy  *graphproxy.ReadProxy
+	agents agentClients
+}
+
+type agentClients struct {
+	read, title *ontologyagent.Client
+}
+
+func dialAgents(readAddr, titleAddr string) (agentClients, error) {
+	read, err := ontologyagent.Dial(readAddr)
+	if err != nil {
+		return agentClients{}, err
+	}
+	if titleAddr == "" || titleAddr == readAddr {
+		return agentClients{read, read}, nil
+	}
+	title, err := ontologyagent.Dial(titleAddr)
+	if err != nil {
+		_ = read.Close()
+		return agentClients{}, err
+	}
+	return agentClients{read, title}, nil
+}
+
+func (c agentClients) close() {
+	if c.title != c.read {
+		_ = c.title.Close()
+	}
+	_ = c.read.Close()
 }
 
 // New dials the sidecar, starts the pod's read-only proxy and registers the
@@ -65,7 +94,7 @@ func New(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("foundry-read: %w", err)
 	}
-	agent, err := ontologyagent.Dial(cfg.AgentAddr)
+	agents, err := dialAgents(cfg.AgentAddr, cfg.TitleAgentAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +106,7 @@ func New(d Deps) (*Service, error) {
 	}
 	proxy, err := graphproxy.ServeReadOnly(gateway, admissionWait)
 	if err != nil {
-		_ = agent.Close()
+		agents.close()
 		return nil, fmt.Errorf("foundry-read: %w", err)
 	}
 	ep, err := endpoint.New(endpoint.Options{
@@ -86,14 +115,14 @@ func New(d Deps) (*Service, error) {
 	})
 	if err != nil {
 		_ = proxy.Close()
-		_ = agent.Close()
+		agents.close()
 		return nil, err
 	}
 	foundryreadv1.RegisterFoundryReadServer(ep.GRPC, &reader{
-		db: d.DB, dbs: d.Databases, cfg: d.Cfg, agent: agent, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
+		db: d.DB, dbs: d.Databases, cfg: d.Cfg, agent: agents.read, titleAgent: agents.title, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
 		titles: newWorkspaceLimit(MaxTitlesPerWorkspace), now: time.Now,
 	})
-	return &Service{ep: ep, proxy: proxy, agent: agent}, nil
+	return &Service{ep: ep, proxy: proxy, agents: agents}, nil
 }
 
 func (s *Service) Name() string { return Name }
@@ -104,6 +133,6 @@ func (s *Service) Start(ctx context.Context) error { return s.ep.Serve(ctx) }
 func (s *Service) Stop(ctx context.Context) error {
 	err := s.ep.GracefulStop(ctx)
 	_ = s.proxy.Close() // best-effort: the process is ending
-	_ = s.agent.Close()
+	s.agents.close()
 	return err
 }

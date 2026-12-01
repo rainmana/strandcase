@@ -29,7 +29,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", type=Path, nargs="+")
     args = parser.parse_args()
-    violations = {path: names for path in args.paths if (names := signatures(path))}
+    files = []
+    for path in args.paths:
+        if path.is_dir():
+            files.extend(p for p in path.rglob("*") if not p.is_symlink() and p.is_file())
+        else:
+            files.append(path)
+    violations = {path: names for path in files if (names := signatures(path))}
     if violations:
         for path, names in violations.items():
             print(f"{path}: {', '.join(names)}")

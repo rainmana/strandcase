@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Stage the local Foundry standalone UI, Node runtime and their redistribution materials."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import tarfile
+import tempfile
+from urllib.request import urlopen
+
+from site_licenses import collect
+
+ROOT = Path(__file__).resolve().parents[2]
+FOUNDRY = ROOT / "upstream/foundry"
+INPUTS = Path(__file__).with_name("site_inputs.json")
+NODE = "node-v24.22.3-linux-x64"
+FONT_SOURCE = "fonts-liberation_1.07.4.orig.tar.gz"
+PDFJS = "6.4.299"
+# The Foundry UI uses ordinary image URLs; sharp and its libvips binaries are
+# traced by Next's optional general-purpose image optimization endpoint.
+OPTIMIZER_PACKAGES = ("@img+sharp-", "@img+colour@", "sharp@")
+# These connector marks have identifiable redistributable source terms in
+# public/connectors/README.md. The other slots receive original neutral initials.
+CONNECTOR_MARKS = {"postgresql", "planetscale", "stripe", "github", "linear",
+                   "slack", "notion", "google", "s3"}
+
+
+def digest(file):
+    h = hashlib.sha256()
+    with file.open("rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def inputs(cache, offline):
+    records = json.loads(INPUTS.read_text())
+    cache.mkdir(parents=True, exist_ok=True)
+    for name, record in records.items():
+        dest = cache / name
+        if not dest.is_file():
+            if offline:
+                raise ValueError(f"Offline packaging input missing: {dest}")
+            with tempfile.NamedTemporaryFile(dir=cache, delete=False) as temp:
+                tmp = Path(temp.name)
+            try:
+                with urlopen(record["url"], timeout=120) as src, tmp.open("wb") as out:
+                    shutil.copyfileobj(src, out)
+                if digest(tmp) != record["sha256"]:
+                    raise ValueError(f"Checksum mismatch: {name}")
+                os.replace(tmp, dest)
+            finally:
+                tmp.unlink(missing_ok=True)
+        if digest(dest) != record["sha256"]:
+            raise ValueError(f"Checksum mismatch: {dest}")
+    return records
+
+
+def stage_node(cache, runtime, docs):
+    files = {"bin/node": runtime / "node", "LICENSE": docs / "Node-LICENSE.txt"}
+    with tarfile.open(cache / (NODE + ".tar.xz"), mode="r|xz") as archive:
+        for entry in archive:
+            prefix = NODE + "/"
+            rel = entry.name.removeprefix(prefix)
+            if entry.name.startswith(prefix) and rel in files and entry.isfile():
+                dest = files.pop(rel)
+                with archive.extractfile(entry) as src, dest.open("xb") as out:
+                    shutil.copyfileobj(src, out)
+    if files:
+        raise ValueError("Pinned Node archive is missing its runtime or combined license")
+    (runtime / "node").chmod(0o755)
+
+
+def omitted(directory, names):
+    path = Path(directory)
+    if path.name == ".pnpm":
+        return [name for name in names if name.startswith(OPTIMIZER_PACKAGES)]
+    if path.name == "node_modules" and "sharp" in names:
+        return ["sharp"]
+    if path.name == "standalone":
+        return [name for name in names if name == "public"]
+    return []
+
+
+def stage_site(dist, site):
+    config = json.loads((dist / "required-server-files.json").read_text())["config"]
+    if (config.get("output") != "standalone" or config["env"].get("NEXT_PUBLIC_DEFAULT_WORKSPACE_REGION") != "local"
+            or config["env"].get("NEXT_PUBLIC_HELIX_EVENTS_URL") != "" or config["distDir"] != dist.name):
+        raise ValueError("Expected a standalone local Foundry build with the original dist directory name")
+    shutil.copytree(dist / "standalone", site, symlinks=True, ignore=omitted)
+    # An upstream build may already have copied these static assets into standalone.
+    shutil.copytree(dist / "static", site / dist.name / "static", dirs_exist_ok=True)
+    shutil.copytree(FOUNDRY / "public", site / "public")
+    for f in site.rglob("*"):
+        if f.is_symlink():
+            target = f.resolve(strict=True)
+            if not target.is_relative_to(site):
+                raise ValueError(f"Site symlink escapes the payload: {f}")
+        elif f.is_file() and (f.name.endswith(".node") or ".so" in f.suffixes or f.suffix == ".dylib"):
+            raise ValueError(f"Unexpected native site dependency: {f}")
+
+
+def public_assets(site, docs, cache, records):
+    pdf = site / "public/pdfjs" / PDFJS
+    fonts = pdf / "standard_fonts"
+    if {p.stem for p in fonts.glob("LiberationSans-*.ttf")} != {
+        "LiberationSans-Regular", "LiberationSans-Bold", "LiberationSans-Italic", "LiberationSans-BoldItalic"
+    }:
+        raise ValueError("Recheck PDF.js font sources after a dependency change")
+    if {p.name for p in (pdf / "wasm").glob("*.wasm")} != {
+        "qcms_bg.wasm", "openjpeg.wasm", "jbig2.wasm", "quickjs-eval.wasm"
+    }:
+        raise ValueError("Unrecognized PDF.js WebAssembly payload")
+    sources = docs / "sources"
+    sources.mkdir()
+    shutil.copy2(cache / FONT_SOURCE, sources / FONT_SOURCE)
+    notices = docs / "assets"
+    notices.mkdir()
+    for name in ["cmaps", "standard_fonts", "wasm"]:
+        target = notices / name
+        target.mkdir()
+        for f in sorted((pdf / name).glob("LICENSE*")):
+            shutil.copy2(f, target / f.name)
+    for f in records:
+        if f not in {FONT_SOURCE, NODE + ".tar.xz", "victory-vendor-LICENSE"}:
+            shutil.copy2(cache / f, notices / f)
+    shutil.copy2(FOUNDRY / "src/web/fonts/helix-mono/OFL.txt", notices / "HelixMono-OFL.txt")
+    for group in ["connectors", "providers"]:
+        for filename in ["README.md", "LICENSE"]:
+            shutil.copy2(site / "public" / group / filename, notices / f"{group}-{filename}")
+    replacements = []
+    for icon in sorted((site / "public/connectors").glob("*.svg")):
+        name = icon.stem.removesuffix("-dark")
+        if name in CONNECTOR_MARKS:
+            continue
+        # Original neutral monograms for artwork with separate brand terms.
+        letters = {"mysql-wordmark": "MY", "postgres": "PG"}.get(name, name[:2].upper())
+        if not letters.isascii() or not letters.isalpha():
+            raise ValueError(f"Unexpected connector asset: {icon.name}")
+        icon.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+            '<rect width="32" height="32" rx="5" fill="#49566b"/>'
+            '<text x="16" y="21" text-anchor="middle" font-family="sans-serif" '
+            f'font-size="13" fill="white">{letters}</text></svg>\n'
+        )
+        replacements.append(icon.name)
+    return replacements
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--dist-dir", type=Path, default=FOUNDRY / ".next")
+    parser.add_argument("--package-root", type=Path, help="Debian staging root")
+    parser.add_argument("--cache-dir", type=Path, required=True)
+    parser.add_argument("--offline", action="store_true", help="Require every pinned input in the cache")
+    parser.add_argument("--prepare-only", action="store_true", help="Fetch/verify inputs and exit")
+    args = parser.parse_args()
+    if not args.prepare_only and not args.package_root:
+        parser.error("--package-root is required when staging")
+    cache = args.cache_dir.resolve()
+    records = inputs(cache, args.offline)
+    if args.prepare_only:
+        return
+    package = args.package_root.resolve()
+    if package == Path("/"):
+        parser.error("--package-root must be a package staging directory")
+    dist = args.dist_dir.resolve()
+    runtime = package / "usr/lib/strandcase/workspace"
+    docs = package / "usr/share/doc/strandcase/workspace-site"
+    runtime.mkdir(exist_ok=True, parents=True)
+    docs.parent.mkdir(exist_ok=True, parents=True)
+    if any(p.exists() or p.is_symlink() for p in (runtime / "site", runtime / "node", docs)):
+        raise ValueError("Site staging paths already exist; use a fresh staging root")
+    with tempfile.TemporaryDirectory(dir=package) as tmp:
+        staging = Path(tmp)
+        docs_tmp = staging / "notices"
+        docs_tmp.mkdir()
+        site = staging / "site"
+        stage_node(cache, staging, docs_tmp)
+        stage_site(dist, site)
+        replacements = public_assets(site, docs_tmp, cache, records)
+        count = collect(FOUNDRY, dist, site, docs_tmp, cache)
+        for name in ["LICENSE", "NOTICE"]:
+            shutil.copy2(FOUNDRY / name, docs_tmp / ("Foundry-" + name))
+        shutil.copy2(INPUTS, docs_tmp / "inputs.json")
+        shutil.copy2(Path(__file__).with_name("site_notices.txt"), docs_tmp / "README.txt")
+        (docs_tmp / "connector-replacements.txt").write_text("\n".join(replacements) + "\n")
+        # Include checksums for all shipped site files and the runtime, without
+        # repeating the contents of pnpm's internal symlinks.
+        with (docs_tmp / "SHA256SUMS").open("w") as f:
+            for path in [staging / "node", *sorted(site.rglob("*"))]:
+                if path.is_file() and not path.is_symlink():
+                    print(digest(path), " " + str(path.relative_to(staging)), file=f)
+        os.rename(site, runtime / "site")
+        os.rename(staging / "node", runtime / "node")
+        os.rename(docs_tmp, docs)
+    print(f"Staged {NODE}, {count} npm package records and {len(records)} verified inputs")
+
+
+if __name__ == "__main__":
+    main()

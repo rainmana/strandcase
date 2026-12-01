@@ -7,7 +7,7 @@ mod workspace;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-const HELP: &str = "Strandcase\n\n  strandcase                         Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)\n  strandcase workspace --data-dir DIR  Start a persistent local Foundry API and MCP server (Linux, see workspace --help)";
+const HELP: &str = "Strandcase\n\n  strandcase                         Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)\n  strandcase workspace [--site]      Start a persistent Foundry API and MCP server (Linux, see workspace --help)\n  strandcase desktop                 Start the local workspace and open its Foundry window (Linux)";
 
 fn asset(mime: &'static str, contents: &'static [u8]) -> impl IntoResponse {
     (
@@ -63,7 +63,7 @@ async fn web(port: u16) -> Result<()> {
 }
 
 #[cfg(feature = "desktop")]
-fn desktop(site_port: Option<u16>) -> Result<()> {
+fn desktop_app(site_port: Option<u16>) -> Result<tauri::App> {
     let mut context = tauri::generate_context!();
     let mut builder = tauri::Builder::default();
     if let Some(port) = site_port {
@@ -90,7 +90,13 @@ fn desktop(site_port: Option<u16>) -> Result<()> {
             Ok(())
         });
     }
-    Ok(builder.run(context)?)
+    Ok(builder.build(context)?)
+}
+
+#[cfg(feature = "desktop")]
+fn desktop(site_port: Option<u16>) -> Result<()> {
+    desktop_app(site_port)?.run(|_, _| {});
+    Ok(())
 }
 
 fn port_option(mut args: impl Iterator<Item = std::ffi::OsString>, default: u16) -> Result<u16> {
@@ -122,6 +128,12 @@ fn run() -> Result<()> {
             return strandcase_native::serve_from_env();
             #[cfg(not(feature = "database"))]
             return Err("this build was compiled without the database feature".into());
+        }
+        Some("desktop") => {
+            #[cfg(all(target_os = "linux", feature = "database", feature = "desktop"))]
+            return workspace::desktop(args);
+            #[cfg(not(all(target_os = "linux", feature = "database", feature = "desktop")))]
+            return Err("the managed Foundry desktop requires a Linux build with desktop and database features".into());
         }
         Some("workspace") => {
             #[cfg(all(target_os = "linux", feature = "database"))]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a disposable Linux `strandcase workspace` with native Foundry, MySQL and SeaweedFS."""
+"""Exercise a disposable Linux `strandcase workspace` with native Foundry, MySQL and S3 object storage."""
 
 import argparse
 import contextlib
@@ -234,14 +234,16 @@ def smoke(args):
         command = [binary, "workspace", "--data-dir", str(directory)]
         if args.mcp_port != 8081:
             command.extend(("--mcp-port", str(args.mcp_port)))
-        for option in ("foundry", "mysqld", "mysql", "weed", "mysql_basedir", "mysql_messages", "site", "node"):
+        if args.installed_site:
+            command.append("--site")
+        for option in ("foundry", "mysqld", "mysql", "weed", "versitygw", "mysql_basedir", "mysql_messages", "site", "node"):
             value = getattr(args, option)
             if value:
                 command.extend(("--" + option.replace("_", "-"), str(value.resolve(strict=True))))
         # Do not pass cloud/model keys or configuration from the machine running the test.
         env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH") if key in os.environ}
         env["HOME"] = temp
-        with running(command, env, directory, signal.SIGINT, args.mcp_port, with_site=bool(args.site)) as (client, original_token):
+        with running(command, env, directory, signal.SIGINT, args.mcp_port, with_site=bool(args.site or args.installed_site)) as (client, original_token):
             reject_second_writer(command, env)
             ws = tool(client, "helix_list_workspaces", {})["workspaces"][0]["id"]
             ontology = action(client, "create_ontology", "workspace:" + ws, {
@@ -254,7 +256,7 @@ def smoke(args):
             verify_object(directory, path)
             cypher(16969, "CREATE (:Case {name:'Archive'})-[:CONTAINS]->(:Note {name:'Source'})", durable=True)
 
-        with running(command, env, directory, signal.SIGTERM, args.mcp_port, with_site=bool(args.site)) as (client, token):
+        with running(command, env, directory, signal.SIGTERM, args.mcp_port, with_site=bool(args.site or args.installed_site)) as (client, token):
             require(original_token == token, "Owner token changed across restart")
             scope = {"workspace_id": ws, "ontology_id": ontology}
             saved = tool(client, "helix_foundry_get_ontology", scope)
@@ -278,7 +280,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Strandcase executable built with the database feature")
     parser.add_argument("--mcp-port", type=int, default=8081, help="Loopback Foundry REST/MCP port (default 8081)")
-    for name in ("foundry", "mysqld", "mysql", "weed", "mysql-basedir", "mysql-messages", "site", "node"):
+    site = parser.add_mutually_exclusive_group()
+    site.add_argument("--site", type=Path, help="Path to an external Foundry site")
+    site.add_argument("--installed-site", action="store_true", help="Exercise automatic discovery in the installed package")
+    for name in ("foundry", "mysqld", "mysql", "weed", "versitygw", "mysql-basedir", "mysql-messages", "node"):
         parser.add_argument("--" + name, type=Path, help="Pass this path to strandcase workspace")
     try:
         smoke(parser.parse_args())

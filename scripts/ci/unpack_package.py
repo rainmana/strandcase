@@ -23,9 +23,8 @@ def unpack(bundle):
             name = plistlib.load(stream)["CFBundleExecutable"]
         return contents / "MacOS" / name, contents / "Resources" / "licenses"
 
-    # Subsequent workflow steps need the extracted files until the runner exits.
-    root = Path(tempfile.mkdtemp(prefix="strandcase-package-", dir=os.getenv("RUNNER_TEMP")))
     if sys.platform == "win32":
+        root = Path(tempfile.mkdtemp(prefix="strandcase-package-", dir=os.getenv("RUNNER_TEMP")))
         installer = single(bundle / "nsis", "*-setup.exe")
         # NSIS requires an unquoted /D= path as its last argument, even with
         # spaces. This is a Windows process command line, run without a shell.
@@ -33,8 +32,11 @@ def unpack(bundle):
         return root / "strandcase.exe", root / "licenses"
     if sys.platform == "linux":
         package = single(bundle / "deb", "*.deb")
-        subprocess.run(["dpkg-deb", "--extract", package, root], check=True)
-        return root / "usr/bin/strandcase", root / "usr/lib/Strandcase/licenses"
+        version = subprocess.check_output(["dpkg-deb", "-f", package, "Version"]).strip()
+        installed = subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", "strandcase"])
+        if installed != version or subprocess.check_output(["dpkg", "--verify", "strandcase"]).strip():
+            raise RuntimeError("Installed Linux package differs from the build")
+        return Path("/usr/bin/strandcase"), Path("/usr/lib/Strandcase/licenses")
     raise RuntimeError(f"Unsupported packaging platform {sys.platform}")
 
 
@@ -49,6 +51,13 @@ def main(bundle, github_env):
     ]:
         if (licenses / filename).read_bytes() != Path(source).read_bytes():
             raise RuntimeError(f"Packaged {filename} differs from {source}")
+    expected = Path("desktop/target/covered-sources")
+    shipped = licenses / "covered-sources"
+    if {p.name for p in expected.iterdir()} != {p.name for p in shipped.iterdir()}:
+        raise RuntimeError("Packaged MPL source archive list differs from the build")
+    for path in expected.iterdir():
+        if (shipped / path.name).read_bytes() != path.read_bytes():
+            raise RuntimeError(f"Packaged MPL source archive differs: {path.name}")
     with Path(github_env).open("a", encoding="utf-8") as stream:
         stream.write(f"STRANDCASE_BINARY={binary.as_posix()}\n")
     print(f"Using packaged executable {binary}")

@@ -1,5 +1,6 @@
 //! Linux workspace ownership, private credentials and crash-safe MySQL initialization.
 
+use super::storage::Backend;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -8,7 +9,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-const FORMAT: &str = "strandcase-workspace-v1";
 const SECRETS_STAGE: &str = ".strandcase-secrets-";
 const MYSQL_STAGE: &str = ".strandcase-mysql-";
 const LAYOUT_READY: &str = ".strandcase-layout-ready";
@@ -19,6 +19,9 @@ pub(super) struct WorkspaceState {
     pub root: PathBuf,
     pub logs: PathBuf,
     pub objects: PathBuf,
+    pub backend: Backend,
+    pub s3_secret: String,
+    object_marker: String,
     pub secrets: PathBuf,
     pub mysql: PathBuf,
     pub runtime: PathBuf,
@@ -180,7 +183,7 @@ fn hex_value(dir: &Path, name: &str, uid: u32, length: usize) -> io::Result<Stri
     Ok(value)
 }
 
-fn create_secrets(root: &Path, secrets: &Path, uid: u32) -> io::Result<()> {
+fn create_secrets(root: &Path, secrets: &Path, uid: u32, backend: Backend) -> io::Result<()> {
     // A failed first launch may have left an unpublished stage. It has never been
     // used by a service. Preserve it, and never adopt an unrelated nonempty root.
     for entry in fs::read_dir(root)? {
@@ -193,7 +196,7 @@ fn create_secrets(root: &Path, secrets: &Path, uid: u32) -> io::Result<()> {
         }
     }
     let staging = fresh_dir(root, SECRETS_STAGE)?;
-    write_new(&staging.join("format"), FORMAT)?;
+    write_new(&staging.join("format"), backend.format())?;
     write_new(&staging.join("workspace-id"), &random_hex::<16>()?)?;
     for name in [
         "site-token",
@@ -231,7 +234,11 @@ fn receipt(parent: &Path, name: &str, uid: u32) -> io::Result<()> {
 }
 
 impl WorkspaceState {
-    pub(super) fn open(root: &Path) -> io::Result<Self> {
+    pub(super) fn open(
+        root: &Path,
+        requested_backend: Option<Backend>,
+        new_backend: impl FnOnce() -> io::Result<Backend>,
+    ) -> io::Result<Self> {
         // SAFETY: geteuid has no arguments or memory-safety preconditions.
         let uid = unsafe { libc::geteuid() };
         // Normalize trailing separators before symlink_metadata (Linux follows a
@@ -271,11 +278,22 @@ impl WorkspaceState {
 
         let secrets = root.join("secrets");
         if metadata(&secrets)?.is_none() {
-            create_secrets(&root, &secrets, uid)?;
+            create_secrets(&root, &secrets, uid, new_backend()?)?;
         }
         private_dir(&secrets, uid)?;
-        if read_value(&secrets, "format", uid)? != FORMAT {
-            return Err(invalid(&secrets, "unsupported workspace format"));
+        let format = read_value(&secrets, "format", uid)?;
+        let backend = [Backend::Seaweed, Backend::Versity]
+            .into_iter()
+            .find(|b| b.format() == format)
+            .ok_or_else(|| invalid(&secrets, "unsupported workspace format"))?;
+        if requested_backend.is_some_and(|requested| requested != backend) {
+            return Err(invalid(
+                &root,
+                &format!(
+                    "this workspace uses {}. Start it with its original object store; to use another format, migrate via S3 to a separate workspace",
+                    backend.name()
+                ),
+            ));
         }
         let workspace_id = hex_value(&secrets, "workspace-id", uid, 32)?;
         hex_value(&secrets, "site-token", uid, 64)?;
@@ -301,7 +319,20 @@ impl WorkspaceState {
             ));
         }
         let marker = format!(".strandcase-{workspace_id}");
-        for path in [&logs, &objects, &root.join("graph"), &root.join("work")] {
+        let object_marker = match backend {
+            Backend::Seaweed => marker.clone(),
+            Backend::Versity => format!("{marker}-posix-data"),
+        };
+        let mut stores = vec![
+            (logs.clone(), marker.clone()),
+            (objects.clone(), object_marker.clone()),
+            (root.join("graph"), marker.clone()),
+            (root.join("work"), marker.clone()),
+        ];
+        if backend == Backend::Versity {
+            stores.push((root.join("s3-metadata"), format!("{marker}-posix-metadata")));
+        }
+        for (path, marker) in &stores {
             if !layout_ready && metadata(path)?.is_none() {
                 make_dir(path)?;
             }
@@ -323,6 +354,9 @@ impl WorkspaceState {
         safe_parents(Path::new("/tmp"), uid)?;
         let runtime = fresh_dir(Path::new("/tmp"), "strandcase-foundry-")?;
         let state = Self {
+            backend,
+            s3_secret,
+            object_marker,
             root,
             logs,
             objects,
@@ -334,10 +368,13 @@ impl WorkspaceState {
             _lock: lock,
         };
         // Values interpolated into the service config files were strictly validated as hex.
-        let s3_config = format!(
-            r#"{{"identities":[{{"name":"foundry","credentials":[{{"accessKey":"foundry","secretKey":"{s3_secret}"}}],"actions":["Admin","Read","Write","List","Tagging"]}}]}}"#
-        );
-        write_new(&state.runtime.join("s3.json"), &s3_config)?;
+        if state.backend == Backend::Seaweed {
+            let s3_secret = &state.s3_secret;
+            let s3_config = format!(
+                r#"{{"identities":[{{"name":"foundry","credentials":[{{"accessKey":"foundry","secretKey":"{s3_secret}"}}],"actions":["Admin","Read","Write","List","Tagging"]}}]}}"#
+            );
+            write_new(&state.runtime.join("s3.json"), &s3_config)?;
+        }
         write_new(
             &state.runtime.join("mysql-client.cnf"),
             &format!("[client]\nuser=foundry\npassword={mysql_password}\n"),
@@ -374,7 +411,7 @@ impl WorkspaceState {
     pub(super) fn mysql_init_staging(&self) -> io::Result<Option<PathBuf>> {
         let published = has_receipt(&self.root.join(MYSQL_PUBLISHED), self.uid)?;
         if metadata(&self.mysql)?.is_none() {
-            let marker = self.store_marker();
+            let marker = &self.object_marker;
             let mut existing_objects = false;
             for entry in fs::read_dir(&self.objects)? {
                 if entry?.file_name().as_bytes() != marker.as_bytes() {
@@ -460,7 +497,7 @@ mod tests {
             Self(fresh_dir(Path::new("/tmp"), "strandcase-state-test-").unwrap())
         }
         fn open(&self) -> io::Result<WorkspaceState> {
-            WorkspaceState::open(&self.0.join("workspace"))
+            WorkspaceState::open(&self.0.join("workspace"), None, || Ok(Backend::Seaweed))
         }
     }
 
@@ -531,8 +568,46 @@ mod tests {
         assert!(!root.join("secrets").exists());
         let alias = sandbox.0.join("symlink");
         symlink(&root, &alias).unwrap();
-        assert!(WorkspaceState::open(&alias).is_err());
-        assert!(WorkspaceState::open(&alias.join("")).is_err());
+        assert!(WorkspaceState::open(&alias, None, || Ok(Backend::Seaweed)).is_err());
+        assert!(WorkspaceState::open(&alias.join(""), None, || Ok(Backend::Seaweed)).is_err());
+    }
+
+    #[test]
+    fn store_selection_survives_upgrades_and_rejects_cross_format_reuse() {
+        for backend in [Backend::Seaweed, Backend::Versity] {
+            let sandbox = Sandbox::new();
+            let root = sandbox.0.join("workspace");
+            let state = WorkspaceState::open(&root, None, || Ok(backend)).unwrap();
+            let contents = state.objects.join("owner-data");
+            write_new(&contents, "preserved").unwrap();
+            let other = if backend == Backend::Seaweed {
+                Backend::Versity
+            } else {
+                Backend::Seaweed
+            };
+            drop(state);
+            assert!(
+                WorkspaceState::open(&root, Some(other), || panic!(
+                    "initialized an existing workspace"
+                ))
+                .is_err()
+            );
+            assert_eq!(
+                WorkspaceState::open(&root, None, || panic!("selected a new store on restart"))
+                    .unwrap()
+                    .backend,
+                backend
+            );
+            assert_eq!(fs::read_to_string(contents).unwrap(), "preserved");
+            if backend == Backend::Versity {
+                fs::rename(root.join("s3-metadata"), root.join("saved-meta")).unwrap();
+                assert!(WorkspaceState::open(&root, None, || Ok(backend)).is_err());
+                assert!(!root.join("s3-metadata").exists());
+            }
+            // Rewriting the format alone cannot let another backend reinterpret the bytes.
+            fs::write(root.join("secrets/format"), other.format()).unwrap();
+            assert!(WorkspaceState::open(&root, None, || Ok(other)).is_err());
+        }
     }
 
     #[test]

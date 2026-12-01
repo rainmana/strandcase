@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support a separate local title service.
+
 package foundryread
 
 import (
@@ -220,6 +222,11 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessWithTitle(t, "")
+}
+
+func newHarnessWithTitle(t *testing.T, titleAddr string) *harness {
+	t.Helper()
 	agent := &fakeAgent{contract: ontologyagent.ContractVersion, result: okResult, providers: []string{"anthropic"},
 		title: func(string) (string, error) { return titled("Customer churn"), nil }}
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
@@ -230,11 +237,11 @@ func newHarness(t *testing.T) *harness {
 	agentv1.RegisterAgentServer(srv, agent)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
-	client, err := ontologyagent.Dial(lis.Addr().String())
+	clients, err := dialAgents(lis.Addr().String(), titleAddr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = client.Close() })
+	t.Cleanup(clients.close)
 	g := &gateway{}
 	proxy, err := graphproxy.ServeReadOnly(g, 0)
 	if err != nil {
@@ -263,7 +270,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	return &harness{
-		reader: &reader{db: s, dbs: s, cfg: cfg, agent: client, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
+		reader: &reader{db: s, dbs: s, cfg: cfg, agent: clients.read, titleAgent: clients.title, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
 			titles: newWorkspaceLimit(MaxTitlesPerWorkspace), now: func() time.Time { return testNow }},
 		agent: agent, gateway: g, store: s, ai: resolver,
 	}

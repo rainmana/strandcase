@@ -7,7 +7,7 @@ Strandcase contributors modified Helix Foundry and HelixDB for local installatio
 | Helix Foundry | [17144c453f39d2ad3bace1f499543dda01791dfa](https://github.com/HelixDB/helix-foundry/tree/17144c453f39d2ad3bace1f499543dda01791dfa) |
 | HelixDB | [76904050cc5d8ef925e182e518bc01c30208628f](https://github.com/HelixDB/helix-db/tree/76904050cc5d8ef925e182e518bc01c30208628f) |
 
-Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. The reference Compose configuration disables upstream image reporting and SeaweedFS master usage reporting. The local onboarding prompt describes Strandcase workspace startup and private owner authentication. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
+Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. HelixDB also merged the dependency-only Next.js and Vite security update. [Upstream contribution](https://github.com/HelixDB/helix-foundry/pull/441) The reference Compose configuration disables upstream image reporting and SeaweedFS master usage reporting. The local onboarding prompt describes Strandcase workspace startup and private owner authentication. The read service accepts a separate local title-agent address. The fork adds an original optional Ollama title server and its interoperability tests. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
 
 HelixDB changes remove the metrics crate, the CLI exporter and query reporting. The server’s loopback HTTP interface checks request authorities and browser origins. CLI documentation and tests describe these changes.
 
@@ -31,13 +31,19 @@ The paths below are relative to each imported tree. They describe the changes si
 ### Helix Foundry
 
 <details>
-<summary>Modified · 113 files</summary>
+<summary>Modified · 119 files</summary>
 
 ```text
 AGENTS.md
 Dockerfile
 README.md
+backend/config/config.go
+backend/config/config_test.go
 backend/integration/apps/answer.html
+backend/services/foundry-read/read.go
+backend/services/foundry-read/read_test.go
+backend/services/foundry-read/service.go
+backend/services/foundry-read/title.go
 local/.env.example
 local/README.md
 local/compose.yaml
@@ -152,9 +158,13 @@ tests/unit/workspaces.test.ts
 </details>
 
 <details>
-<summary>Added · 3 files</summary>
+<summary>Added · 7 files</summary>
 
 ```text
+backend/cmd/strandcase-agent/main.go
+backend/cmd/strandcase-agent/titleagent/agent.go
+backend/cmd/strandcase-agent/titleagent/agent_test.go
+backend/services/foundry-read/strandcase_title_test.go
 patches/next@16.4.6.patch
 src/web/mcp-url.ts
 tests/unit/framework-privacy.test.ts

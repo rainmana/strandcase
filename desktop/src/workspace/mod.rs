@@ -1,9 +1,14 @@
 //! Supervise a single owner's native Foundry services on Linux.
+mod installation;
+#[cfg(feature = "desktop")]
+mod managed;
 mod site;
 mod state;
+mod storage;
 
 use crate::Result;
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
+use installation::{Installation, default_data_dir};
 use reqwest::blocking::{Client, Response};
 use state::WorkspaceState;
 use std::env;
@@ -13,7 +18,7 @@ use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::num::NonZeroU16;
 use std::os::linux::net::SocketAddrExt;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::{SocketAddr as UnixAddr, UnixListener};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -30,17 +35,24 @@ static STOP: AtomicBool = AtomicBool::new(false);
 #[derive(Parser)]
 #[command(bin_name = "strandcase workspace")]
 struct Options {
-    /// Private directory for this owner's database, documents, keys and logs.
+    /// Private workspace directory (default: $XDG_DATA_HOME/strandcase/workspace or ~/.local/share/strandcase/workspace).
     #[arg(long, value_name = "DIR")]
-    data_dir: PathBuf,
-    #[arg(long, default_value = "foundry")]
-    foundry: PathBuf,
-    #[arg(long, default_value = "mysqld")]
-    mysqld: PathBuf,
-    #[arg(long, default_value = "mysql")]
-    mysql: PathBuf,
-    #[arg(long, default_value = "weed")]
-    weed: PathBuf,
+    data_dir: Option<PathBuf>,
+    /// Override the installed Foundry API executable.
+    #[arg(long, value_name = "EXECUTABLE")]
+    foundry: Option<PathBuf>,
+    /// Override the system MySQL server.
+    #[arg(long, value_name = "EXECUTABLE")]
+    mysqld: Option<PathBuf>,
+    /// Override the system MySQL command-line client.
+    #[arg(long, value_name = "EXECUTABLE")]
+    mysql: Option<PathBuf>,
+    /// Use an external SeaweedFS server (required for existing SeaweedFS workspaces).
+    #[arg(long, conflicts_with = "versitygw", value_name = "EXECUTABLE")]
+    weed: Option<PathBuf>,
+    /// Use this VersityGW executable for POSIX object storage.
+    #[arg(long, value_name = "EXECUTABLE")]
+    versitygw: Option<PathBuf>,
     /// MySQL installation prefix (for an unpacked distribution).
     #[arg(long)]
     mysql_basedir: Option<PathBuf>,
@@ -50,28 +62,15 @@ struct Options {
     /// Loopback port for Foundry REST and MCP.
     #[arg(long, default_value = "8081")]
     mcp_port: NonZeroU16,
-    /// Also serve the local Foundry standalone site on localhost:3000.
-    #[arg(long, value_name = "SERVER.JS")]
-    site: Option<PathBuf>,
+    /// Loopback port of an independently running read title agent.
+    #[arg(long, value_name = "PORT")]
+    title_agent_port: Option<NonZeroU16>,
+    /// Serve the installed Foundry site on localhost:3000, or specify a standalone server.js.
+    #[arg(long, num_args = 0..=1, value_name = "SERVER.JS")]
+    site: Option<Option<PathBuf>>,
     /// Node executable for the optional site.
-    #[arg(long, requires = "site")]
+    #[arg(long, value_name = "EXECUTABLE")]
     node: Option<PathBuf>,
-}
-
-fn executable(input: &Path) -> Result<PathBuf> {
-    let candidates = if input.components().count() == 1 && !input.starts_with(".") {
-        env::split_paths(&env::var_os("PATH").unwrap_or_default())
-            .map(|dir| dir.join(input))
-            .collect()
-    } else {
-        vec![input.to_owned()]
-    };
-    for path in candidates {
-        if fs::metadata(&path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) {
-            return Ok(fs::canonicalize(path)?);
-        }
-    }
-    Err(format!("missing executable: {}", input.display()).into())
 }
 
 extern "C" fn request_shutdown(_: libc::c_int) {
@@ -102,23 +101,33 @@ fn check_stop() -> io::Result<()> {
 }
 
 // Reserve the fixed service group across workspace directories, then detect unrelated listeners.
-fn check_ports(site: bool, mcp_port: u16) -> Result<UnixListener> {
+fn check_ports(
+    site: bool,
+    mcp_port: u16,
+    title_agent_port: Option<NonZeroU16>,
+    backend: storage::Backend,
+) -> Result<UnixListener> {
     let guard = UnixListener::bind_addr(&UnixAddr::from_abstract_name(
         b"strandcase-foundry-workspace",
     )?)
     .map_err(|e| format!("workspace service ports already in use: {e}"))?;
-    let ports = [
-        15061, 18083, 16969, 16970, 18333, 19333, 18888, 18080, 28333, 29333, 28888, 28080, 8097,
-        8098, 8099, 8100, 8101, 8102, 8103, 50068,
+    let mut ports = vec![
+        15061, 18083, 16969, 16970, 8097, 8098, 8099, 8100, 8101, 8102, 8103, 50068,
     ];
-    if ports.contains(&mcp_port) || (site && mcp_port == 3000) {
+    ports.extend_from_slice(backend.ports());
+    if site {
+        ports.push(3000);
+    }
+    if ports.contains(&mcp_port) {
         return Err(format!("MCP port {mcp_port} conflicts with another workspace service").into());
     }
-    for port in ports
-        .into_iter()
-        .chain([mcp_port])
-        .chain(site.then_some(3000))
+    ports.push(mcp_port);
+    if let Some(port) = title_agent_port.map(NonZeroU16::get)
+        && ports.contains(&port)
     {
+        return Err(format!("title agent port {port} conflicts with a workspace service").into());
+    }
+    for port in ports {
         TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .map_err(|e| format!("workspace port 127.0.0.1:{port} is unavailable: {e}"))?;
     }
@@ -317,25 +326,37 @@ fn file_arg(prefix: &str, path: &Path) -> OsString {
     arg
 }
 
-fn start_workspace(opts: Options) -> Result<()> {
-    let foundry = executable(&opts.foundry)?;
-    let mysql = executable(&opts.mysql)?;
-    let mysqld = executable(&opts.mysqld)?;
-    let weed = executable(&opts.weed)?;
+fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Result<()> {
+    if opts.node.is_some() && opts.site.is_none() {
+        return Err("--node requires --site".into());
+    }
+    let install = Installation::current()?;
+    let foundry = install.bundled_program("foundry", opts.foundry.as_deref())?;
+    let mysql = install.system_program("/usr/bin/mysql", opts.mysql.as_deref())?;
+    let mysqld = install.system_program("/usr/sbin/mysqld", opts.mysqld.as_deref())?;
     let basedir = opts.mysql_basedir.map(fs::canonicalize).transpose()?;
     let messages = opts.mysql_messages.map(fs::canonicalize).transpose()?;
     let site = opts
         .site
         .map(|entry| -> Result<_> {
             Ok((
-                executable(opts.node.as_deref().unwrap_or(Path::new("node")))?,
-                fs::canonicalize(entry)?,
+                install.bundled_program("node", opts.node.as_deref())?,
+                install.site(entry.as_deref())?,
             ))
         })
         .transpose()?;
-    let state = WorkspaceState::open(&opts.data_dir)?;
+    let root = opts.data_dir.map_or_else(default_data_dir, Ok)?;
+    let selection =
+        storage::Selection::new(&install, opts.weed.as_deref(), opts.versitygw.as_deref());
+    let state = WorkspaceState::open(&root, selection.requested(), || selection.new_backend())?;
+    let storage_program = selection.program(state.backend)?;
     let mcp_port = opts.mcp_port.get();
-    let _ports = check_ports(site.is_some(), mcp_port)?;
+    let _ports = check_ports(
+        site.is_some(),
+        mcp_port,
+        opts.title_agent_port,
+        state.backend,
+    )?;
     let client = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -402,30 +423,14 @@ fn start_workspace(opts: Options) -> Result<()> {
     })?;
     state.finish_mysql_bootstrap()?;
 
-    let mut storage = command(&weed, &state);
-    storage
-        .arg("server")
-        .arg(file_arg("-dir=", &state.objects))
-        .args([
-            "-ip=127.0.0.1",
-            "-ip.bind=127.0.0.1",
-            "-s3",
-            "-s3.ip.bind=127.0.0.1",
-            "-s3.port=18333",
-            "-master.port=19333",
-            "-filer.port=18888",
-            "-volume.port=18080",
-            "-master.telemetry=false",
-            "-s3.allowedOrigins=http://localhost:3000",
-            "-filer.allowedOrigins=http://localhost:3000",
-            "-filer.exposeDirectoryData=false",
-            "-master.volumeSizeLimitMB=128",
-            "-volume.max=0",
-        ])
-        .arg(file_arg("-s3.config=", &state.runtime.join("s3.json")));
-    services.start(storage, "storage", 60)?;
-    services.ready("SeaweedFS S3", |_| {
-        Ok(status(&client, 18333, "/") == Some(403))
+    services.start(
+        state.backend.command(&storage_program, &state),
+        "storage",
+        60,
+    )?;
+    let (health_path, healthy) = state.backend.health();
+    services.ready("S3 object storage", |_| {
+        Ok(status(&client, 18333, health_path) == Some(healthy))
     })?;
 
     let mut graph = command(&env::current_exe()?, &state);
@@ -470,6 +475,12 @@ fn start_workspace(opts: Options) -> Result<()> {
         .env("HELIX_FOUNDRY__ONTOLOGY__AGENT__WORK_DIR", &work)
         .env("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "none")
         .env("HELIX_FOUNDRY__SLACK__ENABLED", "false");
+    if let Some(port) = opts.title_agent_port {
+        api.env(
+            "HELIX_FOUNDRY__READ__TITLE_AGENT_ADDR",
+            format!("127.0.0.1:{port}"),
+        );
+    }
     // The linked Foundry local command gives its workers 30 seconds to drain.
     services.start(api, "foundry", 40)?;
     services.ready("Foundry", |_| {
@@ -488,18 +499,85 @@ fn start_workspace(opts: Options) -> Result<()> {
         token.display()
     );
     io::stdout().flush()?;
+    on_ready()?;
     loop {
         services.check()?;
         thread::sleep(POLL);
     }
 }
 
-pub(crate) fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
-    let opts =
-        Options::parse_from(std::iter::once(OsString::from("strandcase workspace")).chain(args));
-    watch_signals()?;
-    match start_workspace(opts) {
-        Err(_) if STOP.load(Ordering::Relaxed) => Ok(()),
+fn parse(name: &'static str, args: impl Iterator<Item = OsString>) -> Options {
+    let matches = Options::command()
+        .bin_name(name)
+        .get_matches_from(std::iter::once(OsString::from(name)).chain(args));
+    Options::from_arg_matches(&matches).unwrap_or_else(|error| error.exit())
+}
+
+fn until_stopped(result: Result<()>) -> Result<()> {
+    match result {
+        Err(err)
+            if STOP.load(Ordering::Relaxed)
+                && err
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::Interrupted) =>
+        {
+            Ok(())
+        }
         result => result,
+    }
+}
+
+pub(crate) fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
+    let opts = parse("strandcase workspace", args);
+    watch_signals()?;
+    until_stopped(start_workspace(opts, || Ok(())))
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn desktop(args: impl Iterator<Item = OsString>) -> Result<()> {
+    let mut opts = parse("strandcase desktop", args);
+    opts.site.get_or_insert(None);
+    watch_signals()?;
+    managed::session(
+        &STOP,
+        move |ready| until_stopped(start_workspace(opts, || Ok(ready.send(())?))),
+        |on_exit| {
+            let app = crate::desktop_app(Some(3000))?;
+            let handle = app.handle().clone();
+            on_exit
+                .send(Box::new(move || {
+                    // If the event loop has already exited, cleanup is already in progress.
+                    let exit = handle.clone();
+                    let _ = handle.run_on_main_thread(move || exit.exit(0));
+                }))
+                .map_err(|_| "workspace stopped while opening the Foundry window")?;
+            let code = app.run_return(|_, _| {});
+            if code != 0 {
+                return Err(format!("Foundry window exited with status {code}").into());
+            }
+            Ok(())
+        },
+    )
+}
+
+#[cfg(test)]
+mod option_tests {
+    use super::*;
+
+    #[test]
+    fn site_flag_accepts_an_installed_or_explicit_standalone_site() {
+        assert_eq!(Options::try_parse_from(["workspace"]).unwrap().site, None);
+        assert_eq!(
+            Options::try_parse_from(["workspace", "--site", "--node", "node"])
+                .unwrap()
+                .site,
+            Some(None)
+        );
+        assert_eq!(
+            Options::try_parse_from(["workspace", "--site", "/custom/server.js"])
+                .unwrap()
+                .site,
+            Some(Some(PathBuf::from("/custom/server.js")))
+        );
     }
 }

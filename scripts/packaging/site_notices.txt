@@ -1,0 +1,68 @@
+Strandcase local Foundry site and Node.js runtime
+================================================
+
+This directory accompanies /usr/lib/strandcase/workspace/node and site/.
+Foundry and the Strandcase integration are licensed under Apache-2.0. See
+Foundry-LICENSE and Foundry-NOTICE. The site's source includes the fork's
+local MCP endpoint and telemetry changes. The Node executable is the unmodified
+official 24.22.3 Linux x64 distribution. Node-LICENSE.txt contains Node's terms
+and notices for the third-party code compiled into Node, including OpenSSL,
+V8, ICU and libuv. inputs.json identifies source URLs and SHA-256 hashes.
+
+npm-packages.json identifies the npm packages processed by webpack and those
+copied by Next.js output tracing. A package processed by webpack may have
+been tree-shaken. Each entry references the original texts in npm-texts/.
+This includes license files for embedded and precompiled code in the Next
+package as published. Generated chunk notices shipped by webpack are retained.
+SHA256SUMS identifies the installed payload. The optional sharp/libvips image
+optimizer is omitted. Foundry serves its UI images as static assets.
+
+PDF displays and fonts
+----------------------
+PDF.js is Apache-2.0. The original Adobe CMap, Foxit/PDFium, JBIG2, OpenJPEG,
+QCMS and PDF.js wrapper notices are copied under assets/. The decoder modules
+and their fallback JavaScript are supplied by pdfjs-dist 6.4.299.
+The PDF.js worker also incorporates Brotli code covered by
+assets/PDFJS-Brotli-LICENSE.
+assets/PDFJS-*-README.md gives upstream build provenance. The QuickJS sandbox
+uses the MIT-licensed Mozilla wrapper and Bellard's MIT-licensed QuickJS
+(revision 3d5e064e9dd67c70f7962836505a7fa067bf0a4e). Both license texts
+are included. Emscripten and musl texts accompany emitted toolchain code.
+The prebuilt decoder archives do not publish a complete per-object SBOM or an
+exact compiler revision for every module. The Emscripten 4.0.10 notices are
+reference texts, not an assertion that every module was built with that SDK.
+
+The four Liberation Sans fonts are the unmodified 1.07.4 release. Red Hat's
+GPLv2 license, its font embedding exception, and the physical-product
+modification and reinstallation provisions are in assets/standard_fonts/.
+sources/fonts-liberation_1.07.4.orig.tar.gz contains the complete corresponding
+sources, FontForge SFD files, build scripts, Makefile and original licensing.
+Extract it and follow its README and Makefile to build the fonts. An owner can
+replace the TTF files under site/public/pdfjs/6.4.299/standard_fonts/. The
+trademark condition for distributing modified fonts is in LICENSE_LIBERATION.
+Changing glyph order also requires regenerating PDF.js width tables as
+described in assets/PDFJS-FONTS.md. The Helix Mono WOFF2 faces are provided
+under SIL Open Font License 1.1. See assets/HelixMono-OFL.txt. The three
+sample PDFs each embed subsets of Liberation Sans and Serif 2.1.5, with their
+original name-table copyrights. See assets/Liberation-2.1.5-OFL.txt.
+
+QCMS identifies Rust 1.97.1 and wasm-bindgen 0.2.126 in its WASM producer
+section. Their MIT license texts are included. The site's Parquet reader also
+uses the hysnappy inline WASM codec (MIT). Its Brotli and gzip decoders carry
+additional source-file credits for Google's Apache-2.0 code, Devon Govett and
+Arjun Barrett. See the hyparquet-compressors npm record and assets/.
+
+Artwork
+-------
+The preserved connector and model-provider marks, provenance and changes are
+documented in assets/connectors-README.md and assets/providers-README.md;
+names and marks belong to their owners. LobeHub and Devicon provide MIT texts.
+The remaining preserved connector assets use CC0 or CC BY 4.0 as identified
+there. The CC BY 4.0 text is also provided by the caniuse-lite npm entry.
+connector-replacements.txt lists upstream images replaced at packaging time
+with original Strandcase monograms, licensed under Apache-2.0.
+
+The sample data directory contains three contracts and synthetic business
+records supplied by Helix Foundry. Its rds-ca.pem is a collection of six
+public Amazon RDS trust anchors for us-east-1 and us-east-2. Amazon publishes
+the regional bundles at https://truststore.pki.rds.amazonaws.com/.
