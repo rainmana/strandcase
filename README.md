@@ -2,14 +2,24 @@
 
 Strandcase is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). The goal is one local installation for people investigating relationships between sources, people, systems, and documents. HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
 
-**Engineering preview.** Strandcase runs Foundry’s schema viewer and a persistent HelixDB database on Linux, macOS and Windows. On Linux, one command also starts a persistent workspace with the original Foundry owner API and MCP server. It requires locally installed Foundry, MySQL and SeaweedFS executables. Add a prebuilt Foundry site to use the full interface in a browser or Tauri window. Ontology generation, ingestion and cited Ask still need the separate ontology agent and a configured model. Public installers are pending license review. [Feature parity](docs/PARITY.md) · [License decisions](docs/LICENSING.md) · [Native workspace setup](docs/MCP.md#start-a-persistent-workspace-on-linux)
+**Engineering preview.** On Ubuntu 24.04 amd64, the workspace installer includes Strandcase, the original Foundry API and MCP service, the local Foundry site, Node, a filesystem-backed S3 gateway and an optional Ollama title helper. APT installs Ubuntu’s MySQL client and server-core packages alongside it. The Mac and Windows packages contain the native schema viewer and HelixDB. Ontology generation, ingestion and cited Ask still require the separate ontology agent and a configured model. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md) · [Experimental title agent](docs/AGENT.md)
+
+## Install the Ubuntu workspace
+
+Run this command from the directory containing the full workspace `.deb` built below.
+
+```sh
+sudo apt install ./Strandcase_0.1.0-dev_amd64.deb
+```
+
+Open **Strandcase** from the applications menu to start Foundry and its private workspace. The menu entry runs `strandcase desktop`. Close the window to stop its services. For a browser, run `strandcase workspace --site` and open `http://localhost:3000`. For MCP alone, run `strandcase workspace` and connect to `http://localhost:8081/mcp`. Each mode uses the same data directory. [Owner authentication, backup and existing workspaces](docs/MCP.md#start-a-persistent-workspace-on-linux)
 
 ## Run the preview
 
 | Command | What opens |
 | --- | --- |
 | `strandcase` | Tauri desktop schema viewer. Select **Open ontology** to read a local export. The initial view uses Foundry’s Acme billing fixture. |
-| `strandcase workspace --data-dir ./case-workspace` | Linux owner workspace. Starts the graph, SQL, object store and Foundry MCP. Add `--site /path/to/standalone/server.js` for the full site at `http://localhost:3000`. [Prerequisites and MCP access](docs/MCP.md#start-a-persistent-workspace-on-linux) |
+| `strandcase workspace --data-dir ./case-workspace` | Linux owner workspace. Starts the graph, SQL, object store and Foundry MCP. Add `--site` for the full site at `http://localhost:3000`. [Prerequisites and MCP access](docs/MCP.md#start-a-persistent-workspace-on-linux) |
 | `strandcase foundry --port 3000` | A Tauri window on the full Foundry site at `http://localhost:3000`. Start the local site and backend first. |
 | `strandcase web --port 8787` | The same viewer at `http://127.0.0.1:8787`. Files stay in the browser. Port `0` chooses a free port and prints the address. |
 | `strandcase serve --data-dir ./case-data` | A persistent HelixDB instance. HTTP defaults to `127.0.0.1:6969` and gRPC to `127.0.0.1:6970`. Use `serve --help` for options. |
@@ -26,23 +36,38 @@ node desktop/build-ui.mjs
 cargo build --locked --release --manifest-path desktop/Cargo.toml
 ```
 
-The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. The schema viewer and graph engine embed everything they need beyond OS libraries. The Linux workspace uses the native services listed above. Only its optional full site requires Node at runtime. All modes run without Docker or a cloud account. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web`, `serve` and, on Linux, `workspace`.
+The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. The schema viewer and graph engine embed everything they need beyond OS libraries. The Ubuntu workspace installer supplies the local site and Node. A source build can use separately installed services and a standalone site. All modes run without Docker or a cloud account. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web`, `serve` and, on Linux, `workspace`.
 
 ### Native packages
 
-The build matrix assembles a Debian package on Linux, an app bundle on macOS and a per-user NSIS installer on Windows. The macOS bundle targets macOS 13 or later for the Safari 16 web assets. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. CI extracts the Debian package, opens the macOS app bundle or installs the Windows package, then runs graph and web smoke tests against the packaged executable. Linux checks the rendered sample. macOS and Windows check for an app window when the runner has an interactive desktop.
+The build matrix assembles a Debian package on Linux, an app bundle on macOS and a per-user NSIS installer on Windows. The macOS bundle targets macOS 13 or later for the Safari 16 web assets. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. CI installs the full Debian package and its declared dependencies with APT, opens the macOS app bundle or installs the Windows package, then runs graph and web smoke tests against the packaged executable. Linux checks the rendered sample. macOS and Windows check for an app window when the runner has an interactive desktop.
 
-Pull requests and pushes to `main` retain the dependency reports. After approving distribution of a particular revision, a maintainer can run **Strandcase build** manually on that revision and select **Retain tested native packages after license approval**. The run provides a Debian package, a compressed macOS app and a Windows installer as Actions artifacts. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
+Pull requests and pushes to `main` retain the dependency reports. After approving distribution of a particular revision, a maintainer can run **Strandcase build** manually on that revision and select **Retain tested native packages after license approval**. That decision includes the component-level redistribution checks listed in [Licensing](docs/LICENSING.md). The run provides a Debian package, a compressed macOS app and a Windows installer as Actions artifacts. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
 
 To package a locally compiled release, generate the reports from the repository root, then run the same bundler used by CI. Replace `deb` with `app` or `nsis` on the matching OS.
 
 ```sh
-python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt > license-inventory.json
+python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt --covered-sources desktop/target/covered-sources > license-inventory.json
 cd desktop
 npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
   --ci --no-binary-patching --bundles deb \
-  --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt"}}}'
+  --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt","target/covered-sources/":"licenses/covered-sources/"}}}'
 ```
+
+### Build the full Ubuntu installer
+
+The Tauri command above produces the base package. From the repository root on amd64 Linux, use Python 3.11+, Go 1.26.3, Node 24, pnpm 10.17.0, git, and dpkg-deb. The builder compiles the sidecars, builds the production local site, collects third-party materials and writes the combined package. It fetches pinned build inputs. The installed app starts without contacting package registries.
+
+```sh
+python3 scripts/packaging/prepare_linux_runtime.py \
+  --base-deb desktop/target/release/bundle/deb/Strandcase_0.1.0-dev_amd64.deb \
+  --output desktop/target/workspace/Strandcase_0.1.0-dev_amd64.deb \
+  --work-dir desktop/target/workspace-build --cache-dir desktop/target/workspace-inputs
+```
+
+The original license texts, source archives and inventories for the Go services and full website are under `/usr/share/doc/strandcase/`. The desktop executable’s materials are under `/usr/lib/Strandcase/licenses/`. Check the remaining redistribution questions before sending binaries to others. [Licensing](docs/LICENSING.md)
+
+To reuse a site build with `--site-dist`, run `NEXT_PUBLIC_FOUNDRY_MODE=local NEXT_PUBLIC_APP_ENV=prod STRANDCASE_PACKAGE_SITE=1 pnpm exec next build --webpack` from `upstream/foundry` first. This records the frontend dependencies for that build’s license inventory.
 
 ## Verification
 

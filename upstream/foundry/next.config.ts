@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors to remove product analytics.
+// Modified by Strandcase contributors to remove product analytics and trace packaged dependencies.
 
 import type { NextConfig } from "next";
 import { PROD_ORIGIN, SETUP_HOST } from "./src/shared/setup-host";
@@ -131,5 +131,14 @@ const nextConfig: NextConfig = {
     ];
   },
 };
+
+// Webpack's build-module trace omits cached modules. The installer's license
+// inventory needs a trace of every package processed in this build.
+if (process.env.STRANDCASE_PACKAGE_SITE === "1") {
+  nextConfig.webpack = (config) => {
+    config.cache = false;
+    return config;
+  };
+}
 
 export default nextConfig;

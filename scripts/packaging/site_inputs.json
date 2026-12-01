@@ -1,0 +1,74 @@
+{
+  "node-v24.22.3-linux-x64.tar.xz": {
+    "url": "https://nodejs.org/dist/v24.22.3/node-v24.22.3-linux-x64.tar.xz",
+    "sha256": "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb"
+  },
+  "fonts-liberation_1.07.4.orig.tar.gz": {
+    "url": "https://deb.debian.org/debian/pool/main/f/fonts-liberation/fonts-liberation_1.07.4.orig.tar.gz",
+    "sha256": "ad98b7498dc2992f7f0868f79b65ce4a720a3acdb63ab3f1f1cb6881117a5406"
+  },
+  "PDFJS-FONTS.md": {
+    "url": "https://raw.githubusercontent.com/mozilla/pdf.js/v6.4.299/external/standard_fonts/README.md",
+    "sha256": "f21d2a0f65f7dd53bbe42ca51b40c4331f566fe91a71e689682c1b762889c47e"
+  },
+  "QuickJS-LICENSE": {
+    "url": "https://raw.githubusercontent.com/bellard/quickjs/3d5e064e9dd67c70f7962836505a7fa067bf0a4e/LICENSE",
+    "sha256": "598fd7fc928e4350abce36e337ba5a1346923c5c692f5be92c3d8e29ddd7c18d"
+  },
+  "PDFJS-QuickJS-LICENSE": {
+    "url": "https://raw.githubusercontent.com/mozilla/pdf.js.quickjs/e2c5bfc8194b16f5973eea5e4e025b67be3c1015/LICENSE",
+    "sha256": "7fdaed3d938f3dfce7189db07e74773c23789143a55db81a95d09dcbfda267b0"
+  },
+  "PDFJS-QuickJS-README.md": {
+    "url": "https://raw.githubusercontent.com/mozilla/pdf.js/v6.4.299/external/quickjs/README.md",
+    "sha256": "cb9cf523e87eec4839071856bb3c173f2f308426613ae0b55f9c9a9920cad002"
+  },
+  "victory-vendor-LICENSE": {
+    "url": "https://raw.githubusercontent.com/FormidableLabs/victory/v37.3.6/LICENSE.txt",
+    "sha256": "34dee5fd5e5cc756efb5ad4d64652bce719bdf5e900ca5d7538253e737930bc4"
+  },
+  "Emscripten-LICENSE": {
+    "url": "https://raw.githubusercontent.com/emscripten-core/emscripten/4.0.10/LICENSE",
+    "sha256": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86"
+  },
+  "musl-COPYRIGHT": {
+    "url": "https://raw.githubusercontent.com/emscripten-core/emscripten/4.0.10/system/lib/libc/musl/COPYRIGHT",
+    "sha256": "f9bc4423732350eb0b3f7ed7e91d530298476f8fec0c6c427a1c04ade22655af"
+  },
+  "CC0-1.0.txt": {
+    "url": "https://raw.githubusercontent.com/spdx/license-list-data/v3.27.0/text/CC0-1.0.txt",
+    "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+  },
+  "PDFJS-OpenJPEG-README.md": {
+    "url": "https://raw.githubusercontent.com/mozilla/pdf.js/v6.4.299/external/openjpeg/README.md",
+    "sha256": "bfa14fb932a9bb737b980a407148ac976d82f608f16641484286cc9041a10fa3"
+  },
+  "PDFJS-JBIG2-README.md": {
+    "url": "https://raw.githubusercontent.com/mozilla/pdf.js/v6.4.299/external/jbig2/README.md",
+    "sha256": "04d1a4f42b9812ff49bc414e8912c512ef138ebe76ac67928740486a94da4713"
+  },
+  "PDFJS-QCMS-README.md": {
+    "url": "https://raw.githubusercontent.com/mozilla/pdf.js/v6.4.299/external/qcms/README.md",
+    "sha256": "9eed5608da83e2eb2ce6bb1cf70d91e083b01dbbf6c79a39129c81b1cab71e4f"
+  },
+  "Liberation-2.1.5-OFL.txt": {
+    "url": "https://raw.githubusercontent.com/liberationfonts/liberation-fonts/2.1.5/LICENSE",
+    "sha256": "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b"
+  },
+  "Rust-library-LICENSE-MIT": {
+    "url": "https://raw.githubusercontent.com/rust-lang/rust/1.97.1/LICENSE-MIT",
+    "sha256": "b71bd43a069ca0641a9ecfe585ca7b3c53b5cc1608f8b68321168698e28b5ea1"
+  },
+  "Wasm-bindgen-LICENSE-MIT": {
+    "url": "https://raw.githubusercontent.com/wasm-bindgen/wasm-bindgen/0.2.126/LICENSE-MIT",
+    "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+  },
+  "fflate-LICENSE": {
+    "url": "https://raw.githubusercontent.com/101arrowz/fflate/v0.8.2/LICENSE",
+    "sha256": "805f6cb28bb8b6d3a0badd83c93bccd9671fa01a3b4b92b7042b0743325ac243"
+  },
+  "PDFJS-Brotli-LICENSE": {
+    "url": "https://raw.githubusercontent.com/mozilla/pdf.js/v6.4.299/external/brotli/LICENSE_BROTLI",
+    "sha256": "2a57418d6b10947fe0dfbec3a600269e2745136c125cbf15b256e5ae18af23cb"
+  }
+}

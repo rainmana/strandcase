@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support a separate local title service.
+
 // Package config is Foundry's configuration: what its API, services and
 // workers read. A host loads it from its own configuration under fixed keys
 // (koanf tags, with HELIX_ environment overrides), so the same settings mean
@@ -578,6 +580,8 @@ type ReadConfig struct {
 	HTTP ServiceHTTPConfig `koanf:"http"`
 	// AgentAddr is the sidecar's loopback gRPC address.
 	AgentAddr string `koanf:"agent_addr"`
+	// TitleAgentAddr optionally routes generation titles to a separate loopback agent.
+	TitleAgentAddr string `koanf:"title_agent_addr"`
 }
 
 // DocumentsConfig bounds the documents a workspace uploads. The bytes go
@@ -2306,6 +2310,8 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.read.agent_addr must be set when 'foundry-read' is in services")
 		case !loopback(r.AgentAddr):
 			return fmt.Errorf("foundry.read.agent_addr must be a loopback address, not %q: model keys reach the agent in plaintext", r.AgentAddr)
+		case r.TitleAgentAddr != "" && !loopback(r.TitleAgentAddr):
+			return fmt.Errorf("foundry.read.title_agent_addr must be a loopback address")
 		}
 	}
 	if roles.Events {

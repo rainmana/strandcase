@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -164,10 +165,43 @@ def write_notices(destination, target, crates, ui):
     destination.write_text("\n\n".join(sections) + "\n", encoding="utf-8", newline="\n")
 
 
+
+def include_mpl_sources(destination, crates):
+    """Give recipients the unmodified source archives for our MPL-only Rust dependencies."""
+    import tomllib  # Python 3.11+ for the installer source bundle.
+
+    locked = tomllib.loads((DESKTOP / "Cargo.lock").read_text())["package"]
+    checksums = {(p["name"], p["version"], p.get("source")): p.get("checksum") for p in locked}
+    cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
+    destination.mkdir(parents=True, exist_ok=True)
+    expected = {"README.txt"}
+    for package in crates:
+        if package["license"] != "MPL-2.0":
+            continue
+        name = f"{package['name']}-{package['version']}.crate"
+        checksum = checksums[package["name"], package["version"], package["source"]]
+        candidates = (cargo_home / "registry/cache").glob("*/" + name)
+        archive = next((p for p in candidates if hashlib.sha256(p.read_bytes()).hexdigest() == checksum), None)
+        if archive is None:
+            raise SystemExit(f"Missing locked registry archive for {name}")
+        shutil.copyfile(archive, destination / name)
+        expected.add(name)
+    extra = {p.name for p in destination.iterdir()} - expected
+    if extra:
+        raise SystemExit(f"Unexpected files in {destination}. Use an empty output directory.")
+    (destination / "README.txt").write_text(
+        "The .crate files are the corresponding Rust source in tar.gz format. "
+        "They can be extracted with tar -xzf. These components are available under MPL-2.0. "
+        "Their license texts and attributions are in THIRD-PARTY-NOTICES.txt in the parent directory.\n",
+        encoding="utf-8",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", help="Rust target triple (defaults to this build host)")
     parser.add_argument("--notices", type=Path, help="Write collected dependency license and NOTICE texts to this file")
+    parser.add_argument("--covered-sources", type=Path, help="Copy checksum-verified MPL-only Rust source archives")
     args = parser.parse_args()
     host = re.search(r"^host: (.+)$", output("rustc", "-vV"), re.MULTILINE)
     target = args.target or host[1]
@@ -193,6 +227,8 @@ def main():
     ui = json.loads((DESKTOP / "target/ui-packages.json").read_text(encoding="utf-8"))
     if not ui or not packages:
         raise SystemExit("Dependency evidence is empty. Build the UI and resolve the Cargo graph first.")
+    if args.covered_sources:
+        include_mpl_sources(args.covered_sources, selected_crates)
     if args.notices:
         write_notices(args.notices, target, selected_crates, ui)
     for pkg in [*packages, *ui]:

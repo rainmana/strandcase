@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support a separate local title service.
+
 package foundryread
 
 import (
@@ -55,9 +57,10 @@ type agent interface {
 type reader struct {
 	db graphproxy.Store
 	// dbs are the host's databases, which a load's is.
-	dbs   ports.Databases
-	cfg   *config.Config
-	agent agent
+	dbs        ports.Databases
+	cfg        *config.Config
+	agent      agent
+	titleAgent agent
 	// ai resolves the model and key each title runs on.
 	ai    resolver
 	proxy *graphproxy.ReadProxy

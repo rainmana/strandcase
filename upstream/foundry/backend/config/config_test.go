@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to test the dedicated title service address.
+
 package config
 
 import (
@@ -63,11 +65,12 @@ func TestValidateRoles(t *testing.T) {
 		roles  Roles
 		want   string
 	}{
-		"the sync worker's bucket": {func(c *Config) { c.Foundry.Sync.DataBucket = "" }, Roles{SyncWorker: true}, "foundry.sync.data_bucket"},
-		"foundry-read's sidecar":   {func(c *Config) { c.Foundry.Read.AgentAddr = "agent:50051" }, Roles{Read: true}, "loopback"},
-		"the door's backend":       {func(c *Config) { c.Foundry.Events.Endpoint.Backend.Address = "" }, Roles{Events: true}, "backend.address"},
-		"the API's generation cap": {func(c *Config) { c.Foundry.Ontology.PerHour = 0 }, Roles{API: true}, "foundry.ontology.per_hour"},
-		"the API's answer wait":    {func(c *Config) { c.Foundry.Ontology.AnswerDays = 0 }, Roles{API: true}, "foundry.ontology.answer_days"},
+		"the sync worker's bucket":     {func(c *Config) { c.Foundry.Sync.DataBucket = "" }, Roles{SyncWorker: true}, "foundry.sync.data_bucket"},
+		"foundry-read's sidecar":       {func(c *Config) { c.Foundry.Read.AgentAddr = "agent:50051" }, Roles{Read: true}, "loopback"},
+		"foundry-read's title sidecar": {func(c *Config) { c.Foundry.Read.TitleAgentAddr = "agent:50052" }, Roles{Read: true}, "loopback"},
+		"the door's backend":           {func(c *Config) { c.Foundry.Events.Endpoint.Backend.Address = "" }, Roles{Events: true}, "backend.address"},
+		"the API's generation cap":     {func(c *Config) { c.Foundry.Ontology.PerHour = 0 }, Roles{API: true}, "foundry.ontology.per_hour"},
+		"the API's answer wait":        {func(c *Config) { c.Foundry.Ontology.AnswerDays = 0 }, Roles{API: true}, "foundry.ontology.answer_days"},
 		"company research's hour": {func(c *Config) { c.Foundry.Onboarding.Research.PerUserPerHour = 0 }, Roles{API: true},
 			"foundry.onboarding.research.per_user_per_hour"},
 		"company research's month": {func(c *Config) { c.Foundry.Onboarding.Research.MonthlyUSD = 0 }, Roles{API: true},

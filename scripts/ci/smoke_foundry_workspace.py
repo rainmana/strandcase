@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a disposable Linux `strandcase workspace` with native Foundry, MySQL and SeaweedFS."""
+"""Exercise a disposable Linux `strandcase workspace` with native Foundry, MySQL and S3 object storage."""
 
 import argparse
 import contextlib
@@ -214,17 +214,25 @@ def upload_document(client, target, set_id):
     return result["document"]["id"], url.path
 
 
-def verify_object(directory, path):
+def verify_object(directory, path, phase):
     # Foundry requires a configured AI provider to complete an upload. Read the pending
     # object's original bytes from the local S3 service. Supply credentials over stdin.
     secret = (directory / "secrets/s3-secret").read_text().strip()
     result = subprocess.run(
-        ["curl", "--disable", "--config", "-", "--noproxy", "*", "--silent", "--fail",
-         "--max-time", "15", "--aws-sigv4", "aws:amz:us-east-1:s3", "http://127.0.0.1:18333" + path],
+        ["curl", "--disable", "--config", "-", "--noproxy", "*", "--silent",
+         "--max-time", "15", "--write-out", "\n%{http_code}", "--aws-sigv4", "aws:amz:us-east-1:s3",
+         "http://127.0.0.1:18333" + path],
         input=("user = " + json.dumps("foundry:" + secret) + "\n").encode(),
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
     )
-    require(result.returncode == 0 and result.stdout == CONTENT, "Persisted S3 document bytes differ")
+    require(result.returncode == 0, f"S3 read {phase} failed with curl exit code {result.returncode}")
+    body, _, status = result.stdout.rpartition(b"\n")
+    if status != b"200":
+        # Only report the S3 error category. The full XML can contain credentials or object paths.
+        error = re.search(rb"<Code>([A-Za-z0-9]{1,64})</Code>", body)
+        code = error[1].decode() if error else "unknown"
+        raise RuntimeError(f"S3 read {phase} returned HTTP {int(status)} ({code})")
+    require(body == CONTENT, f"S3 read {phase} returned unexpected document bytes ({len(body)} bytes)")
 
 
 def smoke(args):
@@ -234,14 +242,16 @@ def smoke(args):
         command = [binary, "workspace", "--data-dir", str(directory)]
         if args.mcp_port != 8081:
             command.extend(("--mcp-port", str(args.mcp_port)))
-        for option in ("foundry", "mysqld", "mysql", "weed", "mysql_basedir", "mysql_messages", "site", "node"):
+        if args.installed_site:
+            command.append("--site")
+        for option in ("foundry", "mysqld", "mysql", "weed", "versitygw", "mysql_basedir", "mysql_messages", "site", "node"):
             value = getattr(args, option)
             if value:
                 command.extend(("--" + option.replace("_", "-"), str(value.resolve(strict=True))))
         # Do not pass cloud/model keys or configuration from the machine running the test.
         env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH") if key in os.environ}
         env["HOME"] = temp
-        with running(command, env, directory, signal.SIGINT, args.mcp_port, with_site=bool(args.site)) as (client, original_token):
+        with running(command, env, directory, signal.SIGINT, args.mcp_port, with_site=bool(args.site or args.installed_site)) as (client, original_token):
             reject_second_writer(command, env)
             ws = tool(client, "helix_list_workspaces", {})["workspaces"][0]["id"]
             ontology = action(client, "create_ontology", "workspace:" + ws, {
@@ -251,10 +261,10 @@ def smoke(args):
             target = f"ontology:{ws}/{ontology}"
             set_id = action(client, "create_document_set", target, {"name": "Collected sources"})["id"]
             doc_id, path = upload_document(client, target, set_id)
-            verify_object(directory, path)
+            verify_object(directory, path, "before shutdown")
             cypher(16969, "CREATE (:Case {name:'Archive'})-[:CONTAINS]->(:Note {name:'Source'})", durable=True)
 
-        with running(command, env, directory, signal.SIGTERM, args.mcp_port, with_site=bool(args.site)) as (client, token):
+        with running(command, env, directory, signal.SIGTERM, args.mcp_port, with_site=bool(args.site or args.installed_site)) as (client, token):
             require(original_token == token, "Owner token changed across restart")
             scope = {"workspace_id": ws, "ontology_id": ontology}
             saved = tool(client, "helix_foundry_get_ontology", scope)
@@ -266,7 +276,7 @@ def smoke(args):
             require(any(d["id"] == doc_id and d["set_id"] == set_id and d["name"] == "source.txt"
                         and d["sha256"] == hashlib.sha256(CONTENT).hexdigest()
                         for d in documents), "Document metadata did not survive restart")
-            verify_object(directory, path)
+            verify_object(directory, path, "after restart")
             graph = cypher(16969, "MATCH (c:Case)-[:CONTAINS]->(n:Note) RETURN c.name AS c, n.name AS n")
             require(graph == {"columns": ["c", "n"], "rows": [["Archive", "Source"]]},
                     "Durable graph edge did not survive restart")
@@ -278,7 +288,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="Strandcase executable built with the database feature")
     parser.add_argument("--mcp-port", type=int, default=8081, help="Loopback Foundry REST/MCP port (default 8081)")
-    for name in ("foundry", "mysqld", "mysql", "weed", "mysql-basedir", "mysql-messages", "site", "node"):
+    site = parser.add_mutually_exclusive_group()
+    site.add_argument("--site", type=Path, help="Path to an external Foundry site")
+    site.add_argument("--installed-site", action="store_true", help="Exercise automatic discovery in the installed package")
+    for name in ("foundry", "mysqld", "mysql", "weed", "versitygw", "mysql-basedir", "mysql-messages", "node"):
         parser.add_argument("--" + name, type=Path, help="Pass this path to strandcase workspace")
     try:
         smoke(parser.parse_args())

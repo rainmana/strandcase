@@ -11,15 +11,13 @@ The local Foundry owner interface is the compatibility target for Strandcase. Fo
 
 ## Start a persistent workspace on Linux
 
-Use an unprivileged account on a trusted machine. Install the Strandcase desktop or headless database build, MySQL Server and client (tested with 8.0.46), and SeaweedFS (tested with 4.47). Build the matching Foundry executable once from this checkout with Go 1.26.3. From the repository root, run the following commands.
+Use an unprivileged account on a trusted machine. On Ubuntu 24.04 amd64, install the full workspace package and run `strandcase workspace`. To start the included site as well, use `strandcase workspace --site`. The desktop menu uses the same supervisor and opens the site in Tauri. Its default data directory is `${XDG_DATA_HOME:-$HOME/.local/share}/strandcase/workspace`. The `--data-dir` option accepts a new directory or an empty owner-only directory. [Build and install](../README.md#install-the-ubuntu-workspace)
 
-```sh
-install -d "$HOME/.local/bin"
-(cd upstream/foundry/backend && go build -o "$HOME/.local/bin/foundry" ./cmd/foundry)
-strandcase workspace --data-dir "$HOME/strandcase-data" --foundry "$HOME/.local/bin/foundry"
-```
+The installer provides the Go backend, VersityGW object store, production site and Node. Ubuntu supplies the MySQL 8.0 server and client executables through APT. Strandcase runs its own unprivileged MySQL instance on a private Unix socket. HelixDB’s HTTP and gRPC ports are 16969 and 16970. The services use loopback and support one running workspace per machine.
 
-The launcher finds `mysqld`, `mysql` and `weed` on your PATH. For an unpacked installation or a server in a system sbin directory, pass their absolute paths with `--mysqld`, `--mysql` and `--weed`. See `strandcase workspace --help` for MySQL installation-directory options. Supply a new data directory or an empty one you own with mode 0700. The launcher starts MySQL on a private Unix socket, SeaweedFS with usage reporting disabled, the embedded HelixDB server, and Foundry. The graph HTTP port is 16969 and its gRPC port is 16970. The services use loopback and support one running workspace per machine.
+Existing SeaweedFS workspaces retain that format. Supply your original `weed` (tested with 4.47) on PATH or with `--weed /path/to/weed`. Keep the full backup, including the secrets, graph, SQL and object directories. The launcher rejects mismatched store formats. For a source-only install, compile Foundry with `go build -o "$HOME/.local/bin/foundry" ./cmd/foundry` from `upstream/foundry/backend`. Pass `--foundry`, `--weed` or `--versitygw` and any MySQL paths shown in `strandcase workspace --help`. To use an independently built site, pass `--site /path/to/standalone/server.js`. [Local site build](#open-the-full-foundry-site)
+
+On a SeaweedFS restart, Strandcase waits for the master to register the local volume server and its mounted volumes before starting Foundry. The S3 listener can accept connections several seconds before the master knows where to find previously uploaded bytes. [SeaweedFS volume registration](https://github.com/seaweedfs/seaweedfs/blob/4.47/weed/server/master_grpc_server.go)
 
 Point your MCP client at `http://localhost:8081/mcp` using Streamable HTTP. If 8081 is in use, pass `--mcp-port PORT` and use the address the launcher prints. Configure bearer authentication from the private file `<data-dir>/secrets/site-token` through your client's secret store. The launcher prints the file path. The token grants owner access. The optional website, graph and storage services are also reachable by processes on the same machine.
 

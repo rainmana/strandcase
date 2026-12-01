@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support a separate local title service.
+
 package foundryread
 
 import (
@@ -41,7 +43,7 @@ func (r *reader) Title(ctx context.Context, req *foundryreadv1.TitleRequest) (*f
 	}
 	defer release()
 	infoCtx, cancelInfo := context.WithTimeout(ctx, agentReadyWait)
-	info, err := r.agent.Info(infoCtx)
+	info, err := r.titleAgent.Info(infoCtx)
 	cancelInfo()
 	if err != nil {
 		return nil, status.Error(codes.Unavailable, "the title writer is unavailable; try again")
@@ -57,7 +59,7 @@ func (r *reader) Title(ctx context.Context, req *foundryreadv1.TitleRequest) (*f
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "encode title: %v", err)
 	}
-	raw, err := r.agent.Title(ctx, body, resolved.Key)
+	raw, err := r.titleAgent.Title(ctx, body, resolved.Key)
 	if err != nil {
 		return nil, status.Errorf(status.Code(err), "the title writer failed: %s", status.Convert(err).Message())
 	}
