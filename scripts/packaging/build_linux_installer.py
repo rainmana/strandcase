@@ -69,6 +69,19 @@ def install_payload(staged, root):
     for name in ("foundry", "versitygw", "node", "strandcase-title-agent"):
         if not os.access(runtime / name, os.X_OK):
             raise ValueError(f"Workspace executable is not executable: {name}")
+    licenses = root / "usr/lib/Strandcase/licenses"
+    (root / DOCS / "copyright").write_text(
+        "Strandcase contributions and the HelixDB/Foundry imports use Apache-2.0.\n"
+        "Other components retain their own terms. The following installed materials\n"
+        "contain the applicable texts, attributions and covered sources.\n\n"
+        "Desktop and viewer: /usr/lib/Strandcase/licenses/\n"
+        "Foundry backend: /usr/share/doc/strandcase/foundry/\n"
+        "Title helper: /usr/share/doc/strandcase/title-agent/\n"
+        "S3 gateway: /usr/share/doc/strandcase/versitygw/\n"
+        "Website and Node: /usr/share/doc/strandcase/workspace-site/\n\n"
+        + (licenses / "NOTICE").read_text() + "\n" + (licenses / "LICENSE").read_text()
+    )
+    (root / DOCS / "copyright").chmod(0o644)
     for folder in ("foundry", "workspace-site", "versitygw", "title-agent"):
         if not any(p.is_file() for p in (root / DOCS / folder).rglob("*")):
             raise ValueError(f"Missing bundled third-party materials for {folder}")

@@ -337,14 +337,14 @@ impl WorkspaceState {
                 make_dir(path)?;
             }
             private_dir(path, uid)?;
-            if !has_receipt(&path.join(&marker), uid)? {
+            if !has_receipt(&path.join(marker), uid)? {
                 if layout_ready || fs::read_dir(path)?.next().transpose()?.is_some() {
                     return Err(invalid(
                         path,
                         "directory does not belong to this workspace; restore from backup",
                     ));
                 }
-                receipt(path, &marker, uid)?;
+                receipt(path, marker, uid)?;
             }
         }
         receipt(&root, LAYOUT_READY, uid)?;

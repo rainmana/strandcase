@@ -1,5 +1,7 @@
 """Locate the packaged executable and resources for the runner's native smoke tests."""
 
+import hashlib
+import json
 import os
 import plistlib
 import subprocess
@@ -13,6 +15,20 @@ def single(directory, pattern):
     if len(matches) != 1:
         raise RuntimeError(f"Expected one {pattern} in {directory}, found {matches}")
     return matches[0]
+
+
+def verify_workspace():
+    runtime = Path("/usr/lib/strandcase/workspace")
+    docs = Path("/usr/share/doc/strandcase")
+    for executable, directory in (("foundry", "foundry"), ("versitygw", "versitygw/go"),
+                                  ("strandcase-title-agent", "title-agent")):
+        inventory = json.loads((docs / directory / "inventory.json").read_text())
+        with (runtime / executable).open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != inventory["sha256"]:
+                raise RuntimeError(f"Go inventory does not match installed {executable}")
+    subprocess.run(["sha256sum", "--quiet", "-c", str(docs / "workspace-site/SHA256SUMS")],
+                   cwd=runtime, check=True)
+    subprocess.run(["/usr/bin/strandcase-title-agent", "--help"], check=True)
 
 
 def unpack(bundle):
@@ -36,6 +52,7 @@ def unpack(bundle):
         installed = subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", "strandcase"])
         if installed != version or subprocess.check_output(["dpkg", "--verify", "strandcase"]).strip():
             raise RuntimeError("Installed Linux package differs from the build")
+        verify_workspace()
         return Path("/usr/bin/strandcase"), Path("/usr/lib/Strandcase/licenses")
     raise RuntimeError(f"Unsupported packaging platform {sys.platform}")
 

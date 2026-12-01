@@ -18,6 +18,14 @@ INPUTS = Path(__file__).with_name("site_inputs.json")
 NODE = "node-v24.22.3-linux-x64"
 FONT_SOURCE = "fonts-liberation_1.07.4.orig.tar.gz"
 PDFJS = "6.4.299"
+# From pdf.js v6.4.299 external/standard_fonts. PDFJS-FONTS.md in the
+# pinned inputs identifies these four upstream binaries as Liberation 1.07.4.
+LIBERATION_FONTS = {
+    "LiberationSans-Bold.ttf": "361c61b82d575c5c35fd9157fda8b0194bcfcd0d88ea8521a4fb5dd53d33dddc",
+    "LiberationSans-BoldItalic.ttf": "a224075ac17495ad0a3af3bc0a419ac0704a8b3fd1095456201fb9b095fc281d",
+    "LiberationSans-Italic.ttf": "832b4406dbef23628800d3aaad21048534ac84d7e3ad955be83b8172ed8ef512",
+    "LiberationSans-Regular.ttf": "f8ace1f892b2bd9dc1792ba7f097fa7588f84fed48321480e04de5390828221f",
+}
 # The Foundry UI uses ordinary image URLs; sharp and its libvips binaries are
 # traced by Next's optional general-purpose image optimization endpoint.
 OPTIMIZER_PACKAGES = ("@img+sharp-", "@img+colour@", "sharp@")
@@ -105,9 +113,7 @@ def stage_site(dist, site):
 def public_assets(site, docs, cache, records):
     pdf = site / "public/pdfjs" / PDFJS
     fonts = pdf / "standard_fonts"
-    if {p.stem for p in fonts.glob("LiberationSans-*.ttf")} != {
-        "LiberationSans-Regular", "LiberationSans-Bold", "LiberationSans-Italic", "LiberationSans-BoldItalic"
-    }:
+    if {p.name: digest(p) for p in fonts.glob("*.ttf")} != LIBERATION_FONTS:
         raise ValueError("Recheck PDF.js font sources after a dependency change")
     if {p.name for p in (pdf / "wasm").glob("*.wasm")} != {
         "qcms_bg.wasm", "openjpeg.wasm", "jbig2.wasm", "quickjs-eval.wasm"

@@ -7,9 +7,8 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import shutil
-import tomllib
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / "desktop"
@@ -169,6 +168,8 @@ def write_notices(destination, target, crates, ui):
 
 def include_mpl_sources(destination, crates):
     """Give recipients the unmodified source archives for our MPL-only Rust dependencies."""
+    import tomllib  # Python 3.11+ for the installer source bundle.
+
     locked = tomllib.loads((DESKTOP / "Cargo.lock").read_text())["package"]
     checksums = {(p["name"], p["version"], p.get("source")): p.get("checksum") for p in locked}
     cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
