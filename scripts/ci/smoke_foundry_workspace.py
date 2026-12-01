@@ -19,13 +19,13 @@ import time
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.ci import local_titles
+from scripts.ci import local_titles, review_evidence
 from native.smoke import cypher, request
 from scripts.check_foundry_mcp import FoundryClient, ProbeError, check
 
 PORTS = (16969, 16970, 18083, 15061, 18333, 19333, 18888, 18080,
          28333, 29333, 28888, 28080, 8097, 8098, 8099, 8100, 8101, 8102, 8103, 50068)
-CONTENT = b"Strandcase workspace acceptance\nSource: local test fixture.\n"
+CONTENT = review_evidence.TEXT.encode()
 
 
 def require(condition, message):
@@ -129,7 +129,7 @@ def running(command, env, directory, stop_signal, mcp_port, *, with_site):
                 verify_site()
             tracked = descendants(proc.pid)
             require(len(tracked) >= (5 if with_site else 4), "Expected supervised services are missing")
-            yield client, token
+            yield client, token, tracked
             require(proc.poll() is None, "Workspace exited before the shutdown signal")
         finally:
             tracked.update(descendants(proc.pid))
@@ -240,7 +240,8 @@ def smoke(args):
     binary = str(args.binary.resolve(strict=True))
     title_model = args.real_title_model or local_titles.MODEL
     ollama = local_titles.fixture() if args.title_client and not args.real_title_model else contextlib.nullcontext()
-    with tempfile.TemporaryDirectory(prefix="strandcase-ci-") as temp, ollama:
+    provider = review_evidence.provider() if args.review_evidence else contextlib.nullcontext()
+    with tempfile.TemporaryDirectory(prefix="strandcase-ci-") as temp, ollama, provider as receiver:
         directory = Path(temp) / "workspace"
         command = [binary, "workspace", "--data-dir", str(directory)]
         if args.mcp_port != 8081:
@@ -263,7 +264,8 @@ def smoke(args):
             require(attempt.returncode != 0 and b"ollama-title.log" in attempt.stderr,
                     "Managed workspace did not reject the missing local title model")
             command.extend(("--ollama-model", title_model))
-        with running(command, env, directory, signal.SIGINT, args.mcp_port, with_site=bool(args.site or args.installed_site)) as (client, original_token):
+        with_site = bool(args.site or args.installed_site)
+        with running(command, env, directory, signal.SIGINT, args.mcp_port, with_site=with_site) as (client, original_token, pids):
             reject_second_writer(command, env)
             ws = tool(client, "helix_list_workspaces", {})["workspaces"][0]["id"]
             if args.title_client:
@@ -286,9 +288,17 @@ def smoke(args):
             set_id = action(client, "create_document_set", target, {"name": "Collected sources"})["id"]
             doc_id, path = upload_document(client, target, set_id)
             verify_object(directory, path, "before shutdown")
+            if receiver:
+                store = review_evidence.Store(args.mysql, directory, pids, env)
+                review_evidence.seed(store, ws, ontology, doc_id, set_id)
+                site = review_evidence.Site()
+                review_evidence.check_disabled(site, ws, ontology, args.mcp_port, receiver)
+                review_evidence.unchanged(site, store, ws, ontology)
             cypher(16969, "CREATE (:Case {name:'Archive'})-[:CONTAINS]->(:Note {name:'Source'})", durable=True)
 
-        with running(command, env, directory, signal.SIGTERM, args.mcp_port, with_site=bool(args.site or args.installed_site)) as (client, token):
+        if receiver:
+            command.extend(receiver.flags)
+        with running(command, env, directory, signal.SIGTERM, args.mcp_port, with_site=with_site) as (client, token, pids):
             require(original_token == token, "Owner token changed across restart")
             scope = {"workspace_id": ws, "ontology_id": ontology}
             saved = tool(client, "helix_foundry_get_ontology", scope)
@@ -304,6 +314,19 @@ def smoke(args):
             graph = cypher(16969, "MATCH (c:Case)-[:CONTAINS]->(n:Note) RETURN c.name AS c, n.name AS n")
             require(graph == {"columns": ["c", "n"], "rows": [["Archive", "Source"]]},
                     "Durable graph edge did not survive restart")
+            if receiver:
+                store = review_evidence.Store(args.mysql, directory, pids, env)
+                site = review_evidence.Site()
+                previous = review_evidence.check_configured(site, store, ws, ontology, doc_id, receiver)
+                decision = review_evidence.settle(site, store, ws, ontology, doc_id)
+        if receiver:
+            with running(command, env, directory, signal.SIGTERM, args.mcp_port, with_site=True):
+                site = review_evidence.Site()
+                site.call(review_evidence.RULE, previous, 409)
+                review_evidence.verify_saved(site, ws, ontology, decision)
+                require(len(receiver.requests) == 2, "Restart or stale preview contacted the model")
+            print("Verified the cited source, two explicit model requests and durable human approval. "
+                  "The approval was recorded as pending.", flush=True)
     print("Workspace preserved its owner, MCP ontology, document set, original bytes and graph edge. "
           "Concurrent access was rejected and both shutdowns released the listeners.")
 
@@ -314,6 +337,7 @@ def main():
     parser.add_argument("--mcp-port", type=int, default=8081, help="Loopback Foundry REST/MCP port (default 8081)")
     parser.add_argument("--title-client", type=Path, help="Exercise managed local titles with the compiled FoundryRead smoke client")
     parser.add_argument("--real-title-model", help="Use this installed model on loopback Ollama instead of the title fixture")
+    parser.add_argument("--review-evidence", action="store_true", help="Exercise the owner site's cited held-claim review and settlement")
     site = parser.add_mutually_exclusive_group()
     site.add_argument("--site", type=Path, help="Path to an external Foundry site")
     site.add_argument("--installed-site", action="store_true", help="Exercise automatic discovery in the installed package")
@@ -323,6 +347,8 @@ def main():
         args = parser.parse_args()
         if args.real_title_model and not args.title_client:
             parser.error("--real-title-model requires --title-client")
+        if args.review_evidence and not (args.site or args.installed_site):
+            parser.error("--review-evidence requires --site or --installed-site")
         smoke(args)
     except (RuntimeError, ProbeError) as error:
         sys.exit(str(error))

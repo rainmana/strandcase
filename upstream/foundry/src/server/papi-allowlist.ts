@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to support local relationship evidence review.
 import {
   compileTemplate,
   type CompiledTemplate,
@@ -1008,22 +1009,42 @@ export const papiRoutes = [
 ] as const satisfies readonly PapiRoute[];
 
 type Compiled = PapiRoute & { compiled: CompiledTemplate };
-const compiled: readonly Compiled[] = papiRoutes.map((r) => ({
-  ...r,
-  compiled: compileTemplate(r.path),
-}));
+const strandcaseRoutes = [
+  { area: "ontology", method: "GET", path: "/v1/strandcase/review-evidence" },
+  { area: "ontology", method: "POST", path: "/v1/strandcase/review-evidence" },
+] as const satisfies readonly PapiRoute[];
+
+const compile = (routes: readonly PapiRoute[]): readonly Compiled[] =>
+  routes.map((r) => ({
+    ...r,
+    compiled: compileTemplate(r.path),
+  }));
+
+const compiled = compile(papiRoutes);
+const localCompiled = [...compiled, ...compile(strandcaseRoutes)];
 
 /** The allowlisted route for `method` and `path`, if there is one. */
-export function findPapiRoute(method: string, path: string) {
+export function findPapiRoute(
+  method: string,
+  path: string,
+  localInstall = false,
+) {
   const m = method.toUpperCase();
-  return compiled.find((r) => r.method === m && r.compiled.regex.test(path));
+  return (localInstall ? localCompiled : compiled).find(
+    (r) => r.method === m && r.compiled.regex.test(path),
+  );
 }
 
 /** Every method allowed on `path`, for a 405's Allow header. */
-export function allowedMethods(path: string): HttpMethod[] {
+export function allowedMethods(
+  path: string,
+  localInstall = false,
+): HttpMethod[] {
   return [
     ...new Set(
-      compiled.filter((r) => r.compiled.regex.test(path)).map((r) => r.method),
+      (localInstall ? localCompiled : compiled)
+        .filter((r) => r.compiled.regex.test(path))
+        .map((r) => r.method),
     ),
   ].sort();
 }

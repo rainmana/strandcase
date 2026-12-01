@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to offer evidence checks on open held relationships.
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,6 +18,7 @@ import { useOntology } from "../ontology/scope";
 import { spanAnchor } from "../documents/model";
 import { valueText } from "../explore/model";
 import { deleteReviewDecision, reviewQueries, settleReview } from "./api";
+import { EvidenceCheck } from "./evidence-check";
 import { aType, choicesOf, notInDataText } from "./choices";
 import type { Naming } from "../explore/naming";
 import {
@@ -225,7 +227,7 @@ export function SettleReview({
   compact,
   onSettled,
 }: {
-  review: Settleable & { reason: string };
+  review: Settleable & { reason: string; quote: string };
   load?: FoundryLoad;
   link: (path: string) => string;
   // The rules of the page's version: which links hold one value.
@@ -518,6 +520,15 @@ export function SettleReview({
       )}
       {canManage(role) && editable && (approves || rejects) && (
         <div className="on-stack">
+          {held && load && (
+            <EvidenceCheck
+              workspaceId={ws}
+              ontologyId={o}
+              loadId={load.id}
+              settle={held}
+              quote={review.quote}
+            />
+          )}
           {approves && !compact && (
             <p className="on-muted">
               On your word, from this sentence alone.{" "}

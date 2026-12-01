@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to support local relationship evidence review.
 import type { LocalConfig } from "./config";
 import { csrfCookieName } from "./cookies";
 import { errorResponse, handlePapiRequest } from "./papi-handler";
@@ -30,6 +31,7 @@ export async function handleLocalPapiRequest(
     duplex: "half",
   } as RequestInit);
   return handlePapiRequest(canonical, segments, {
+    localInstall: true,
     authenticate: async () => ({
       kind: "authenticated",
       accessToken: config.token,

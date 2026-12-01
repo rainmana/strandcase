@@ -2,6 +2,25 @@
 
 The installed `strandcase model` command can ask named questions about evidence using the Jev System One protocol, or send a text prompt to an OpenAI-compatible Chat Completions API. It works on Linux, macOS and Windows without a running workspace. Each invocation sends the standard input you supply to the endpoint you select. It writes the result to standard output. It does not read or update your case database.
 
+## Check a relationship in Foundry
+
+On the Ubuntu workspace installation, choose a decision provider when opening Foundry. The desktop and browser modes use the same setting. Make the provider key available in your environment before starting the workspace.
+
+```sh
+strandcase desktop --decision-provider typesafe
+# Or open the browser site using Venice:
+strandcase workspace --site --decision-provider venice
+```
+
+For a compatible service, pass `--decision-provider compatible --decision-endpoint URL --decision-model MODEL`. If the service needs a bearer token, add `--decision-key-env NAME` using the name of the environment variable that holds it. Custom URLs are keyless by default. HTTPS and loopback HTTP are supported. Omit the decision provider to run the workspace with evidence checking disabled.
+
+1. On an ontology with a current load, open **Review** and select a held relationship that has a source quotation.
+2. Read the relationship, the quotation, the destination and the model. Select **Check evidence** to send that relationship and passage. Opening the card makes no inference request.
+3. Read **Supported by the quotation**, **Contradicted by the quotation** or **Insufficient evidence**. **Open cited passage** returns to the specific document and span in that load.
+4. Use Foundry’s existing approval or rejection controls to record your decision. Foundry records who made it. An approval may show as pending while Foundry reprocesses the document and applies it to the graph.
+
+The service rereads the claim and citation from the current load and checks the selected text against the original section’s UTF-8 bytes. A changed load, statement, quote or provider configuration requires a fresh check. The model’s answer is advisory. A fresh workspace needs a loaded ontology with held claims before there is a relationship to review. [Agent and extraction coverage](PARITY.md) · [Local workspace setup](MCP.md)
+
 ## Ask a decision model
 
 Save the following fictional case as `case.json`. The answer names match the keys under `questions`, so a caller can associate each result with the evidence it asked about.

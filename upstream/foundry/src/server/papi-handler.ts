@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to support local relationship evidence review.
 import {
   CSRF_HEADER_NAME,
   CSRF_REJECTED_CODE,
@@ -27,6 +28,7 @@ export type BrowserSession =
   | { kind: "transient" };
 
 export type PapiDependencies = {
+  localInstall?: boolean;
   // Resolves the session; only called for allowlisted paths.
   authenticate: () => Promise<BrowserSession>;
   // Spends the refresh token; called at most once per request.
@@ -166,8 +168,8 @@ export async function handlePapiRequest(
   const csrfRoute = path === "/csrf";
   if (csrfRoute && method !== "GET")
     return new Response(null, { status: 405, headers: { Allow: "GET" } });
-  if (!csrfRoute && !findPapiRoute(method, path)) {
-    const allow = allowedMethods(path);
+  if (!csrfRoute && !findPapiRoute(method, path, deps.localInstall)) {
+    const allow = allowedMethods(path, deps.localInstall);
     return allow.length
       ? new Response(null, {
           status: 405,

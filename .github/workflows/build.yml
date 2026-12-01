@@ -92,6 +92,10 @@ jobs:
       - name: Compile the desktop and CLI executable
         run: cargo build --locked --release --manifest-path desktop/Cargo.toml
 
+      - name: Test the local review proxy and evidence card
+        if: runner.os == 'Linux'
+        run: pnpm --dir upstream/foundry exec vitest run tests/unit/local.test.ts tests/unit/papi-handler.test.ts tests/unit/papi-allowlist.test.ts tests/unit/review-evidence.test.ts
+
       - name: Test model adapters, workspace state and process supervision
         if: runner.os == 'Linux'
         run: |
@@ -134,6 +138,13 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: upstream/foundry/backend
         run: go test -mod=readonly ./agent ./agent/llm ./cmd/strandcase-agent/... ./services/foundry-read ./config
+
+      - name: Test evidence provenance, owner authentication and the decision subprocess
+        if: runner.os == 'Linux'
+        working-directory: upstream/foundry/backend
+        run: |
+          go test -mod=readonly ./local/strandcasejev
+          go test -mod=readonly ./api ./local -run 'Strandcase|ReviewEvidence'
 
       - name: Build the Linux local workspace installer
         if: runner.os == 'Linux'
@@ -188,7 +199,7 @@ jobs:
         run: |
           (cd upstream/foundry/backend && go build -mod=readonly -o "$RUNNER_TEMP/read-foundry-title" "$GITHUB_WORKSPACE/scripts/ci/read_foundry_title.go")
           env PATH=/usr/sbin:/usr/bin:/bin /usr/bin/python3 scripts/ci/smoke_foundry_workspace.py /usr/bin/strandcase \
-            --installed-site --title-client "$RUNNER_TEMP/read-foundry-title"
+            --installed-site --review-evidence --title-client "$RUNNER_TEMP/read-foundry-title"
 
       - name: Open and close the installed Foundry workspace through Tauri
         if: runner.os == 'Linux'
