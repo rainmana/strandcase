@@ -61,6 +61,7 @@ type reader struct {
 	cfg        *config.Config
 	agent      agent
 	titleAgent agent
+	localTitle *ontologyagent.Client
 	// ai resolves the model and key each title runs on.
 	ai    resolver
 	proxy *graphproxy.ReadProxy

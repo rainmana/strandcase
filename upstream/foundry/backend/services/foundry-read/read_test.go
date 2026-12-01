@@ -237,7 +237,7 @@ func newHarnessWithTitle(t *testing.T, titleAddr string) *harness {
 	agentv1.RegisterAgentServer(srv, agent)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
-	clients, err := dialAgents(lis.Addr().String(), titleAddr)
+	clients, err := dialAgents(config.ReadConfig{AgentAddr: lis.Addr().String(), TitleAgentAddr: titleAddr})
 	if err != nil {
 		t.Fatal(err)
 	}

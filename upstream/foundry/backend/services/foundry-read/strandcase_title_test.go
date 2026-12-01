@@ -3,14 +3,18 @@ package foundryread
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/cmd/strandcase-agent/titleagent"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent/contracttest"
 	pb "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"google.golang.org/grpc"
@@ -61,5 +65,52 @@ func TestIndependentTitleAgent(t *testing.T) {
 	reads, _ := h.agent.calls()
 	if len(reads) != 1 {
 		t.Fatal("full agent did not receive the read")
+	}
+}
+
+func TestFreshWorkspaceLocalTitle(t *testing.T) {
+	h := newHarness(t)
+	local := newHarness(t)
+	local.agent.providers = []string{"ollama"}
+	local.agent.title = func(string) (string, error) { return titled("Inventory"), nil }
+	h.reader.localTitle = local.reader.titleAgent.(*ontologyagent.Client)
+	h.reader.cfg.Foundry.Read.LocalTitle.Model = "archive:local"
+	h.ai.Deployment.Default = nil
+	h.ai.Deployment.Local = true
+
+	reply, err := h.reader.Title(t.Context(), titleRequest())
+	if err != nil || reply.GetText() != "Inventory" || len(local.agent.titles) != 1 || len(h.agent.titles) != 0 {
+		t.Fatalf("fresh Title = %v, %v", reply, err)
+	}
+	raw := local.agent.titles[0]
+	if err := contracttest.Validate(t, contracttest.Schema(t, "title_request.json"), []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(raw, `"ollama":{"base_url":"http://127.0.0.1:11434"}`) ||
+		!strings.Contains(raw, `"title":{"name":"archive:local","price":"free","reasoning":false}`) ||
+		len(local.agent.titleKeys[0]) != 0 {
+		t.Fatalf("unexpected title models or credential metadata")
+	}
+	if _, err := h.ai.Resolve(t.Context(), "ws-1"); !errors.Is(err, ai.ErrNotConfigured) {
+		t.Fatalf("general workspace AI should remain unconfigured, got %v", err)
+	}
+
+	// A genuine saved choice goes to the ordinary title agent. A broken
+	// saved choice is reported rather than silently sending its goal elsewhere.
+	m := ai.Model{Name: "user-model", Price: ai.PriceFree{}}
+	settings, err := json.Marshal(ai.Settings{Provider: ai.Ollama{BaseURL: "http://localhost:2048", ContextTokens: 4096}, Models: ai.Roles{Draft: m, Ask: m, Extract: m, Verify: m}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := &model.FoundryAIConfig{ID: "config-1", Kind: "ollama", Settings: settings}
+	h.store.ai = map[string]*model.FoundryAIConfig{"ws-1": saved}
+	h.agent.providers = []string{"ollama"}
+	reply, err = h.reader.Title(t.Context(), titleRequest())
+	if err != nil || reply.GetText() != "Customer churn" || len(local.agent.titles) != 1 || len(h.agent.titles) != 1 {
+		t.Fatalf("saved Title = %v, %v", reply, err)
+	}
+	saved.Settings = json.RawMessage(`{}`)
+	if _, err := h.reader.Title(t.Context(), titleRequest()); err == nil || len(local.agent.titles) != 1 || len(h.agent.titles) != 1 {
+		t.Fatalf("unreadable saved setting reached a title agent: %v", err)
 	}
 }

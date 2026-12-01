@@ -68,9 +68,12 @@ func TestValidateRoles(t *testing.T) {
 		"the sync worker's bucket":     {func(c *Config) { c.Foundry.Sync.DataBucket = "" }, Roles{SyncWorker: true}, "foundry.sync.data_bucket"},
 		"foundry-read's sidecar":       {func(c *Config) { c.Foundry.Read.AgentAddr = "agent:50051" }, Roles{Read: true}, "loopback"},
 		"foundry-read's title sidecar": {func(c *Config) { c.Foundry.Read.TitleAgentAddr = "agent:50052" }, Roles{Read: true}, "loopback"},
-		"the door's backend":           {func(c *Config) { c.Foundry.Events.Endpoint.Backend.Address = "" }, Roles{Events: true}, "backend.address"},
-		"the API's generation cap":     {func(c *Config) { c.Foundry.Ontology.PerHour = 0 }, Roles{API: true}, "foundry.ontology.per_hour"},
-		"the API's answer wait":        {func(c *Config) { c.Foundry.Ontology.AnswerDays = 0 }, Roles{API: true}, "foundry.ontology.answer_days"},
+		"local titles in cloud": {func(c *Config) {
+			c.Foundry.Read.LocalTitle = LocalTitleConfig{Addr: "127.0.0.1:50052", Model: "test:local"}
+		}, Roles{Read: true}, "for local mode only"},
+		"the door's backend":       {func(c *Config) { c.Foundry.Events.Endpoint.Backend.Address = "" }, Roles{Events: true}, "backend.address"},
+		"the API's generation cap": {func(c *Config) { c.Foundry.Ontology.PerHour = 0 }, Roles{API: true}, "foundry.ontology.per_hour"},
+		"the API's answer wait":    {func(c *Config) { c.Foundry.Ontology.AnswerDays = 0 }, Roles{API: true}, "foundry.ontology.answer_days"},
 		"company research's hour": {func(c *Config) { c.Foundry.Onboarding.Research.PerUserPerHour = 0 }, Roles{API: true},
 			"foundry.onboarding.research.per_user_per_hour"},
 		"company research's month": {func(c *Config) { c.Foundry.Onboarding.Research.MonthlyUSD = 0 }, Roles{API: true},
@@ -143,12 +146,20 @@ func TestValidateLocal(t *testing.T) {
 		mutate func(*Config)
 		want   string
 	}{
-		"no bucket":          {func(c *Config) { c.Foundry.Sync.DataBucket = "" }, "local mode needs foundry.sync.data_bucket"},
-		"no connectors' key": {func(c *Config) { c.Foundry.Connectors = ConnectorsConfig{} }, "local mode needs foundry.connectors.current_key"},
-		"no foundry-read":    {func(c *Config) { c.Read.Address = " " }, "local mode needs backend.foundry_read.address"},
-		"a plan sold":        {func(c *Config) { c.Billing.Plans[0].AutumnPlanID = "pro" }, "sells no plan"},
-		"two plans":          {func(c *Config) { c.Billing.Plans = DefaultPlans() }, "sells no plan"},
-		"a kind left out":    {func(c *Config) { c.Billing.Plans[0].Kinds = []string{"stripe"} }, "lacks"},
+		"probed local title": {func(c *Config) {
+			c.Foundry.Read.LocalTitle = LocalTitleConfig{Addr: "127.0.0.1:50052", Model: "archive:local"}
+		}, ""},
+		"local title remote agent": {func(c *Config) {
+			c.Foundry.Read.LocalTitle = LocalTitleConfig{Addr: "remote:50052", Model: "test:local"}
+		}, "local_title requires"},
+		"local title missing model":   {func(c *Config) { c.Foundry.Read.LocalTitle = LocalTitleConfig{Addr: "127.0.0.1:50052"} }, "local_title requires"},
+		"local title missing address": {func(c *Config) { c.Foundry.Read.LocalTitle = LocalTitleConfig{Model: "test:local"} }, "local_title requires"},
+		"no bucket":                   {func(c *Config) { c.Foundry.Sync.DataBucket = "" }, "local mode needs foundry.sync.data_bucket"},
+		"no connectors' key":          {func(c *Config) { c.Foundry.Connectors = ConnectorsConfig{} }, "local mode needs foundry.connectors.current_key"},
+		"no foundry-read":             {func(c *Config) { c.Read.Address = " " }, "local mode needs backend.foundry_read.address"},
+		"a plan sold":                 {func(c *Config) { c.Billing.Plans[0].AutumnPlanID = "pro" }, "sells no plan"},
+		"two plans":                   {func(c *Config) { c.Billing.Plans = DefaultPlans() }, "sells no plan"},
+		"a kind left out":             {func(c *Config) { c.Billing.Plans[0].Kinds = []string{"stripe"} }, "lacks"},
 		"a load rate limit": {func(c *Config) { c.Foundry.Graph.LoadRateLimit = GraphLoadRateLimit{RequestsPerSecond: 1, Burst: 1} },
 			"no gateway to rate limit"},
 		"a door":          {func(c *Config) { c.Foundry.Events.Endpoint.PublicURL = "https://ingest.example.com" }, "no API sources HTTP door"},
@@ -158,7 +169,7 @@ func TestValidateLocal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			c := local()
 			tc.mutate(&c)
-			err := c.Validate(Roles{API: true})
+			err := c.Validate(Roles{API: true, Read: true})
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !contains(err.Error(), tc.want)) {
 				t.Fatalf("Validate = %v, want %q", err, tc.want)
 			}

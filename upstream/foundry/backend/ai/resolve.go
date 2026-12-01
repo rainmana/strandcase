@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to check provider support for a title-only fallback.
+
 package ai
 
 import (
@@ -229,12 +231,19 @@ func (r *Resolver) ResolveServed(ctx context.Context, workspaceID string, provid
 	if err != nil {
 		return Resolved{}, err
 	}
-	// The kind the agent calls, which is the setting's own but for Cohere's,
-	// called as an OpenAI-compatible server.
-	if kind := resolved.endpoint().Provider.Kind(); !slices.Contains(providers, string(kind)) {
-		return Resolved{}, fmt.Errorf("%w: %s", ErrNotServed, kind)
+	if err := resolved.CheckServed(providers); err != nil {
+		return Resolved{}, err
 	}
 	return resolved, nil
+}
+
+// CheckServed checks the provider kind the agent calls; Cohere uses its
+// OpenAI-compatible endpoint.
+func (r Resolved) CheckServed(providers []string) error {
+	if kind := r.endpoint().Provider.Kind(); !slices.Contains(providers, string(kind)) {
+		return fmt.Errorf("%w: %s", ErrNotServed, kind)
+	}
+	return nil
 }
 
 // Usable refuses ws's model work before any is queued, as Resolve would

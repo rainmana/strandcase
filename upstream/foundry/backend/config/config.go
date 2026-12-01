@@ -582,6 +582,14 @@ type ReadConfig struct {
 	AgentAddr string `koanf:"agent_addr"`
 	// TitleAgentAddr optionally routes generation titles to a separate loopback agent.
 	TitleAgentAddr string `koanf:"title_agent_addr"`
+	// LocalTitle is a title-only fallback for a local workspace without an AI setting.
+	// Its helper probes the named model at the local Ollama origin before serving.
+	LocalTitle LocalTitleConfig `koanf:"local_title"`
+}
+
+type LocalTitleConfig struct {
+	Addr  string `koanf:"addr"`
+	Model string `koanf:"model"`
 }
 
 // DocumentsConfig bounds the documents a workspace uploads. The bytes go
@@ -2312,6 +2320,10 @@ func (c *Config) validateRoles(roles Roles) error {
 			return fmt.Errorf("foundry.read.agent_addr must be a loopback address, not %q: model keys reach the agent in plaintext", r.AgentAddr)
 		case r.TitleAgentAddr != "" && !loopback(r.TitleAgentAddr):
 			return fmt.Errorf("foundry.read.title_agent_addr must be a loopback address")
+		case r.LocalTitle != (LocalTitleConfig{}) && !c.Host.Local:
+			return fmt.Errorf("foundry.read.local_title is for local mode only")
+		case r.LocalTitle != (LocalTitleConfig{}) && (!loopback(r.LocalTitle.Addr) || strings.TrimSpace(r.LocalTitle.Model) == ""):
+			return fmt.Errorf("foundry.read.local_title requires a loopback address and model")
 		}
 	}
 	if roles.Events {

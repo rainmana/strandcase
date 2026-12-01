@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Package titleagent implements the Title subset of Foundry's public ontology agent protocol.
+// Package titleagent implements local titles and title probes for Foundry's ontology agent protocol.
 package titleagent
 
 import (
@@ -16,8 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	pb "github.com/helixdb/helix-foundry/backend/pb/gen/go/ontology_agent/v1"
 	"google.golang.org/grpc/codes"
@@ -31,6 +29,9 @@ type Server struct {
 	model string
 	http  *http.Client
 	busy  chan struct{}
+	// Set before serving in managed mode.
+	pinnedDigest  string
+	pinnedContext uint32
 }
 
 // A change to the pinned wire contract requires an interoperability review.
@@ -79,7 +80,7 @@ func New(base, model string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if model == "" || utf8.RuneCountInString(model) > 200 || strings.ContainsFunc(model, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) || cloudTag.MatchString(model) {
+	if !nameOK(model) || cloudTag.MatchString(model) {
 		return nil, errors.New("choose an installed local Ollama model")
 	}
 	return &Server{base: base, model: model, busy: make(chan struct{}, 1), http: &http.Client{
@@ -93,24 +94,44 @@ func (*Server) GetInfo(context.Context, *pb.GetInfoRequest) (*pb.GetInfoResponse
 		Build: "strandcase-title/1", Providers: []string{"ollama"}, PrivateModelHosts: true}, nil
 }
 
+type endpointSpec struct {
+	Provider    json.RawMessage `json:"provider"`
+	Timeout     uint32          `json:"call_timeout_secs"`
+	Concurrency *uint16         `json:"max_calls_in_flight"`
+}
+
+type modelSpec struct {
+	Name      string          `json:"name"`
+	Price     json.RawMessage `json:"price"`
+	Revision  string          `json:"revision"`
+	Reasoning *bool           `json:"reasoning"`
+	Context   *uint32         `json:"context_tokens"`
+	Output    *uint32         `json:"max_output_tokens"`
+}
+
 type request struct {
 	RequestID string `json:"request_id"`
 	Goal      string `json:"goal"`
 	Models    struct {
-		Endpoint struct {
-			Provider    json.RawMessage `json:"provider"`
-			Timeout     uint32          `json:"call_timeout_secs"`
-			Concurrency *uint16         `json:"max_calls_in_flight"`
-		} `json:"endpoint"`
-		Title struct {
-			Name      string          `json:"name"`
-			Price     json.RawMessage `json:"price"`
-			Revision  string          `json:"revision"`
-			Reasoning *bool           `json:"reasoning"`
-			Context   *uint32         `json:"context_tokens"`
-			Output    *uint32         `json:"max_output_tokens"`
-		} `json:"title"`
+		Endpoint endpointSpec `json:"endpoint"`
+		Title    modelSpec    `json:"title"`
 	} `json:"models"`
+}
+
+func (s *Server) checkEndpoint(provider json.RawMessage) error {
+	var p struct {
+		Ollama *struct {
+			Base string `json:"base_url"`
+		} `json:"ollama"`
+	}
+	if !strict(provider, &p) || p.Ollama == nil {
+		return status.Error(codes.FailedPrecondition, "provider_not_supported")
+	}
+	base, err := endpoint(p.Ollama.Base)
+	if err != nil || base != s.base {
+		return status.Error(codes.FailedPrecondition, "select the configured local Ollama endpoint")
+	}
+	return nil
 }
 
 func strict(raw []byte, value any) bool {
@@ -135,20 +156,14 @@ func (s *Server) Title(ctx context.Context, in *pb.TitleRequest) (*pb.TitleRespo
 		(m.Revision != "" && !digest.MatchString(m.Revision)) || (m.Output != nil && *m.Output == 0) || (m.Context != nil && *m.Context == 0) {
 		return nil, status.Error(codes.InvalidArgument, "invalid endpoint or title model")
 	}
-	var p struct {
-		Ollama *struct {
-			Base string `json:"base_url"`
-		} `json:"ollama"`
+	if err := s.checkEndpoint(e.Provider); err != nil {
+		return nil, err
 	}
-	if !strict(e.Provider, &p) || p.Ollama == nil {
-		return nil, status.Error(codes.FailedPrecondition, "provider_not_supported")
-	}
-	base, err := endpoint(p.Ollama.Base)
 	var price string
-	if err != nil || base != s.base || m.Name != s.model || json.Unmarshal(m.Price, &price) != nil || price != "free" {
+	if m.Name != s.model || json.Unmarshal(m.Price, &price) != nil || price != "free" {
 		return nil, status.Error(codes.FailedPrecondition, "select the configured local endpoint and free title model")
 	}
-	if len(r.Goal) > 32<<10 || (m.Context != nil && *m.Context > 131072) {
+	if len(r.Goal) > maxGoal || (m.Context != nil && *m.Context > maxContext) {
 		return nil, status.Error(codes.ResourceExhausted, "title exceeds the local goal or context limit")
 	}
 	select {
@@ -233,44 +248,73 @@ type modelInfo struct {
 	RemoteModel string `json:"remote_model"`
 }
 
-func (s *Server) checkModel(ctx context.Context, revision string) string {
+type modelShow struct {
+	modelInfo
+	Info         map[string]json.RawMessage `json:"model_info"`
+	Capabilities []string                   `json:"capabilities"`
+}
+
+// Look up the configured tag. Ollama exposes both explicit cloud models and remote aliases.
+func (s *Server) tagDigest(ctx context.Context, revision string) (string, string) {
 	var tags struct {
 		Models []modelInfo `json:"models"`
 	}
 	if f := s.json(ctx, "/api/tags", nil, &tags); f != "" {
-		return f
+		return "", f
 	}
 	for _, tag := range tags.Models {
 		if tag.Name != s.model && tag.Name != s.model+":latest" {
 			continue
 		}
 		if tag.RemoteHost != "" || tag.RemoteModel != "" {
-			return "unsupported"
+			return "", "unsupported"
 		}
-		if revision != "" && strings.TrimPrefix(revision, "sha256:") != strings.TrimPrefix(tag.Digest, "sha256:") {
-			return "model_changed"
+		actual := "sha256:" + strings.TrimPrefix(tag.Digest, "sha256:")
+		if (revision != "" && revision != actual) || (s.pinnedDigest != "" && s.pinnedDigest != actual) {
+			return "", "model_changed"
 		}
-		var show struct {
-			modelInfo
-			Info map[string]json.RawMessage `json:"model_info"`
-		}
-		if f := s.json(ctx, "/api/show", map[string]string{"model": s.model}, &show); f != "" {
-			return f
-		}
-		if show.RemoteHost != "" || show.RemoteModel != "" || len(show.Info) == 0 {
-			return "unsupported"
-		}
-		return ""
+		return actual, ""
 	}
-	return "not_found"
+	return "", "not_found"
+}
+
+func (s *Server) inspect(ctx context.Context, revision string) (string, modelShow, string) {
+	var show modelShow
+	actual, f := s.tagDigest(ctx, revision)
+	if f != "" {
+		return "", show, f
+	}
+	if f := s.json(ctx, "/api/show", map[string]string{"model": s.model}, &show); f != "" {
+		return "", show, f
+	}
+	if show.RemoteHost != "" || show.RemoteModel != "" || len(show.Info) == 0 {
+		return "", show, "unsupported"
+	}
+	return actual, show, ""
 }
 
 func (s *Server) generate(ctx context.Context, req *request) (string, tokenUsage, string) {
-	var usage tokenUsage
 	model := req.Models.Title
-	if f := s.checkModel(ctx, model.Revision); f != "" {
-		return "", usage, f
+	if _, _, f := s.inspect(ctx, model.Revision); f != "" {
+		return "", tokenUsage{}, f
 	}
+	if s.pinnedContext > 0 {
+		if model.Context != nil && *model.Context > s.pinnedContext {
+			return "", tokenUsage{}, "context_too_long"
+		}
+		if model.Context == nil {
+			model.Context = &s.pinnedContext
+		}
+	}
+	text, usage, f := s.titleChat(ctx, req.Goal, model)
+	if f == "text_missing" {
+		f = "malformed"
+	}
+	return text, usage, f
+}
+
+func (s *Server) titleChat(ctx context.Context, goal string, model modelSpec) (string, tokenUsage, string) {
+	var usage tokenUsage
 	// A title takes a single short text completion. No tools or agent actions are offered.
 	maxTokens := uint32(128)
 	if model.Output != nil {
@@ -283,9 +327,10 @@ func (s *Server) generate(ctx context.Context, req *request) (string, tokenUsage
 	payload := map[string]any{"model": s.model, "stream": false, "think": false, "options": options,
 		"messages": []map[string]string{
 			{"role": "system", "content": "Write a short descriptive title for the user's ontology generation goal. Return only the title on one line."},
-			{"role": "user", "content": req.Goal},
+			{"role": "user", "content": goal},
 		}}
 	var result struct {
+		Model   string `json:"model"`
 		Done    bool   `json:"done"`
 		Reason  string `json:"done_reason"`
 		Message struct {
@@ -299,15 +344,30 @@ func (s *Server) generate(ctx context.Context, req *request) (string, tokenUsage
 	if f := s.json(ctx, "/api/chat", payload, &result); f != "" {
 		return "", usage, f
 	}
-	if result.Input == nil || result.Output == nil || !result.Done {
+	if result.Input == nil || result.Output == nil {
 		return "", usage, "malformed"
 	}
 	usage.Input, usage.Output = *result.Input, *result.Output
+	if result.Model != "" && result.Model != s.model && result.Model != s.model+":latest" {
+		return "", usage, "model_changed"
+	}
+	if !result.Done {
+		return "", usage, "malformed"
+	}
 	if result.Reason == "length" {
 		return "", usage, "truncated"
 	}
-	if result.Reason != "stop" || result.Message.Role != "assistant" || strings.TrimSpace(result.Message.Content) == "" || len(result.Message.ToolCalls) > 0 {
+	if result.Reason != "stop" || result.Message.Role != "assistant" || len(result.Message.ToolCalls) > 0 {
 		return "", usage, "malformed"
+	}
+	if strings.TrimSpace(result.Message.Content) == "" {
+		return "", usage, "text_missing"
+	}
+	// A tag can move while the inference is running. Discard an answer from a changed tag.
+	if model.Revision != "" || s.pinnedDigest != "" {
+		if _, f := s.tagDigest(ctx, model.Revision); f != "" {
+			return "", usage, f
+		}
 	}
 	return result.Message.Content, usage, ""
 }

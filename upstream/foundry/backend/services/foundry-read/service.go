@@ -54,26 +54,36 @@ type Service struct {
 }
 
 type agentClients struct {
-	read, title *ontologyagent.Client
+	read, title, localTitle *ontologyagent.Client
 }
 
-func dialAgents(readAddr, titleAddr string) (agentClients, error) {
-	read, err := ontologyagent.Dial(readAddr)
+func dialAgents(cfg config.ReadConfig) (agentClients, error) {
+	read, err := ontologyagent.Dial(cfg.AgentAddr)
 	if err != nil {
 		return agentClients{}, err
 	}
-	if titleAddr == "" || titleAddr == readAddr {
-		return agentClients{read, read}, nil
+	clients := agentClients{read: read, title: read}
+	if cfg.TitleAgentAddr != "" && cfg.TitleAgentAddr != cfg.AgentAddr {
+		clients.title, err = ontologyagent.Dial(cfg.TitleAgentAddr)
+		if err != nil {
+			_ = read.Close()
+			return agentClients{}, err
+		}
 	}
-	title, err := ontologyagent.Dial(titleAddr)
-	if err != nil {
-		_ = read.Close()
-		return agentClients{}, err
+	if cfg.LocalTitle.Addr != "" {
+		clients.localTitle, err = ontologyagent.Dial(cfg.LocalTitle.Addr)
+		if err != nil {
+			clients.close()
+			return agentClients{}, err
+		}
 	}
-	return agentClients{read, title}, nil
+	return clients, nil
 }
 
 func (c agentClients) close() {
+	if c.localTitle != nil {
+		_ = c.localTitle.Close()
+	}
 	if c.title != c.read {
 		_ = c.title.Close()
 	}
@@ -94,7 +104,7 @@ func New(d Deps) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("foundry-read: %w", err)
 	}
-	agents, err := dialAgents(cfg.AgentAddr, cfg.TitleAgentAddr)
+	agents, err := dialAgents(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +129,7 @@ func New(d Deps) (*Service, error) {
 		return nil, err
 	}
 	foundryreadv1.RegisterFoundryReadServer(ep.GRPC, &reader{
-		db: d.DB, dbs: d.Databases, cfg: d.Cfg, agent: agents.read, titleAgent: agents.title, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
+		db: d.DB, dbs: d.Databases, cfg: d.Cfg, agent: agents.read, titleAgent: agents.title, localTitle: agents.localTitle, ai: resolver, proxy: proxy, limit: newWorkspaceLimit(MaxReadsPerWorkspace),
 		titles: newWorkspaceLimit(MaxTitlesPerWorkspace), now: time.Now,
 	})
 	return &Service{ep: ep, proxy: proxy, agents: agents}, nil
