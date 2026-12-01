@@ -428,10 +428,7 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         "storage",
         60,
     )?;
-    let (health_path, healthy) = state.backend.health();
-    services.ready("S3 object storage", |_| {
-        Ok(status(&client, 18333, health_path) == Some(healthy))
-    })?;
+    services.ready("S3 object storage", |_| Ok(state.backend.ready(&client)))?;
 
     let mut graph = command(&env::current_exe()?, &state);
     graph
