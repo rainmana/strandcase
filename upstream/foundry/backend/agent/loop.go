@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to explain output-limit refusals to workspace owners.
+
 // Package agent is Founder (the Assistant in Go's names): Foundry's own
 // agent, which a person talks to in the site. Each turn runs a model
 // (package llm) over the thread's transcript with a closed list of Foundry's
@@ -835,6 +837,8 @@ func (t *turnRun) call(ctx context.Context, messages []llm.Message) (llm.Message
 				message := "The model provider refused Founder's call"
 				if refused.Kind == llm.ErrAuth {
 					message = "The model provider refused the workspace's key. An owner can check it in Settings › AI models."
+				} else if errors.Is(refused, llm.ErrOutputLimit) {
+					message = "The model rejected Founder's required output-token limit. An owner can choose a model or API that accepts this limit in Settings › AI models."
 				}
 				return answer, "", nil, streamed, &Failure{Message: message, Permanent: true, Err: err}
 			}

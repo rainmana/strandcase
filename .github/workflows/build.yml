@@ -92,10 +92,10 @@ jobs:
       - name: Compile the desktop and CLI executable
         run: cargo build --locked --release --manifest-path desktop/Cargo.toml
 
-      - name: Test workspace state and process supervision
+      - name: Test model adapters, workspace state and process supervision
         if: runner.os == 'Linux'
         run: |
-          cargo test --locked --release --manifest-path desktop/Cargo.toml --bin strandcase workspace::
+          cargo test --locked --release --manifest-path desktop/Cargo.toml --bin strandcase
 
       - name: Collect dependency licenses and notices
         run: python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt --covered-sources desktop/target/covered-sources > license-inventory.json
@@ -130,10 +130,10 @@ jobs:
           go-version-file: upstream/foundry/backend/go.mod
           cache: false
 
-      - name: Test the native title agent and its Foundry integration
+      - name: Test the Foundry Assistant adapters and native title integration
         if: runner.os == 'Linux'
         working-directory: upstream/foundry/backend
-        run: go test -mod=readonly ./cmd/strandcase-agent/... ./services/foundry-read ./config
+        run: go test -mod=readonly ./agent ./agent/llm ./cmd/strandcase-agent/... ./services/foundry-read ./config
 
       - name: Build the Linux local workspace installer
         if: runner.os == 'Linux'
@@ -167,6 +167,9 @@ jobs:
 
       - name: Verify packaged graph persistence across restarts
         run: python native/smoke.py "$STRANDCASE_BINARY"
+
+      - name: Verify packaged Jev and OpenAI-compatible endpoints on loopback
+        run: python scripts/ci/smoke_model_endpoints.py "$STRANDCASE_BINARY"
 
       - name: Verify packaged offline web serving
         run: python desktop/smoke_web.py "$STRANDCASE_BINARY"

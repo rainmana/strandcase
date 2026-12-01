@@ -14,7 +14,7 @@ sudo apt install ./Strandcase_0.1.0-dev_amd64.deb
 
 Open **Strandcase** from the applications menu to start Foundry and its private workspace. The menu entry runs `strandcase desktop`. Close the window to stop its services. For a browser, run `strandcase workspace --site` and open `http://localhost:3000`. For MCP alone, run `strandcase workspace` and connect to `http://localhost:8081/mcp`. Each mode uses the same data directory. [Owner authentication, backup and existing workspaces](docs/MCP.md#start-a-persistent-workspace-on-linux)
 
-To check an installed Ollama model before using it, run `strandcase-title-agent -model 'MODEL:TAG' -probe-title`. To compare Jev, OpenAI Decisions or Venice on fictional evidence, see the separate developer evaluation. [Local title commands and decision-model evaluation](docs/AGENT.md)
+To check an installed Ollama model before using it, run `strandcase-title-agent -model 'MODEL:TAG' -probe-title`. For evidence classification with Jev or text generation with Venice and other OpenAI-compatible providers, use the installed model CLI on any of the three platforms. [Model commands and token limits](docs/MODELS.md) · [Local titles and the six-case evaluation](docs/AGENT.md)
 
 ## Run the preview
 
@@ -22,6 +22,7 @@ To check an installed Ollama model before using it, run `strandcase-title-agent 
 | --- | --- |
 | `strandcase` | Tauri desktop schema viewer. Select **Open ontology** to read a local export. The initial view uses Foundry’s Acme billing fixture. |
 | `strandcase workspace --data-dir ./case-workspace` | Linux owner workspace. Starts the graph, SQL, object store and Foundry MCP. Add `--site` for the full site at `http://localhost:3000`. [Prerequisites and MCP access](docs/MCP.md#start-a-persistent-workspace-on-linux) |
+| `strandcase model decide\|chat\|info` | Classify evidence, send a text prompt or read the selected model’s advertised limits. [Usage and provider setup](docs/MODELS.md) |
 | `strandcase foundry --port 3000` | A Tauri window on the full Foundry site at `http://localhost:3000`. Start the local site and backend first. |
 | `strandcase web --port 8787` | The same viewer at `http://127.0.0.1:8787`. Files stay in the browser. Port `0` chooses a free port and prints the address. |
 | `strandcase serve --data-dir ./case-data` | A persistent HelixDB instance. HTTP defaults to `127.0.0.1:6969` and gRPC to `127.0.0.1:6970`. Use `serve --help` for options. |
@@ -76,6 +77,7 @@ To reuse a site build with `--site-dist`, run `NEXT_PUBLIC_FOUNDRY_MODE=local NE
 ```sh
 python native/smoke.py desktop/target/release/strandcase
 python desktop/smoke_web.py desktop/target/release/strandcase
+python scripts/ci/smoke_model_endpoints.py desktop/target/release/strandcase
 python scripts/inventory.py > license-inventory.json
 ```
 

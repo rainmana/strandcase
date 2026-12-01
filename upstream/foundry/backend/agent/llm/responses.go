@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to identify endpoints that cannot enforce Founder's output limit.
 package llm
 
 import (
@@ -134,6 +135,10 @@ func (m *responsesModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk,
 		defer release()
 		stream := m.service.NewStreaming(ctx, params)
 		defer func() { _ = stream.Close() }()
+		if rejectsOutputParameter(stream.Err(), "max_output_tokens") {
+			yield(nil, &Error{Kind: ErrInvalid, Err: ErrOutputLimit})
+			return
+		}
 		var blocks []Chunk
 		var usage Usage
 		stop, ended := StopEnd, false

@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to preserve output limits on newer Chat Completions models.
 package llm
 
 import (
@@ -11,6 +12,7 @@ import (
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/shared"
 )
 
@@ -86,6 +88,19 @@ func (m *chatModel) Stream(ctx context.Context, r Request) iter.Seq2[Chunk, erro
 		}
 		defer release()
 		stream := m.service.NewStreaming(ctx, params)
+		// NewStreaming reports an HTTP refusal before Next reads any events.
+		// Retrying an accepted stream could duplicate output or tool calls.
+		if rejectsOutputParameter(stream.Err(), "max_tokens") {
+			_ = stream.Close()
+			params.MaxCompletionTokens = params.MaxTokens
+			params.MaxTokens = param.Opt[int64]{}
+			stream = m.service.NewStreaming(ctx, params)
+			if rejectsOutputParameter(stream.Err(), "max_completion_tokens") {
+				_ = stream.Close()
+				yield(nil, &Error{Kind: ErrInvalid, Err: ErrOutputLimit})
+				return
+			}
+		}
 		defer func() { _ = stream.Close() }()
 		var text strings.Builder
 		var calls []*chatCall
