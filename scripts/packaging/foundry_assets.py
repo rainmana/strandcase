@@ -49,13 +49,17 @@ PDF_BLOB_HASH = "e6f77e01dce34de05ad62515114152da580b64c23871e3e3e2afef3f7bb88ad
 PDF_WRAPPER_REVISION = "11bf9b414bfb91be1d502e7da6c01b8c0cdfb725"
 PDF_UPDATE = f"https://github.com/klippa-app/go-pdfium/commit/{PDF_WRAPPER_REVISION}"
 PDF_BLOB_URL = f"https://raw.githubusercontent.com/klippa-app/go-pdfium/{PDF_WRAPPER_REVISION}/{PDF_BLOB}"
+PDF_REPORT_REVISION = "bda74975c2240b8034e1d596777465f08466a0c3"
+PDF_REPORT_ROOT = f"https://raw.githubusercontent.com/klippa-app/go-pdfium/{PDF_REPORT_REVISION}"
+PDF_REPORT = f"{PDF_REPORT_ROOT}/NATIVE_VS_WEBASSEMBLY.md"
+PDF_REPORT_HASH = "da1a06e2315b01c67522cce32eea551abb14ef2cdee65526642ee66a3ea5f56f"
 PATCH_REVISION = "e421f5c0ddb7bbc080e9b62c7f2504820e9f27b4"
 PATCH_TREE = f"https://github.com/jerbob92/pdfium-binaries/tree/{PATCH_REVISION}"
 PATCH_ARCHIVE = f"https://codeload.github.com/jerbob92/pdfium-binaries/tar.gz/{PATCH_REVISION}"
 PATCH_ARCHIVE_HASH = "a9c759fe97e787921595214858a779733201a1cc29d6c79207559f384044041a"
 CHROMIUM_DEPS = "https://raw.githubusercontent.com/chromium/chromium/158.0.8111.0/DEPS"
 CHROMIUM_DEPS_HASH = "dc7c976525c44ee4b2131456b20a9d87e6cbf05cc90747515c60fd203ea33b86"
-STOCK_SOURCE_REVISION = "a50f1a5953264de698f398fe3a2ef6153677fafa"
+PDF_SOURCE_REVISION = "a50f1a5953264de698f398fe3a2ef6153677fafa"
 PDF_ARCHIVE = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8111/pdfium-wasm.tgz"
 PDF_ARCHIVE_HASH = "ed8ee2e70c628a4bd261fade8e381079aca250aeb5b1f3192c59682f8441fdcd"
 STOCK_BLOB_HASH = "bf6edcba65565259103e2fd655faea698b2a0b28800de8b81fe09ebb21ff263d"
@@ -175,6 +179,7 @@ def pdfium(directory: Path) -> tuple[dict, dict[str, bytes]]:
         verify(contents.extractfile("lib/pdfium.wasm").read(), STOCK_BLOB_HASH, PDF_ARCHIVE)
     for name, (url, digest) in PDF_TOOLCHAIN.items():
         files[f"build/{name}"] = download(url, digest)
+    files["build/go-pdfium-maintainer-report.md"] = download(PDF_REPORT, PDF_REPORT_HASH)
     files["README.txt"] = (
         "PDFium 8111 in the Foundry executable\n\n"
         "This software is based in part on the work of the Independent JPEG Group.\n"
@@ -186,32 +191,36 @@ def pdfium(directory: Path) -> tuple[dict, dict[str, bytes]]:
         f"stock-8111 contains the component notices from {PDF_ARCHIVE}.\n"
         f"SHA-256 of that archive: {PDF_ARCHIVE_HASH}\n"
         f"SHA-256 of the stock WASM: {STOCK_BLOB_HASH}\n\n"
-        "The embedded WASM contains custom patches. The stock notices and supplemental\n"
-        "build licenses are evidence for overlapping components. The precise custom\n"
-        "link inputs and any additional terms still need verification. The wrapper\n"
-        "describes its build in NATIVE_VS_WEBASSEMBLY.md. The last patch-tree revision\n"
-        f"before the binary update was {PATCH_TREE}.\n\n"
+        "In build/go-pdfium-maintainer-report.md the maintainer identifies the\n"
+        "chromium/8111 PDFium source and jerbob92's wasm-standalone patch branch.\n"
+        "The WASM at the report revision has the same SHA-256 as the embedded file.\n"
+        f"Maintainer report: {PDF_REPORT}\n"
+        f"WASM at that revision: {PDF_REPORT_ROOT}/{PDF_BLOB}\n\n"
+        "The stock notices and supplemental build licenses cover known components.\n"
+        "The exact patch commit and complete list of linked objects remain unverified.\n"
+        f"The last patch-tree revision before the binary update was {PATCH_TREE}.\n\n"
         f"Candidate patch archive: {PATCH_ARCHIVE}\n"
         f"SHA-256: {PATCH_ARCHIVE_HASH}\n"
         f"Chromium 158.0.8111.0 dependency manifest: {CHROMIUM_DEPS}\n"
         f"SHA-256: {CHROMIUM_DEPS_HASH}\n"
-        f"PDFium source revision in that manifest: {STOCK_SOURCE_REVISION}\n\n"
+        f"Confirmed PDFium base revision: {PDF_SOURCE_REVISION}\n\n"
         "A compatibility check with go-pdfium v1.21.4 opened the Brightmoor sample with\n"
         "the embedded module and counted two pages. The stock WASM could not start a\n"
         "worker because its required emscripten_resize_heap host function was absent.\n"
         "The custom module also exports callback and JPEG functions absent from stock.\n"
-        "The patch archive and Chromium manifest establish candidate source inputs.\n"
-        "The upstream build record for the exact custom binary remains unverified.\n"
     ).encode()
     return {
         "component": "PDFium WebAssembly", "module": PDF_MODULE, "version": "8111",
         "asset": PDF_BLOB, "assetSha256": PDF_BLOB_HASH, "assetUrl": PDF_BLOB_URL,
         "versionCommit": PDF_UPDATE,
+        "maintainerReport": PDF_REPORT, "maintainerReportSha256": PDF_REPORT_HASH,
+        "maintainerReportWasm": f"{PDF_REPORT_ROOT}/{PDF_BLOB}", "maintainerReportWasmSha256": PDF_BLOB_HASH,
+        "pdfiumSourceRevision": PDF_SOURCE_REVISION, "patchBranch": "wasm-standalone",
         "stockNoticeArchive": PDF_ARCHIVE, "stockNoticeArchiveSha256": PDF_ARCHIVE_HASH,
         "stockWasmSha256": STOCK_BLOB_HASH, "patchTreeAtUpdate": PATCH_TREE,
         "candidatePatchArchive": PATCH_ARCHIVE, "candidatePatchArchiveSha256": PATCH_ARCHIVE_HASH,
         "chromiumDeps": CHROMIUM_DEPS, "chromiumDepsSha256": CHROMIUM_DEPS_HASH,
-        "stockPdfiumSourceRevision": STOCK_SOURCE_REVISION,
+        "stockPdfiumSourceRevision": PDF_SOURCE_REVISION,
         "toolchainNoticeSources": {name: url for name, (url, _) in PDF_TOOLCHAIN.items()},
     }, files
 
@@ -240,8 +249,9 @@ def collect(output: Path, module_dirs: dict[str, Path]) -> tuple[list[dict], lis
         records.append(record)
         if module == PDF_MODULE:
             reviews.append(
-                "Reconcile the custom PDFium 8111 WASM link inputs, patches and runtime "
-                "with the stock component notices and the supplemental toolchain licenses "
-                "before external redistribution. The embedded and stock binaries have different hashes."
+                "For redistribution of the custom PDFium 8111 WASM, review whether the available "
+                "notices and source provenance meet the distributor's requirements. The maintainer "
+                "identifies the base revision and patch branch. The exact patch commit and complete "
+                "list of linked objects remain unverified."
             )
     return records, reviews

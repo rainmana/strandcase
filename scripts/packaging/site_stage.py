@@ -18,6 +18,17 @@ INPUTS = Path(__file__).with_name("site_inputs.json")
 NODE = "node-v24.22.3-linux-x64"
 FONT_SOURCE = "fonts-liberation_1.07.4.orig.tar.gz"
 PDFJS = "6.4.299"
+PDFJS_COMMIT = "d0991a0d53f3bb3a7307e3b83f279c1d117aafb3"
+# SHA-256 of the files in Mozilla's tagged external/ tree, before npm repackaging.
+PDFJS_DECODERS = {
+    "jbig2/jbig2.wasm": "466f45c2a61a698152fb5400c27e56ff2ceb73dcb71fde3fc366a502308eaab0",
+    "jbig2/jbig2_nowasm_fallback.js": "68686ced624a48c42f84cdaa482ec44b72b0de4dc84a0df903af1fb7b45b5d9a",
+    "openjpeg/openjpeg.wasm": "95e5002597af0824004aa57b1900fe019715db389e37640b1e58395e42f00cc5",
+    "openjpeg/openjpeg_nowasm_fallback.js": "9047b34b6bc142d85e4b0aa1b08b0b9baad4c6f8b7ac87641b9e8f90eb6fd23e",
+    "qcms/qcms_bg.wasm": "663d86126d5f5fcb1c61490f94353e2a8375660b8c5498ab3ebab5a34b08800e",
+    "quickjs/quickjs-eval.js": "fe7930418e869791ce892567dbd0bc4698152b7e550b5cefa553992c56ddc325",
+    "quickjs/quickjs-eval.wasm": "7bcacc9f22cacf7e9b23866d2a6d1639693d40c7f144e41b7c69ed37ba9cbe8f",
+}
 # From pdf.js v6.4.299 external/standard_fonts. PDFJS-FONTS.md in the
 # pinned inputs identifies these four upstream binaries as Liberation 1.07.4.
 LIBERATION_FONTS = {
@@ -110,20 +121,38 @@ def stage_site(dist, site):
             raise ValueError(f"Unexpected native site dependency: {f}")
 
 
+def verify_pdfjs_decoders(wasm):
+    expected = {Path(path).name for path in PDFJS_DECODERS} | {
+        "LICENSE_JBIG2", "LICENSE_OPENJPEG", "LICENSE_QCMS",
+        "LICENSE_PDFJS_JBIG2", "LICENSE_PDFJS_OPENJPEG", "LICENSE_PDFJS_QCMS",
+    }
+    actual = {entry.name for entry in wasm.iterdir()}
+    if actual != expected:
+        raise ValueError(f"PDF.js decoder file set changed: {sorted(actual ^ expected)}")
+    records = {}
+    for path, sha256 in PDFJS_DECODERS.items():
+        name = Path(path).name
+        if digest(wasm / name) != sha256:
+            raise ValueError(f"PDF.js decoder differs from Mozilla's published file: {name}")
+        records[name] = {
+            "sha256": sha256,
+            "source": f"https://raw.githubusercontent.com/mozilla/pdf.js/{PDFJS_COMMIT}/external/{path}",
+        }
+    return {"package": f"pdfjs-dist@{PDFJS}", "git_commit": PDFJS_COMMIT, "files": records}
+
+
 def public_assets(site, docs, cache, records):
     pdf = site / "public/pdfjs" / PDFJS
     fonts = pdf / "standard_fonts"
     if {p.name: digest(p) for p in fonts.glob("*.ttf")} != LIBERATION_FONTS:
         raise ValueError("Recheck PDF.js font sources after a dependency change")
-    if {p.name for p in (pdf / "wasm").glob("*.wasm")} != {
-        "qcms_bg.wasm", "openjpeg.wasm", "jbig2.wasm", "quickjs-eval.wasm"
-    }:
-        raise ValueError("Unrecognized PDF.js WebAssembly payload")
+    decoders = verify_pdfjs_decoders(pdf / "wasm")
     sources = docs / "sources"
     sources.mkdir()
     shutil.copy2(cache / FONT_SOURCE, sources / FONT_SOURCE)
     notices = docs / "assets"
     notices.mkdir()
+    (notices / "PDFJS-decoder-provenance.json").write_text(json.dumps(decoders, indent=2) + "\n")
     for name in ["cmaps", "standard_fonts", "wasm"]:
         target = notices / name
         target.mkdir()

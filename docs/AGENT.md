@@ -15,7 +15,7 @@ Start the helper in a terminal. Replace `MODEL:TAG` with the installed model’s
 In a second terminal, start the workspace with its usual options and select the title service.
 
 ```sh
-strandcase workspace --data-dir "$HOME/.local/share/strandcase" --title-agent-port 50052
+strandcase workspace --title-agent-port 50052
 ```
 
 The helper listens on `127.0.0.1:50052` and calls `http://127.0.0.1:11434`. Use `-port` and `-ollama-url` to select other local ports. The address and model in the workspace setting must match the helper. For a separately launched Foundry backend, set `HELIX_FOUNDRY__READ__TITLE_AGENT_ADDR=127.0.0.1:50052`. The read service uses the dedicated address only for its title contract check and title request. The existing agent continues to handle reads, generation, ingestion, extraction, Ask and model probes. With no override, reads and titles share Foundry’s usual agent connection. [Foundry routing](../upstream/foundry/backend/services/foundry-read/service.go)

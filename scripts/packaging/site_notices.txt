@@ -21,16 +21,30 @@ PDF displays and fonts
 ----------------------
 PDF.js is Apache-2.0. The original Adobe CMap, Foxit/PDFium, JBIG2, OpenJPEG,
 QCMS and PDF.js wrapper notices are copied under assets/. The decoder modules
-and their fallback JavaScript are supplied by pdfjs-dist 6.4.299.
+and accompanying JavaScript are supplied by pdfjs-dist 6.4.299. Packaging
+verifies the four WebAssembly modules and three JavaScript files in its wasm/
+directory against Mozilla's tagged files. assets/PDFJS-decoder-provenance.json
+lists each SHA-256 and the corresponding immutable upstream URL.
 The PDF.js worker also incorporates Brotli code covered by
 assets/PDFJS-Brotli-LICENSE.
 assets/PDFJS-*-README.md gives upstream build provenance. The QuickJS sandbox
 uses the MIT-licensed Mozilla wrapper and Bellard's MIT-licensed QuickJS
 (revision 3d5e064e9dd67c70f7962836505a7fa067bf0a4e). Both license texts
-are included. Emscripten and musl texts accompany emitted toolchain code.
-The prebuilt decoder archives do not publish a complete per-object SBOM or an
-exact compiler revision for every module. The Emscripten 4.0.10 notices are
-reference texts, not an assertion that every module was built with that SDK.
+are included. Mozilla records the following source updates for these artifacts.
+
+  JBIG2 from PDFium bb1f9f71
+  https://github.com/mozilla/pdf.js/commit/c3a2798726365a6a36f7dd78bcaa51dc298395f6
+  OpenJPEG 8314119b067c0fc77834731168daaebd379fdb12
+  https://github.com/mozilla/pdf.js/commit/f78635555020f8ffc271d911db89b8a5069d295e
+  QuickJS 3d5e064e9dd67c70f7962836505a7fa067bf0a4e
+  https://github.com/mozilla/pdf.js/commit/7a7e4fd382481a76f55c6d735873f635c9178db1
+  QCMS wrapper 2ae4ee72334782928210ba4050e3e77d9b2d35be
+  https://github.com/mozilla/pdf.js/commit/e7acffcef36eec7e77ade4f77e5e8ca0639c44d2
+
+The matching JBIG2, OpenJPEG and QuickJS build recipes referenced the floating
+emscripten/emsdk:latest tag. Their published modules omit the precise SDK
+revisions and linked-object inventory. The accompanying Emscripten 4.0.10 and
+musl notices are reference texts.
 
 The four Liberation Sans fonts are the unmodified 1.07.4 release. Red Hat's
 GPLv2 license, its font embedding exception, and the physical-product
@@ -46,8 +60,9 @@ under SIL Open Font License 1.1. See assets/HelixMono-OFL.txt. The three
 sample PDFs each embed subsets of Liberation Sans and Serif 2.1.5, with their
 original name-table copyrights. See assets/Liberation-2.1.5-OFL.txt.
 
-QCMS identifies Rust 1.97.1 and wasm-bindgen 0.2.126 in its WASM producer
-section. Their MIT license texts are included. The site's Parquet reader also
+The QCMS module contains source paths for qcms 0.3.0. Its WebAssembly producers
+section identifies Rust 1.97.1, wasm-bindgen 0.2.126 and Walrus 0.26.4. The
+Rust and wasm-bindgen MIT license texts are included. The site's Parquet reader also
 uses the hysnappy inline WASM codec (MIT). Its Brotli and gzip decoders carry
 additional source-file credits for Google's Apache-2.0 code, Devon Govett and
 Arjun Barrett. See the hyparquet-compressors npm record and assets/.

@@ -67,6 +67,8 @@ python3 scripts/packaging/prepare_linux_runtime.py \
 
 The original license texts, source archives and inventories for the Go services and full website are under `/usr/share/doc/strandcase/`. The desktop executable’s materials are under `/usr/lib/Strandcase/licenses/`. Check the remaining redistribution questions before sending binaries to others. [Licensing](docs/LICENSING.md)
 
+To reuse a site build with `--site-dist`, run `NEXT_PUBLIC_FOUNDRY_MODE=local NEXT_PUBLIC_APP_ENV=prod STRANDCASE_PACKAGE_SITE=1 pnpm exec next build --webpack` from `upstream/foundry` first. This records the frontend dependencies for that build’s license inventory.
+
 ## Verification
 
 ```sh

@@ -22,7 +22,9 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--work-dir", type=Path, required=True, help="Scratch space for the package and pinned gateway checkout")
     parser.add_argument("--cache-dir", type=Path, required=True, help="Cache for verified runtime and license inputs")
-    parser.add_argument("--site-dist", type=Path, help="Reuse a local-mode production Next build from this checkout")
+    parser.add_argument("--site-dist", type=Path, help="Reuse a cold local-mode production webpack build from "
+                        "this checkout. Set STRANDCASE_PACKAGE_SITE=1 when running next build --webpack "
+                        "so the license inventory includes every processed dependency.")
     args = parser.parse_args()
     work = args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -31,9 +33,10 @@ def main():
                NEXT_PUBLIC_APP_ENV="prod", NEXT_TELEMETRY_DISABLED="1")
     site = args.site_dist
     if site is None:
+        build_env = dict(env, STRANDCASE_PACKAGE_SITE="1", NEXT_DIST_DIR=".next")
         for command in (["pnpm", "install", "--frozen-lockfile", "--ignore-scripts"],
                         ["pnpm", "run", "postinstall"], ["pnpm", "exec", "next", "build", "--webpack"]):
-            subprocess.run(command, cwd=FOUNDRY, env=env, check=True)
+            subprocess.run(command, cwd=FOUNDRY, env=build_env, check=True)
         site = FOUNDRY / ".next"
     with tempfile.TemporaryDirectory(dir=work, prefix="workspace-") as temp:
         stage = Path(temp)
