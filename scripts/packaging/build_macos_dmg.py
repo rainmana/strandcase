@@ -12,7 +12,7 @@ import tempfile
 
 def build(app, output):
     with (app / "Contents/Info.plist").open("rb") as stream:
-        version = plistlib.load(stream)["CFBundleShortVersionString"]
+        version = plistlib.load(stream)["StrandcaseVersion"]
     if app.name != "Strandcase.app" or not re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", version):
         raise ValueError("Expected a versioned Strandcase.app")
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)

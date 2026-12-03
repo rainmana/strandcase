@@ -8,11 +8,12 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
 
-from workspace_runtime import DOCS, RUNTIME, build_payload
+from workspace_runtime import DOCS, ROOT, RUNTIME, build_payload
 
 
 HELPERS = ("foundry", "strandcase-title-agent", "versitygw", "node")
@@ -20,7 +21,25 @@ NOTICES = Path("Resources/licenses/workspace")
 SITE = Path("Resources/workspace/site")
 
 
+
+def bundle_versions():
+    config = json.loads((ROOT / "desktop/tauri.conf.json").read_text())
+    version = config["version"]
+    core = re.fullmatch(r"(\d+\.\d+\.\d+)(?:[-+][0-9A-Za-z.+-]+)?", version, re.ASCII)
+    build = config["bundle"]["macOS"]["bundleVersion"]
+    if not core or not re.fullmatch(r"[1-9][0-9]{0,3}(?:\.[0-9]{1,2}){0,2}", build):
+        raise ValueError("Invalid Strandcase release or numeric Apple build version")
+    return {"CFBundleShortVersionString": core[1], "CFBundleVersion": build,
+            "CFBundleGetInfoString": f"Strandcase {version}", "StrandcaseVersion": version}
+
+
 def install_payload(stage, contents):
+    # Tauri uses the full SemVer (including "-dev") as its marketing version.
+    # Launch Services requires a numeric version even for a private preview.
+    plist = contents / "Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    info.update(bundle_versions())
+    plist.write_bytes(plistlib.dumps(info))
     staged_runtime = stage / RUNTIME
     helpers = contents / "Helpers"
     helpers.mkdir(exist_ok=True)
@@ -60,6 +79,8 @@ def verify_payload(app):
         info = plistlib.load(stream)
     if info.get("CFBundleIdentifier") != "io.github.rainmana.strandcase":
         raise ValueError("Expected a Strandcase application bundle")
+    if any(info.get(key) != value for key, value in bundle_versions().items()):
+        raise ValueError("Installed Apple version metadata differs from the release configuration")
     executable = contents / "MacOS" / info["CFBundleExecutable"]
     helpers = contents / "Helpers"
     for binary in (executable, *(helpers / name for name in HELPERS)):

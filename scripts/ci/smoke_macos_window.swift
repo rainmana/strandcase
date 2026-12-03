@@ -54,6 +54,42 @@ func ownerSiteIsReady() throws -> Bool {
     return user["displayName"] as? String == "Owner"
 }
 
+// NSWorkspace delivers its completion on a concurrent queue.
+final class LaunchReply: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: (NSRunningApplication?, Error?)?
+
+    func complete(_ app: NSRunningApplication?, _ error: Error?) {
+        lock.lock()
+        value = (app, error)
+        lock.unlock()
+    }
+
+    func read() -> (NSRunningApplication?, Error?)? {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+}
+
+func sameFile(_ first: URL?, _ second: URL) -> Bool {
+    guard let first = first else { return false }
+    var a = stat()
+    var b = stat()
+    return stat(first.path, &a) == 0 && stat(second.path, &b) == 0 &&
+           a.st_dev == b.st_dev && a.st_ino == b.st_ino
+}
+
+func launchFailure(_ error: Error) -> NSError {
+    var causes: [String] = []
+    var item: NSError? = error as NSError
+    while let cause = item, causes.count < 5 {
+        causes.append("\(cause.domain) \(cause.code): \(cause.localizedDescription)")
+        item = cause.userInfo[NSUnderlyingErrorKey] as? NSError
+    }
+    return failure("Launch Services refused the application. " + causes.joined(separator: " / "))
+}
+
 func smoke(_ path: String) throws {
     guard CGSessionCopyCurrentDictionary() != nil else {
         print("::notice::No macOS WindowServer login session; Launch Services window check skipped.")
@@ -61,60 +97,99 @@ func smoke(_ path: String) throws {
     }
     let executable = URL(fileURLWithPath: path).resolvingSymlinksInPath()
     let bundle = executable.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    guard bundle.pathExtension == "app" else { throw failure("Expected the installed application bundle") }
+    guard bundle.pathExtension == "app", let installed = Bundle(url: bundle),
+          let bundleID = installed.bundleIdentifier, sameFile(installed.executableURL, executable) else {
+        throw failure("Installed .app metadata does not identify the requested executable")
+    }
     let ports: [UInt16] = [3000, 8081, 16969, 16970, 15061, 18083, 18333]
     guard ports.allSatisfy(portAvailable) else { throw failure("Workspace ports are already in use") }
 
     let files = FileManager.default
     let temp = files.temporaryDirectory.appendingPathComponent("strandcase-gui-" + UUID().uuidString)
     try files.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let workspace = NSWorkspace.shared
+    let existing = Set(workspace.runningApplications.map { $0.processIdentifier })
+    let reply = LaunchReply()
+    let matches = { (app: NSRunningApplication) in
+        sameFile(app.bundleURL, bundle) || sameFile(app.executableURL, executable)
+    }
+    var tested: NSRunningApplication?
+    // Register teardown before asking Launch Services to create a process. A failed
+    // callback can still leave a newly registered instance of the requested bundle.
+    defer {
+        let candidates = [tested, reply.read()?.0].compactMap { $0 } +
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter(matches)
+        var stopped = Set<pid_t>()
+        for app in candidates where !existing.contains(app.processIdentifier) && !app.isTerminated &&
+                                    stopped.insert(app.processIdentifier).inserted {
+            _ = app.terminate()
+            if !waitUntil(15, { app.isTerminated }) {
+                _ = app.forceTerminate()
+                _ = waitUntil(10, { app.isTerminated })
+            }
+        }
+        if waitUntil(15, { ports.allSatisfy(portAvailable) }) { try? files.removeItem(at: temp) }
+    }
+
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.createsNewApplicationInstance = true
+    configuration.activates = true
     configuration.environment = ["XDG_DATA_HOME": temp.path]
-    var launched: NSRunningApplication?
-    var launchError: Error?
-    NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { app, error in
-        launched = app
-        launchError = error
+    print("Requesting a new instance of the installed .app through Launch Services")
+    workspace.openApplication(at: bundle, configuration: configuration) { app, error in
+        reply.complete(app, error)
     }
-    guard waitUntil(40, { launched != nil || launchError != nil }),
-          let app = launched,
-          app.executableURL?.resolvingSymlinksInPath().path == executable.path else {
-        throw failure("Launch Services could not open the requested Strandcase executable")
+    guard waitUntil(40, { reply.read() != nil }), let (returned, error) = reply.read() else {
+        throw failure("Launch Services did not complete the open request within 40 seconds")
     }
-
-    func quit() {
-        if !app.isTerminated { _ = app.terminate() }
-        if !waitUntil(60, { app.isTerminated }) {
-            kill(app.processIdentifier, SIGTERM)
-            _ = waitUntil(20, { app.isTerminated })
-        }
+    if let error = error { throw launchFailure(error) }
+    guard let app = returned, app.processIdentifier > 0 else {
+        throw failure("Launch Services returned no running process for the installed .app")
     }
-    defer {
-        quit()
-        if app.isTerminated && ports.allSatisfy(portAvailable) {
-            try? files.removeItem(at: temp)
-        }
+    let pid = app.processIdentifier
+    guard !existing.contains(pid) else { throw failure("Launch Services reused a pre-existing process") }
+    tested = app
+    guard try waitUntil(20, {
+        if app.isTerminated { throw failure("Launched process \(pid) exited before reporting its bundle identity") }
+        let current = NSRunningApplication(processIdentifier: pid) ?? app
+        return matches(current)
+    }) else {
+        let current = NSRunningApplication(processIdentifier: pid) ?? app
+        throw failure("Launch Services PID \(pid) did not identify the installed .app. " +
+                      "Bundle ID \(current.bundleIdentifier ?? "<none>"), " +
+                      "bundle URL \(current.bundleURL?.path ?? "<unavailable>"), " +
+                      "executable URL \(current.executableURL?.path ?? "<unavailable>")")
     }
-
+    print("Verified installed bundle identity for Launch Services PID \(pid)")
     let token = temp.appendingPathComponent("strandcase/workspace/secrets/site-token")
+    var sawWindow = false
+    var sawToken = false
     guard try waitUntil(240, {
         guard !app.isTerminated else { throw failure("App quit before opening the managed workspace") }
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                  kCGNullWindowID) as? [[String: Any]] ?? []
-        guard windows.contains(where: {
-            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == app.processIdentifier &&
+        sawWindow = windows.contains(where: {
+            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid &&
             ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
-        }), files.fileExists(atPath: token.path) else { return false }
+        })
+        sawToken = files.fileExists(atPath: token.path)
+        guard sawWindow && sawToken else { return false }
         return try ownerSiteIsReady()
-    }) else { throw failure("The managed app did not open its window and reach the local owner site") }
-
-    // NSRunningApplication.terminate sends the normal application quit request.
-    guard app.terminate(), waitUntil(90, { app.isTerminated }),
-          waitUntil(15, { ports.allSatisfy(portAvailable) }) else {
-        throw failure("Quitting the app did not close its managed workspace")
+    }) else {
+        throw failure("Timed out waiting for the managed owner site. App window visible: \(sawWindow); " +
+                      "private workspace initialized: \(sawToken)")
     }
+
+    guard app.terminate() else { throw failure("Launch Services refused the normal app quit request") }
+    guard waitUntil(90, { app.isTerminated }) else { throw failure("The app did not quit within 90 seconds") }
+    guard waitUntil(15, { ports.allSatisfy(portAvailable) }) else { throw failure("Workspace listeners survived app quit") }
     print("Launch Services opened Strandcase with its owner site. Quitting released its workspace listeners.")
 }
 
-try smoke(CommandLine.arguments[1])
+do {
+    guard CommandLine.arguments.count == 2 else { throw failure("Expected the installed Strandcase executable path") }
+    try smoke(CommandLine.arguments[1])
+} catch {
+    FileHandle.standardError.write(Data(("macOS window smoke failed: " + (error as NSError).localizedDescription + "\n").utf8))
+    exit(EXIT_FAILURE)
+}
