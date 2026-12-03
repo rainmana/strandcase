@@ -18,7 +18,7 @@ import (
 func TestStrandcaseStoresVerifiedPlainTextWithoutAI(t *testing.T) {
 	ctx := ports.WithActor(context.Background(), owner)
 	s, db, bucket := foundryService(t)
-	s.deps.AI, s.deps.DB = deployment(t, aiConfig(modeLocal, true)), noAIChosen{db}
+	s.deps.AI = deployment(t, aiConfig(modeLocal, true))
 	const body = "Plain text, café.\n"
 	create, err := s.CreateFoundryDocument(ctx, &foundryv1.CreateFoundryDocumentRequest{
 		WorkspaceId: "ws-1", SetId: "set-general", Name: "case.txt", MediaType: "text/plain",
@@ -55,7 +55,53 @@ func TestStrandcaseStoresVerifiedPlainTextWithoutAI(t *testing.T) {
 	if err != nil || string(read.GetData()) != body || read.GetMediaType() != "text/plain" {
 		t.Fatalf("reopen bytes: %+v, %v", read, err)
 	}
+	content, err := s.GetFoundryDocumentContent(ctx, &foundryv1.GetFoundryDocumentContentRequest{WorkspaceId: "ws-1", Id: id})
+	if err != nil || content.GetText() != body {
+		t.Fatalf("reopen text: %+v, %v", content, err)
+	}
 	if _, err = s.GetFoundryDocumentBytes(ctx, &foundryv1.GetFoundryDocumentBytesRequest{WorkspaceId: "another-workspace", Id: id}); status.Code(err) != codes.NotFound {
 		t.Fatalf("cross-workspace bytes: %v", err)
+	}
+}
+
+// activeUploadModel supplies a saved hosted provider to the document fixture.
+type activeUploadModel struct{ *foundryStore }
+
+func (activeUploadModel) GetActiveFoundryAIConfig(context.Context, string) (*model.FoundryAIConfig, error) {
+	return &model.FoundryAIConfig{}, nil
+}
+
+func TestStrandcaseStorageKeepsModelPreconditions(t *testing.T) {
+	ctx := ports.WithActor(context.Background(), owner)
+	for _, tc := range []struct {
+		name, media, want string
+		local             bool
+	}{
+		{"scan.pdf", "application/pdf", "FOUNDRY_AI_NOT_CONFIGURED", true},
+		{"table.csv", "text/csv", "FOUNDRY_AI_NOT_CONFIGURED", true},
+		{"hosted.txt", "text/plain", "FOUNDRY_PRO_REQUIRED", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db, bucket := foundryService(t)
+			if tc.local {
+				s.deps.AI = deployment(t, aiConfig(modeLocal, true))
+			} else {
+				s.deps.AI = hostedAI(t)
+				s.deps.DB = activeUploadModel{db}
+				onPlans(s, &stubFoundryPlans{status: held("free")})
+			}
+			create, err := s.CreateFoundryDocument(ctx, &foundryv1.CreateFoundryDocumentRequest{
+				WorkspaceId: "ws-1", SetId: "set-general", Name: tc.name, MediaType: tc.media, SizeBytes: 1,
+				Sha256: fmt.Sprintf("%x", sha256.Sum256([]byte("x"))), ClientToken: "prerequisite",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			bucket.verifyErr = document.ErrMissing
+			_, err = s.CompleteFoundryDocumentUpload(ctx, &foundryv1.CompleteFoundryDocumentUploadRequest{WorkspaceId: "ws-1", Id: create.GetDocument().GetId()})
+			if errorReason(err) != tc.want || len(db.fans) != 0 {
+				t.Fatalf("prerequisite: %v, fans %d", err, len(db.fans))
+			}
+		})
 	}
 }

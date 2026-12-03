@@ -166,6 +166,14 @@ jobs:
           python scripts/packaging/prepare_macos_runtime.py --app "$app" \
             --work-dir "$RUNNER_TEMP/strandcase-build" --cache-dir "$RUNNER_TEMP/strandcase-inputs"
           python scripts/packaging/build_macos_dmg.py "$app" desktop/target/release/bundle/dmg
+          shasum -a 256 desktop/target/release/bundle/dmg/*.dmg
+
+      - name: Read the upstream PDF fixture on Apple Silicon
+        if: runner.os == 'macOS'
+        working-directory: upstream/foundry/backend
+        env:
+          CGO_ENABLED: '0'
+        run: go test -mod=readonly -run '^TestPDFText$' ./document/read
 
       - name: Install the Mac workspace's private database prerequisite
         if: runner.os == 'macOS'

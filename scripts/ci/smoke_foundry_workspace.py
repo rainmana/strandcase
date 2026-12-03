@@ -245,8 +245,8 @@ def upload_document(client, target, set_id):
 
 
 def verify_object(directory, path, phase):
-    # Foundry requires a configured AI provider to complete an upload. Read the pending
-    # object's original bytes from the local S3 service. Supply credentials over stdin.
+    # This case verifies the original S3 bytes before document completion. Supply
+    # credentials over stdin so process arguments contain no access keys.
     secret = (directory / "secrets/s3-secret").read_text().strip()
     result = subprocess.run(
         ["curl", "--disable", "--config", "-", "--noproxy", "*", "--silent",
