@@ -8,7 +8,7 @@ description = "Local Foundry schema viewer and HelixDB engine"
 [features]
 default = ["desktop", "database"]
 desktop = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
-database = ["dep:strandcase-native", "dep:base64", "dep:libc"]
+database = ["dep:strandcase-native", "dep:base64", "dep:libc", "dep:prost", "dep:tonic", "dep:tonic-prost"]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
@@ -23,6 +23,9 @@ tauri = { version = "2.13", optional = true , features = [] }
 [target.'cfg(target_os = "linux")'.dependencies]
 base64 = { version = "0.22", optional = true }
 libc = { version = "0.2", optional = true }
+prost = { version = "0.14", optional = true }
+tonic = { version = "0.14.6", optional = true }
+tonic-prost = { version = "0.14.6", optional = true }
 
 [build-dependencies]
 tauri-build = { version = "2.8", optional = true , features = [] }

@@ -14,6 +14,8 @@ sudo apt install ./Strandcase_0.1.0-dev_amd64.deb
 
 Open **Strandcase** from the applications menu to start Foundry and its private workspace. The menu entry runs `strandcase desktop`. Close the window to stop its services. For a browser, run `strandcase workspace --site` and open `http://localhost:3000`. For MCP alone, run `strandcase workspace` and connect to `http://localhost:8081/mcp`. Each mode uses the same data directory. [Owner authentication, backup and existing workspaces](docs/MCP.md#start-a-persistent-workspace-on-linux)
 
+To process documents with a separately obtained ontology agent on Ubuntu, run `strandcase desktop --ontology-agent /absolute/path/to/ontology-agent` and configure a model in Foundry’s AI settings. Browser and MCP users can pass the same option to `strandcase workspace`. [Compatible build and setup](docs/AGENT.md#use-the-full-ontology-agent-on-ubuntu)
+
 To check an installed Ollama model before using it, run `strandcase-title-agent -model 'MODEL:TAG' -probe-title`. For evidence classification with Jev or text generation with Venice and other OpenAI-compatible providers, use the installed model CLI on any of the three platforms. [Model commands and token limits](docs/MODELS.md) · [Local titles and the six-case evaluation](docs/AGENT.md)
 
 To review a held relationship against its source quotation, start `strandcase desktop --decision-provider typesafe` or use `--decision-provider venice`. Open the loaded ontology’s **Review** page and select **Check evidence**. The result links to the cited passage. The analyst controls approval. [Reviewing relationships with Jev](docs/MODELS.md#check-a-relationship-in-foundry)
