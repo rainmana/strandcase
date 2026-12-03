@@ -29,6 +29,8 @@ pub(super) fn command(
             command.env(key, value);
         }
     }
+    #[cfg(target_os = "macos")]
+    command.env("STRANDCASE_MACOS_SITE", "1");
     command
         .env("HOSTNAME", "127.0.0.1")
         .env("PORT", "3000")

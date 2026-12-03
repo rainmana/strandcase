@@ -64,6 +64,41 @@ async fn web(port: u16) -> Result<()> {
 }
 
 #[cfg(feature = "desktop")]
+struct FoundryWindow {
+    config: tauri::utils::config::WindowConfig,
+    site: tauri::Url,
+}
+
+#[cfg(feature = "desktop")]
+impl FoundryWindow {
+    fn prepare(context: &mut tauri::Context<tauri::Wry>, port: u16) -> Result<Self> {
+        // Foundry verifies the localhost hostname against its configured site origin.
+        let site: tauri::Url = format!("http://localhost:{port}/").parse()?;
+        let config = context
+            .config_mut()
+            .app
+            .windows
+            .first_mut()
+            .ok_or("missing window configuration")?;
+        config.create = false;
+        config.url = tauri::WebviewUrl::External(site.clone());
+        config.title = "Strandcase · Helix Foundry".into();
+        Ok(Self {
+            config: config.clone(),
+            site,
+        })
+    }
+
+    fn open(self, handle: &tauri::AppHandle) -> tauri::Result<()> {
+        tauri::WebviewWindowBuilder::from_config(handle, &self.config)?
+            .on_navigation(move |destination| destination.origin() == self.site.origin())
+            .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+            .build()?;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "desktop")]
 fn desktop_app(site_port: Option<u16>) -> Result<tauri::App> {
     let mut context = tauri::generate_context!();
     let mut builder = tauri::Builder::default();
@@ -71,25 +106,8 @@ fn desktop_app(site_port: Option<u16>) -> Result<tauri::App> {
         let address = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(2))
             .map_err(|e| format!("local Foundry site at localhost:{port} is unavailable: {e}"))?;
-        // Foundry verifies the localhost hostname against its configured site origin.
-        let site: tauri::Url = format!("http://localhost:{port}/").parse()?;
-        let window = context
-            .config_mut()
-            .app
-            .windows
-            .first_mut()
-            .ok_or("missing window configuration")?;
-        window.create = false;
-        window.url = tauri::WebviewUrl::External(site.clone());
-        window.title = String::from("Strandcase · Helix Foundry");
-        let config = window.clone();
-        builder = builder.setup(move |app| {
-            tauri::WebviewWindowBuilder::from_config(app, &config)?
-                .on_navigation(move |destination| destination.origin() == site.origin())
-                .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                .build()?;
-            Ok(())
-        });
+        let window = FoundryWindow::prepare(&mut context, port)?;
+        builder = builder.setup(move |app| Ok(window.open(app.handle())?));
     }
     Ok(builder.build(context)?)
 }

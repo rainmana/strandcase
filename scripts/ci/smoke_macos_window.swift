@@ -80,6 +80,33 @@ func sameFile(_ first: URL?, _ second: URL) -> Bool {
            a.st_dev == b.st_dev && a.st_ino == b.st_ino
 }
 
+// libproc exposes the kernel's executable path independently of Launch Services.
+// The function is public in <libproc.h>, which has no Swift module in older SDKs.
+func kernelExecutable(_ pid: pid_t) -> URL? {
+    guard let lib = dlopen("/usr/lib/libproc.dylib", RTLD_LAZY) else { return nil }
+    defer { dlclose(lib) }
+    guard let symbol = dlsym(lib, "proc_pidpath") else { return nil }
+    typealias ProcPath = @convention(c) (pid_t, UnsafeMutableRawPointer?, UInt32) -> Int32
+    let getPath = unsafeBitCast(symbol, to: ProcPath.self)
+    var bytes = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    let written = bytes.withUnsafeMutableBytes { (buffer: UnsafeMutableRawBufferPointer) in
+        getPath(pid, buffer.baseAddress, UInt32(buffer.count))
+    }
+    guard written > 0, let path = String(bytes: bytes.prefix(while: { $0 != 0 }), encoding: .utf8) else {
+        return nil
+    }
+    return URL(fileURLWithPath: path)
+}
+
+func windowOwners() -> Set<pid_t> {
+    let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                             kCGNullWindowID) as? [[String: Any]] ?? []
+    return Set(windows.compactMap { window in
+        guard (window[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 else { return nil }
+        return (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value
+    })
+}
+
 func launchFailure(_ error: Error) -> NSError {
     var causes: [String] = []
     var item: NSError? = error as NSError
@@ -107,6 +134,7 @@ func smoke(_ path: String) throws {
     let files = FileManager.default
     let temp = files.temporaryDirectory.appendingPathComponent("strandcase-gui-" + UUID().uuidString)
     try files.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let token = temp.appendingPathComponent("strandcase/workspace/secrets/site-token")
     let workspace = NSWorkspace.shared
     let existing = Set(workspace.runningApplications.map { $0.processIdentifier })
     let reply = LaunchReply()
@@ -118,7 +146,9 @@ func smoke(_ path: String) throws {
     // callback can still leave a newly registered instance of the requested bundle.
     defer {
         let candidates = [tested, reply.read()?.0].compactMap { $0 } +
-            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter(matches)
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).filter {
+                matches($0) || sameFile(kernelExecutable($0.processIdentifier), executable)
+            }
         var stopped = Set<pid_t>()
         for app in candidates where !existing.contains(app.processIdentifier) && !app.isTerminated &&
                                     stopped.insert(app.processIdentifier).inserted {
@@ -152,26 +182,27 @@ func smoke(_ path: String) throws {
     guard try waitUntil(20, {
         if app.isTerminated { throw failure("Launched process \(pid) exited before reporting its bundle identity") }
         let current = NSRunningApplication(processIdentifier: pid) ?? app
-        return matches(current)
+        return matches(current) && sameFile(kernelExecutable(pid), executable)
     }) else {
         let current = NSRunningApplication(processIdentifier: pid) ?? app
+        let actual = kernelExecutable(pid)
+        let mainWindow = windowOwners().contains { sameFile(kernelExecutable($0), executable) }
+        let ready = (try? ownerSiteIsReady()) == true
         throw failure("Launch Services PID \(pid) did not identify the installed .app. " +
                       "Bundle ID \(current.bundleIdentifier ?? "<none>"), " +
                       "bundle URL \(current.bundleURL?.path ?? "<unavailable>"), " +
-                      "executable URL \(current.executableURL?.path ?? "<unavailable>")")
+                      "executable URL \(current.executableURL?.path ?? "<unavailable>"), " +
+                      "kernel executable \(actual?.path ?? "<unavailable>"), " +
+                      "installed executable owns window: \(mainWindow), " +
+                      "private workspace initialized: \(files.fileExists(atPath: token.path)), " +
+                      "owner site ready: \(ready)")
     }
     print("Verified installed bundle identity for Launch Services PID \(pid)")
-    let token = temp.appendingPathComponent("strandcase/workspace/secrets/site-token")
     var sawWindow = false
     var sawToken = false
     guard try waitUntil(240, {
         guard !app.isTerminated else { throw failure("App quit before opening the managed workspace") }
-        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                 kCGNullWindowID) as? [[String: Any]] ?? []
-        sawWindow = windows.contains(where: {
-            ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid &&
-            ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0
-        })
+        sawWindow = windowOwners().contains(pid)
         sawToken = files.fileExists(atPath: token.path)
         guard sawWindow && sawToken else { return false }
         return try ownerSiteIsReady()

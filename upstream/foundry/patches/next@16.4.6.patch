@@ -338,3 +338,29 @@ index ba404888c825ff94c670869a87a830a19c3fea86..220beb3da3931fbe18a164091976e621
 -//# sourceMappingURL=storage.js.map
 \ No newline at end of file
 +exports.Telemetry = Telemetry;
+diff --git a/dist/server/lib/start-server.js b/dist/server/lib/start-server.js
+--- a/dist/server/lib/start-server.js
++++ b/dist/server/lib/start-server.js
+@@ -175,5 +175,8 @@
+     const { dir, isDev, hostname, minimalMode, allowRetry, keepAliveTimeout, selfSignedCertificate, serverFastRefresh } = serverOptions;
+     let { port } = serverOptions;
+-    process.title = `next-server (v${"16.4.6"})`;
++    // On macOS libuv registers process-title changes with Launch Services.
++    if (process.env.STRANDCASE_MACOS_SITE !== "1") {
++        process.title = `next-server (v${"16.4.6"})`;
++    }
+     let handlersReady = ()=>{};
+     let handlersError = ()=>{};
+diff --git a/dist/esm/server/lib/start-server.js b/dist/esm/server/lib/start-server.js
+--- a/dist/esm/server/lib/start-server.js
++++ b/dist/esm/server/lib/start-server.js
+@@ -107,5 +107,8 @@
+     const { dir, isDev, hostname, minimalMode, allowRetry, keepAliveTimeout, selfSignedCertificate, serverFastRefresh } = serverOptions;
+     let { port } = serverOptions;
+-    process.title = `next-server (v${"16.4.6"})`;
++    // On macOS libuv registers process-title changes with Launch Services.
++    if (process.env.STRANDCASE_MACOS_SITE !== "1") {
++        process.title = `next-server (v${"16.4.6"})`;
++    }
+     let handlersReady = ()=>{};
+     let handlersError = ()=>{};

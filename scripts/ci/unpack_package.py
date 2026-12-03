@@ -50,6 +50,9 @@ def install_macos_image(bundle):
             subprocess.run(["hdiutil", "detach", mount], check=True)
     subprocess.run([sys.executable, "scripts/packaging/prepare_macos_runtime.py",
                     "--verify", "--app", package], check=True)
+    contents = package / "Contents"
+    subprocess.run([contents / "Helpers/node", "scripts/ci/check_next_process_title.cjs",
+                    contents / "Resources/workspace/site/server.js"], check=True)
     return package
 
 

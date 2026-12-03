@@ -104,6 +104,20 @@ jobs:
             desktop/target/release/build
             desktop/target/release/deps
           key: macos15-${{ runner.arch }}-rust-${{ steps.mac-source.outputs.trees }}-${{ hashFiles('desktop/dist/**') }}
+          restore-keys: macos15-${{ runner.arch }}-rust-
+
+      - name: Rebuild local crates when reusing dependencies from another revision
+        if: runner.os == 'macOS' && steps.mac-rust.outputs.cache-matched-key != '' && steps.mac-rust.outputs.cache-hit != 'true'
+        shell: python
+        run: |
+          import json
+          import subprocess
+          manifest = ["--locked", "--manifest-path", "desktop/Cargo.toml"]
+          metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1",
+                                                        "--filter-platform", "aarch64-apple-darwin", *manifest]))
+          packages = [p["id"] for p in metadata["packages"] if p["source"] is None]
+          subprocess.run(["cargo", "clean", "--release", *manifest,
+                          *(arg for package in packages for arg in ("--package", package))], check=True)
 
       - name: Compile the desktop and CLI executable
         run: cargo build --locked --release --manifest-path desktop/Cargo.toml

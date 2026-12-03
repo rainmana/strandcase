@@ -1,5 +1,7 @@
 //! Supervise a single owner's native Foundry services.
 mod decision;
+#[cfg(all(target_os = "macos", feature = "desktop"))]
+mod finder;
 mod installation;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -751,7 +753,10 @@ pub(crate) fn installed_app() -> Result<bool> {
 
 #[cfg(all(target_os = "macos", feature = "desktop"))]
 pub(crate) fn installed_desktop(args: impl Iterator<Item = OsString>) -> Result<()> {
-    let result = desktop(args);
+    let mut opts = parse("strandcase desktop", args);
+    opts.site.get_or_insert(None);
+    watch_signals()?;
+    let result = finder::run(opts);
     if let Err(error) = &result
         && error.is::<installation::MissingMysql>()
     {
