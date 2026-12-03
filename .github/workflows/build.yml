@@ -201,6 +201,15 @@ jobs:
           env PATH=/usr/sbin:/usr/bin:/bin /usr/bin/python3 scripts/ci/smoke_foundry_workspace.py /usr/bin/strandcase \
             --installed-site --review-evidence --title-client "$RUNNER_TEMP/read-foundry-title"
 
+      - name: Exercise the installed Ubuntu workspace with the upstream ontology agent
+        if: runner.os == 'Linux'
+        timeout-minutes: 12
+        run: |
+          python scripts/ci/fetch_ontology_agent.py "$RUNNER_TEMP/ontology-agent"
+          python scripts/check_telemetry.py "$RUNNER_TEMP/ontology-agent"
+          env PATH=/usr/sbin:/usr/bin:/bin /usr/bin/python3 scripts/ci/smoke_ontology_agent.py \
+            /usr/bin/strandcase "$RUNNER_TEMP/ontology-agent"
+
       - name: Open and close the installed Foundry workspace through Tauri
         if: runner.os == 'Linux'
         timeout-minutes: 6

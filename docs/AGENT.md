@@ -1,4 +1,20 @@
-# Local generation titles
+# Ontology and title agents
+
+## Use the full ontology agent on Ubuntu
+
+An Ubuntu 24.04 amd64 workspace can supervise an owner-supplied Helix Foundry ontology agent. Use the absolute path to a trusted Linux executable. Strandcase starts it on loopback port 50051, shares the workspace's document staging directory, checks its gRPC contract and stops it with the workspace. The installer leaves procurement of this executable to the owner. [Agent provenance and third-party licenses](LICENSING.md#ontology-agent)
+
+```sh
+strandcase desktop --ontology-agent /absolute/path/to/ontology-agent
+# To use a browser and MCP with the same workspace:
+strandcase workspace --site --ontology-agent /absolute/path/to/ontology-agent
+```
+
+In Foundry’s workspace AI settings, choose your model endpoint and use **Test and save**. Foundry probes the roles used for drafting, answering, extraction, verification and titles. A configured endpoint can receive the documents and prompts required for those operations. An Ollama endpoint on loopback keeps inference local. The separate Jev evidence check has its own provider setting. [Model settings](MODELS.md)
+
+HelixDB's 0.1.5 Linux amd64 executable reports contract `4.35.0` and build `0.1.0+edd11ed`. Its SHA-256 is `edcf0024b927064fe126db2ad744449c1e4cba08b2d3b6d0a71f71f32b4af3b7`. The agent runs as your OS user. Its loopback gRPC interface trusts local callers. Other programs running under that account can access the workspace. [Upstream image pin](https://github.com/HelixDB/helix-foundry/commit/2ab348517c87b995899ed9bf4e28d970af9fd801)
+
+## Local generation titles
 
 The optional `strandcase-title-agent` command titles a Foundry ontology generation from its goal using an installed Ollama model. It serves `GetInfo`, `Title` and a title-role `Probe` from Foundry’s public `ontology_agent.v1.Agent` protocol. The new Go implementation is licensed under Apache-2.0. It uses the public contract at Foundry revision `17144c453f39d2ad3bace1f499543dda01791dfa`, version `4.35.0`. [Upstream protocol](https://github.com/HelixDB/helix-foundry/blob/17144c453f39d2ad3bace1f499543dda01791dfa/backend/pb/proto/ontology_agent/v1/agent.proto) · [Title request and result schemas](https://github.com/HelixDB/helix-foundry/tree/17144c453f39d2ad3bace1f499543dda01791dfa/backend/pb/proto/ontology_agent/v1/schema) · [Apache license](../LICENSE)
 

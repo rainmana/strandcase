@@ -3,6 +3,7 @@ mod decision;
 mod installation;
 #[cfg(feature = "desktop")]
 mod managed;
+mod ontology;
 mod site;
 mod state;
 mod storage;
@@ -65,6 +66,9 @@ struct Options {
     /// Loopback port for Foundry REST and MCP.
     #[arg(long, default_value = "8081")]
     mcp_port: NonZeroU16,
+    /// Supervise this full ontology agent on loopback. Its GetInfo must match Foundry's contract.
+    #[arg(long, value_name = "EXECUTABLE")]
+    ontology_agent: Option<PathBuf>,
     /// Loopback port of an independently running read title agent.
     #[arg(long, value_name = "PORT")]
     title_agent_port: Option<NonZeroU16>,
@@ -113,6 +117,7 @@ fn workspace_ports(
     mcp_port: u16,
     title_agent_port: Option<NonZeroU16>,
     local_title: bool,
+    full_agent: bool,
     backend: storage::Backend,
 ) -> Result<Vec<u16>> {
     let mut ports = vec![
@@ -121,6 +126,9 @@ fn workspace_ports(
     ports.extend_from_slice(backend.ports());
     if site {
         ports.push(3000);
+    }
+    if full_agent {
+        ports.push(ontology::PORT);
     }
     if local_title {
         ports.push(LOCAL_TITLE_PORT);
@@ -146,9 +154,17 @@ fn check_ports(
     mcp_port: u16,
     title_agent_port: Option<NonZeroU16>,
     local_title: bool,
+    full_agent: bool,
     backend: storage::Backend,
 ) -> Result<UnixListener> {
-    let ports = workspace_ports(site, mcp_port, title_agent_port, local_title, backend)?;
+    let ports = workspace_ports(
+        site,
+        mcp_port,
+        title_agent_port,
+        local_title,
+        full_agent,
+        backend,
+    )?;
     let guard = UnixListener::bind_addr(&UnixAddr::from_abstract_name(
         b"strandcase-foundry-workspace",
     )?)
@@ -362,6 +378,11 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         .environment(&program, |key| env::var_os(key))?;
     let install = Installation::current()?;
     let foundry = install.bundled_program("foundry", opts.foundry.as_deref())?;
+    let ontology_agent = opts
+        .ontology_agent
+        .as_deref()
+        .map(|path| install.path_program("ontology-agent", Some(path)))
+        .transpose()?;
     let local_title = opts
         .ollama_model
         .as_ref()
@@ -396,6 +417,7 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         mcp_port,
         opts.title_agent_port,
         local_title.is_some(),
+        ontology_agent.is_some(),
         state.backend,
     )?;
     let client = Client::builder()
@@ -407,6 +429,9 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         state: &state,
         running: Vec::new(),
     };
+    if let Some(program) = &ontology_agent {
+        ontology::start(program, &mut services)?;
+    }
     if let Some((program, model)) = &local_title {
         let ready_file = state.runtime.join("ollama-title.ready");
         let mut cmd = command(program, &state);
@@ -655,8 +680,8 @@ mod option_tests {
                 "required by local Ollama",
             ),
         ] {
-            let err =
-                workspace_ports(false, mcp, title, true, storage::Backend::Versity).unwrap_err();
+            let err = workspace_ports(false, mcp, title, true, false, storage::Backend::Versity)
+                .unwrap_err();
             assert!(err.to_string().contains(error), "{err}");
         }
     }
