@@ -552,6 +552,7 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         .env("HELIX_LOCAL__LISTEN__GRPC", "127.0.0.1:15061")
         .env("HELIX_LOCAL__LISTEN__HEALTH", "127.0.0.1:18083")
         .env("HELIX_LOCAL__HELIX_URL", "http://127.0.0.1:16969")
+        .env("HELIX_BACKEND__FOUNDRY_READ__ADDRESS", "127.0.0.1:50068")
         .env("HELIX_FOUNDRY__GRAPH__AGENT__WORK_DIR", &work)
         .env("HELIX_FOUNDRY__ONTOLOGY__AGENT__WORK_DIR", &work)
         .env("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "none")
