@@ -89,8 +89,34 @@ jobs:
       - name: Verify the patched Foundry framework keeps telemetry off
         run: pnpm --dir upstream/foundry exec vitest run tests/unit/framework-privacy.test.ts
 
+      - name: Identify the Apple Silicon build inputs
+        if: runner.os == 'macOS'
+        id: mac-source
+        run: echo "trees=$(git ls-tree HEAD desktop native upstream/helix-db | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled Apple Silicon dependencies
+        if: runner.os == 'macOS'
+        id: mac-rust
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            desktop/target/release/.fingerprint
+            desktop/target/release/build
+            desktop/target/release/deps
+          key: macos15-${{ runner.arch }}-rust-${{ steps.mac-source.outputs.trees }}-${{ hashFiles('desktop/dist/**') }}
+
       - name: Compile the desktop and CLI executable
         run: cargo build --locked --release --manifest-path desktop/Cargo.toml
+
+      - name: Save compiled Apple Silicon dependencies
+        if: runner.os == 'macOS' && steps.mac-rust.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            desktop/target/release/.fingerprint
+            desktop/target/release/build
+            desktop/target/release/deps
+          key: ${{ steps.mac-rust.outputs.cache-primary-key }}
 
       - name: Test the local review proxy and evidence card
         if: runner.os == 'Linux'
