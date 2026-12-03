@@ -82,6 +82,10 @@ def model_reply(body):
     messages = body["messages"]
     system, user = messages[0]["content"], messages[-1]["content"]
     tools = {t["function"]["name"] for t in body.get("tools", [])}
+    if (tools == {"record_word"} and system == "You check that tool calls work. Answer only by calling the tool."
+            and user == 'Call record_word with the word "ready".'
+            and body.get("stream") is True and body.get("options", {}).get("num_predict") == 8192):
+        return "assistant.check_tools", ("record_word", {"word": "ready"})
     if system.startswith("This is a test of tool calling."):
         for message in messages:
             if message["role"] == "tool" and message.get("tool_name") in {"get_draft", "describe_type"}:
@@ -137,7 +141,7 @@ class OntologyModelFixture:
         """Require the actual agent's role probes, draft preview and subsequent load."""
         expected = {
             "probe.draft", "probe.ask", "probe.followup.get_draft", "probe.followup.describe_type",
-            "probe.extract", "probe.verify", "title", "draft.list_sources", "draft.read_text",
+            "probe.extract", "probe.verify", "assistant.check_tools", "title", "draft.list_sources", "draft.read_text",
             "draft.put_items", "draft.preview_extraction", "draft.check_draft", "draft.finish",
         }
         missing = expected.difference(self.calls)
@@ -163,13 +167,22 @@ class OntologyModelFixture:
                         raise ValueError("unexpected fixture request size")
                     body = json.loads(self.rfile.read(size) or b"{}")
                     reply = fixture.reply(self.path, body)
+                    if self.path == "/api/chat" and body.get("stream") is True:
+                        # Ollama writes NDJSON. The Assistant consumes tool_calls and then a final
+                        # usage chunk; the ontology agent's own role probes are non-streaming.
+                        chunk = {"model": fixture.model, "message": reply.pop("message"), "done": False}
+                        raw = (json.dumps(chunk) + "\n" + json.dumps(reply) + "\n").encode()
+                        content_type = "application/x-ndjson"
+                    else:
+                        raw = json.dumps(reply).encode()
+                        content_type = "application/json"
                     self.send_response(200)
-                except (ValueError, KeyError, TypeError) as err:
+                except (ValueError, KeyError, TypeError, IndexError):
                     fixture.calls.append("unexpected")
                     self.send_response(400)
-                    reply = {"error": str(err)}
-                raw = json.dumps(reply).encode()
-                self.send_header("Content-Type", "application/json")
+                    raw = b'{"error":"unsupported ontology fixture request"}'
+                    content_type = "application/json"
+                self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
