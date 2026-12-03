@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors for model-free storage of local plain text.
 package model
 
 import (
@@ -537,6 +538,9 @@ type FoundryDocumentFanOut struct {
 	RequestedByUserID *string
 	Budget            FoundryGraphBudget
 	CanWrite          func(projectID string) bool
+	// RequireNoReaders allows completion only if no current or live load reads
+	// the document's set. The upload transaction checks this under its ontology locks.
+	RequireNoReaders bool
 	// SystemOnly means the documents are work no person asked for (a sync
 	// of a stream whose kind has a FoundrySetAllowance), so their extraction
 	// is spent from that allowance: they never join a load a person's job

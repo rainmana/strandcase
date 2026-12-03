@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to model storage-only local text uploads.
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type {
@@ -45,6 +46,7 @@ import {
 import {
   config,
   isReply,
+  LOCAL_TOKEN,
   membership,
   onReset,
   type Membership,
@@ -56,7 +58,7 @@ import {
   documentArrived,
   type Arrival,
 } from "./loads";
-import { aiRefusal } from "./ai";
+import { aiRefusal, aiSource } from "./ai";
 import { advanceSyncs, connectionKind, connectionName } from "./data";
 import type { MockSourceDocument, MockStream } from "./data-sources";
 import { isScope, ontologyOf, workspaceOntologies } from "./ontologies";
@@ -1335,18 +1337,32 @@ export const documentRoutes: MockRoute[] = [
       const d = find(req, true);
       if (!isDocument(d)) return d;
       if (d.status === "deleted") return deleted();
-      // Every completed upload may be read by a model: none without one.
-      const unset = aiRefusal(d.workspaceId);
-      if (unset) return unset;
       // Completing twice is no error, and reads nothing again.
       if (d.status === "uploaded")
         return ok({ document: toDocument(d) } satisfies DocumentReadsResponse);
+      const unset = aiRefusal(d.workspaceId);
+      if (
+        unset &&
+        (!LOCAL_TOKEN ||
+          aiSource(d.workspaceId) !== "none" ||
+          d.mediaType !== "text/plain")
+      )
+        return unset;
       const bytes = contents.get(d.id);
       if (!bytes || sha256(bytes) !== d.sha256)
         return fail(
           "FAILED_PRECONDITION",
           "upload the document's bytes to its URL first",
         );
+      // With writing disabled, documentArrived checks the running/current
+      // loads' scopes and returns SKIPPED for a reader without adding work.
+      if (
+        unset &&
+        workspaceOntologies(d.workspaceId).some((o) =>
+          documentArrived(o.id, d.id, d.setId, false),
+        )
+      )
+        return unset;
       // A table file's or a PDF's read is queued with it: the worker reads
       // it within `documentReadMs`.
       const kind = FORMATS[d.mediaType].kind;

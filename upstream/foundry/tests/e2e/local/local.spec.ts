@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors to remove product analytics and check the runtime MCP port.
+// Modified by Strandcase contributors to remove analytics and test the runtime MCP port and storage-only uploads.
 import {
   expect,
   test as base,
@@ -979,7 +979,7 @@ test("runs AI on Amazon Bedrock without a plan, from no provider", async ({
   );
 });
 
-test("gates drafts and uploads until an AI provider is chosen", async ({
+test("stores local text and gates drafts and other formats until an AI provider is chosen", async ({
   page,
 }) => {
   await configure({ aiDefault: false, aiProbeMs: 600 });
@@ -995,16 +995,24 @@ test("gates drafts and uploads until an AI provider is chosen", async ({
     page.getByRole("button", { name: "Generate", exact: true }),
   ).toBeDisabled();
 
-  // Uploads are refused too: any document may be read by a model.
+  // An unread set can store a text file before an owner configures AI.
   await page.goto("/data");
   const chooser = page.waitForEvent("filechooser");
   await explorer(page)
     .getByRole("button", { name: "Upload documents" })
     .click();
-  await (await chooser).setFiles([file("notes.md", "# Notes")]);
+  await (
+    await chooser
+  ).setFiles([
+    file("evidence.TXT", "Local field note"),
+    file("notes.md", "# Notes"),
+  ]);
+  await expect(uploadCard(page, "evidence.TXT")).toContainText("Uploaded");
+  await expect(uploadCard(page, "notes.md")).toHaveCount(0);
   await expect(
     page.getByRole("note").filter({
-      hasText: "Uploading documents needs an AI provider",
+      hasText:
+        "Uploading files other than plain text (.txt) needs an AI provider",
     }),
   ).toBeVisible();
 
@@ -1124,6 +1132,27 @@ test("asks again once a provider is chosen after a refusal, and the gate goes", 
     page.getByRole("article", { name: "Question: And what do they pay?" }),
   ).toBeVisible();
   await expect(gate).toHaveCount(0);
+});
+
+test("a local text upload into a loaded set still needs an AI provider", async ({
+  page,
+}) => {
+  await configure({ loadStepMs: 200 });
+  await uploadAndLoadContract(page);
+  await configure({ aiDefault: false });
+  await page.goto("/data");
+  await explorer(page)
+    .getByLabel("Choose documents")
+    .setInputFiles(
+      file("active-reader.txt", "Text with a current ontology reader"),
+    );
+  const card = uploadCard(page, "active-reader.txt");
+  await expect(card.getByRole("alert")).toContainText(
+    "No AI provider is set up.",
+  );
+  await expect(
+    card.getByRole("link", { name: "Settings › AI models" }),
+  ).toHaveAttribute("href", "/settings/ai");
 });
 
 test("says so when the API refuses the site's token", async ({ page }) => {

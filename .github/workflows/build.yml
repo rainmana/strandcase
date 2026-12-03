@@ -26,7 +26,7 @@ jobs:
             package_path: desktop/target/release/bundle/deb/*.deb
           - os: macos-15
             bundle: app
-            package_path: desktop/target/release/bundle/Strandcase.app.tar.gz
+            package_path: desktop/target/release/bundle/dmg/*.dmg
           - os: windows-2025
             bundle: nsis
             package_path: desktop/target/release/bundle/nsis/*-setup.exe
@@ -54,7 +54,7 @@ jobs:
           rustup toolchain install "$channel" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
           if [[ "$RUNNER_OS" == macOS ]]; then
-            echo "MACOSX_DEPLOYMENT_TARGET=13.0" >> "$GITHUB_ENV"
+            echo "MACOSX_DEPLOYMENT_TARGET=13.5" >> "$GITHUB_ENV"
           fi
 
       - name: Install Linux desktop development packages
@@ -89,15 +89,55 @@ jobs:
       - name: Verify the patched Foundry framework keeps telemetry off
         run: pnpm --dir upstream/foundry exec vitest run tests/unit/framework-privacy.test.ts
 
+      - name: Identify the Apple Silicon build inputs
+        if: runner.os == 'macOS'
+        id: mac-source
+        run: echo "trees=$(git ls-tree HEAD desktop native upstream/helix-db | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore compiled Apple Silicon dependencies
+        if: runner.os == 'macOS'
+        id: mac-rust
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            desktop/target/release/.fingerprint
+            desktop/target/release/build
+            desktop/target/release/deps
+          key: macos15-${{ runner.arch }}-rust-${{ steps.mac-source.outputs.trees }}-${{ hashFiles('desktop/dist/**') }}
+          restore-keys: macos15-${{ runner.arch }}-rust-
+
+      - name: Rebuild local crates when reusing dependencies from another revision
+        if: runner.os == 'macOS' && steps.mac-rust.outputs.cache-matched-key != '' && steps.mac-rust.outputs.cache-hit != 'true'
+        shell: python
+        run: |
+          import json
+          import subprocess
+          manifest = ["--locked", "--manifest-path", "desktop/Cargo.toml"]
+          metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1",
+                                                        "--filter-platform", "aarch64-apple-darwin", *manifest]))
+          packages = [p["id"] for p in metadata["packages"] if p["source"] is None]
+          subprocess.run(["cargo", "clean", "--release", *manifest,
+                          *(arg for package in packages for arg in ("--package", package))], check=True)
+
       - name: Compile the desktop and CLI executable
         run: cargo build --locked --release --manifest-path desktop/Cargo.toml
+
+      - name: Save compiled Apple Silicon dependencies
+        if: runner.os == 'macOS' && steps.mac-rust.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            desktop/target/release/.fingerprint
+            desktop/target/release/build
+            desktop/target/release/deps
+          key: ${{ steps.mac-rust.outputs.cache-primary-key }}
 
       - name: Test the local review proxy and evidence card
         if: runner.os == 'Linux'
         run: pnpm --dir upstream/foundry exec vitest run tests/unit/local.test.ts tests/unit/papi-handler.test.ts tests/unit/papi-allowlist.test.ts tests/unit/review-evidence.test.ts
 
       - name: Test model adapters, workspace state and process supervision
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: |
           cargo test --locked --release --manifest-path desktop/Cargo.toml --bin strandcase
 
@@ -124,11 +164,11 @@ jobs:
             --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt","target/covered-sources/":"licenses/covered-sources/"}}}'
 
       - name: Free compiled Rust intermediates before building the workspace
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         run: rm -rf desktop/target/release/{deps,build,incremental}
 
       - name: Set up Foundry's pinned Go toolchain
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         uses: actions/setup-go@v6
         with:
           go-version-file: upstream/foundry/backend/go.mod
@@ -159,6 +199,30 @@ jobs:
           sudo apt-get install --no-install-recommends -y ./desktop/target/release/bundle/deb/*.deb
           dpkg-query -W strandcase mysql-server-core-8.0 mysql-client-core-8.0
 
+      - name: Build the Apple Silicon workspace app and disk image
+        if: runner.os == 'macOS'
+        run: |
+          app=desktop/target/release/bundle/macos/Strandcase.app
+          python scripts/packaging/prepare_macos_runtime.py --app "$app" \
+            --work-dir "$RUNNER_TEMP/strandcase-build" --cache-dir "$RUNNER_TEMP/strandcase-inputs"
+          python scripts/packaging/build_macos_dmg.py "$app" desktop/target/release/bundle/dmg
+          shasum -a 256 desktop/target/release/bundle/dmg/*.dmg
+
+      - name: Read the upstream PDF fixture on Apple Silicon
+        if: runner.os == 'macOS'
+        working-directory: upstream/foundry/backend
+        env:
+          CGO_ENABLED: '0'
+        run: go test -mod=readonly -run '^TestPDFText$' ./document/read
+
+      - name: Install the Mac workspace's private database prerequisite
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_ANALYTICS: '1'
+        run: |
+          brew install mysql@8.4
+          "$(brew --prefix mysql@8.4)/bin/mysqld" --version
+
       - name: Extract or install the package and verify its notices
         run: python scripts/ci/unpack_package.py desktop/target/release/bundle "$GITHUB_ENV"
 
@@ -169,11 +233,17 @@ jobs:
         if: runner.os == 'Linux'
         run: python scripts/check_telemetry.py /usr/lib/strandcase/workspace
 
+      - name: Scan the installed macOS runtime for upstream tracker signatures
+        if: runner.os == 'macOS'
+        run: |
+          contents="$(dirname "$(dirname "$STRANDCASE_BINARY")")"
+          python scripts/check_telemetry.py "$contents/Helpers" "$contents/Resources/workspace/site"
+
       - name: Check the packaged command line entry point
         run: '"$STRANDCASE_BINARY" --help'
 
-      - name: Check the packaged Linux workspace entry point
-        if: runner.os == 'Linux'
+      - name: Check the packaged workspace entry point
+        if: runner.os != 'Windows'
         run: '"$STRANDCASE_BINARY" workspace --help'
 
       - name: Verify packaged graph persistence across restarts
@@ -229,19 +299,21 @@ jobs:
             --mysqld "$stage/mysql/usr/sbin/mysqld" --mysql "$stage/mysql/usr/bin/mysql" \
             --mysql-basedir "$stage/mysql/usr" --mysql-messages "$stage/mysql/usr/share/mysql"
 
-      - name: Check the packaged macOS window
+      - name: Persist a completed upload through the installed Mac workspace
         if: runner.os == 'macOS'
+        id: mac-workspace
+        timeout-minutes: 10
+        run: python -u scripts/ci/smoke_macos_workspace.py "$STRANDCASE_BINARY"
+
+      - name: Check the installed macOS Foundry window
+        if: "!cancelled() && runner.os == 'macOS' && steps.mac-workspace.outcome != 'skipped'"
+        timeout-minutes: 7
         run: xcrun swift scripts/ci/smoke_macos_window.swift "$STRANDCASE_BINARY"
 
       - name: Check the installed Windows window
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/ci/smoke_windows_window.ps1 -Binary $env:STRANDCASE_BINARY
-
-      - name: Archive macOS app with its executable modes and symlinks
-        if: github.event_name == 'workflow_dispatch' && inputs.retain_installers && runner.os == 'macOS'
-        working-directory: desktop/target/release/bundle
-        run: tar -czf Strandcase.app.tar.gz -C macos Strandcase.app
 
       - name: Retain the tested native package
         if: github.event_name == 'workflow_dispatch' && inputs.retain_installers

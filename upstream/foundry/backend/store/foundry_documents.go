@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors for model-free storage of local plain text.
 package store
 
 import (
@@ -10,6 +11,10 @@ import (
 	"strings"
 	"time"
 )
+
+// ErrFoundryDocumentReader means a storage-only upload would join a load;
+// the transaction leaves the upload pending for a retry with a provider.
+var ErrFoundryDocumentReader = errors.New("store: a load reads the document's set")
 
 const foundryDocumentColumns = `d.id, d.workspace_id, d.set_id, d.name, d.media_type, d.size_bytes, d.sha256, d.client_token,
        d.external_id, d.source_version, d.source_at, d.source_url, d.status, d.s3_key,
@@ -445,6 +450,9 @@ WHERE d.id IN (`+idPlaceholders(len(ids))+`) AND d.set_id=? AND d.status='upload
 		}
 		if !readsSet {
 			continue
+		}
+		if fan.RequireNoReaders {
+			return nil, ErrFoundryDocumentReader
 		}
 		read := model.FoundryDocumentRead{OntologyID: o.ID}
 		if !fan.CanWrite(o.ProjectID) {

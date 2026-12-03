@@ -7,8 +7,34 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "macos")]
+const HOMEBREW_MYSQL: &str = "/opt/homebrew/opt/mysql@8.4";
+
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub(super) struct MissingMysql;
+
+#[cfg(target_os = "macos")]
+impl std::fmt::Display for MissingMysql {
+    fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fmt.write_str(
+            "MySQL 8.4 is required. Run brew install mysql@8.4, or specify --mysqld and --mysql.",
+        )
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl std::error::Error for MissingMysql {}
+
+#[cfg(target_os = "macos")]
+pub(super) fn homebrew_basedir(mysqld: &Path) -> Option<PathBuf> {
+    let keg = Path::new(HOMEBREW_MYSQL).canonicalize().ok()?;
+    (keg.join("bin/mysqld").canonicalize().ok()? == mysqld).then_some(keg)
+}
+
 pub(super) struct Installation {
-    workspace: PathBuf,
+    helpers: PathBuf,
+    resources: PathBuf,
     search: Vec<PathBuf>,
 }
 
@@ -25,14 +51,25 @@ impl Installation {
             .parent()
             .and_then(Path::parent)
             .ok_or("cannot locate the Strandcase installation prefix")?;
+        let resources = prefix.join("lib/strandcase/workspace");
+        let helpers = resources.clone();
+        #[cfg(target_os = "macos")]
+        let (helpers, resources) = if executable.parent() == Some(prefix.join("MacOS").as_path())
+            && prefix.file_name() == Some(OsStr::new("Contents"))
+        {
+            (prefix.join("Helpers"), prefix.join("Resources/workspace"))
+        } else {
+            (helpers, resources)
+        };
         Ok(Self {
-            workspace: prefix.join("lib/strandcase/workspace"),
+            helpers,
+            resources,
             search: env::split_paths(search).collect(),
         })
     }
 
     pub(super) fn bundled_program(&self, name: &str, explicit: Option<&Path>) -> Result<PathBuf> {
-        self.program(name, explicit, Some(self.workspace.join(name)))
+        self.program(name, explicit, Some(self.helpers.join(name)))
     }
 
     pub(super) fn path_program(&self, name: &str, explicit: Option<&Path>) -> Result<PathBuf> {
@@ -40,9 +77,36 @@ impl Installation {
     }
 
     pub(super) fn has_package(&self) -> bool {
-        self.workspace.join("foundry").is_file()
+        self.helpers.join("foundry").is_file()
     }
 
+    #[cfg(all(target_os = "macos", feature = "desktop"))]
+    pub(super) fn is_foundry_app(&self) -> bool {
+        self.helpers.file_name() == Some(OsStr::new("Helpers")) && self.has_package()
+    }
+
+    pub(super) fn mysql(&self, name: &str, explicit: Option<&Path>) -> Result<PathBuf> {
+        #[cfg(target_os = "macos")]
+        {
+            if explicit.is_some() {
+                return self.path_program(name, explicit);
+            }
+            let installed = Path::new(HOMEBREW_MYSQL).join("bin").join(name);
+            self.path_program(name, Some(&installed))
+                .map_err(|_| MissingMysql.into())
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let default = if name == "mysqld" {
+                "/usr/sbin/mysqld"
+            } else {
+                "/usr/bin/mysql"
+            };
+            self.system_program(default, explicit)
+        }
+    }
+
+    #[cfg(any(target_os = "linux", test))]
     pub(super) fn system_program(
         &self,
         system_path: &str,
@@ -84,7 +148,7 @@ impl Installation {
     }
 
     pub(super) fn site(&self, explicit: Option<&Path>) -> Result<PathBuf> {
-        let bundled = self.workspace.join("site/server.js");
+        let bundled = self.resources.join("site/server.js");
         let entry = explicit.unwrap_or(&bundled);
         if !entry.is_file() {
             return Err(format!("missing Foundry site at {}; install the full workspace package or pass --site PATH", entry.display()).into());
@@ -94,25 +158,42 @@ impl Installation {
 }
 
 pub(super) fn default_data_dir() -> Result<PathBuf> {
-    let root = env::var_os("XDG_DATA_HOME")
+    if let Some(root) = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| {
-            env::home_dir()
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".local/share"))
-        })
+    {
+        return Ok(root.join("strandcase/workspace"));
+    }
+    let home = env::home_dir()
+        .filter(|p| p.is_absolute())
         .ok_or("cannot locate your local data directory; pass --data-dir DIR")?;
-    Ok(root.join("strandcase/workspace"))
+    #[cfg(target_os = "macos")]
+    return Ok(home.join("Library/Application Support/Strandcase/workspace"));
+    #[cfg(target_os = "linux")]
+    return Ok(home.join(".local/share/strandcase/workspace"));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn relocated_app_separates_signed_helpers_and_site_resources() {
+        let contents = Path::new("/Volumes/Disk With Spaces/Strandcase.app/Contents");
+        let install =
+            Installation::from_executable(&contents.join("MacOS/strandcase"), OsStr::new(""))
+                .unwrap();
+        assert_eq!(install.helpers, contents.join("Helpers"));
+        assert_eq!(install.resources, contents.join("Resources/workspace"));
+    }
+
     #[test]
     fn unpacked_install_is_relocatable_and_explicit_paths_take_precedence() {
-        let root = env::temp_dir().join(format!("strandcase-install-paths-{}", std::process::id()));
+        let root = env::temp_dir()
+            .canonicalize()
+            .unwrap()
+            .join(format!("strandcase-install-paths-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {

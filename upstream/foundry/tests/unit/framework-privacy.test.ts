@@ -2,11 +2,25 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 const childProcess =
   require("node:child_process") as typeof import("node:child_process");
+
+it("keeps the managed macOS site out of Launch Services", () => {
+  const check = fileURLToPath(
+    new URL(
+      "../../../../scripts/ci/check_next_process_title.cjs",
+      import.meta.url,
+    ),
+  );
+  childProcess.execFileSync(process.execPath, [
+    check,
+    require.resolve("next/package.json"),
+  ]);
+});
 
 it.each([false, true])(
   "keeps immediate and detached Next.js telemetry inactive (debug=%s)",

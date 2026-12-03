@@ -1,6 +1,12 @@
-//! Supervise a single owner's native Foundry services on Linux.
+//! Supervise a single owner's native Foundry services.
 mod decision;
+#[cfg(all(target_os = "macos", feature = "desktop"))]
+mod finder;
 mod installation;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::watchdog;
 #[cfg(feature = "desktop")]
 mod managed;
 mod ontology;
@@ -19,8 +25,10 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::num::NonZeroU16;
+#[cfg(target_os = "linux")]
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(target_os = "linux")]
 use std::os::unix::net::{SocketAddr as UnixAddr, UnixListener};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -32,6 +40,10 @@ use std::time::{Duration, Instant};
 const CONFIG: &[u8] = include_bytes!("../../../upstream/foundry/backend/cmd/foundry/foundry.yaml");
 const LOCAL_TITLE_PORT: u16 = 50052;
 const OLLAMA_PORT: u16 = 11434;
+#[cfg(target_os = "macos")]
+type PortGuard = fs::File;
+#[cfg(target_os = "linux")]
+type PortGuard = UnixListener;
 const POLL: Duration = Duration::from_millis(150);
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -39,7 +51,7 @@ static STOP: AtomicBool = AtomicBool::new(false);
 #[derive(Parser)]
 #[command(bin_name = "strandcase workspace")]
 struct Options {
-    /// Private workspace directory (default: $XDG_DATA_HOME/strandcase/workspace or ~/.local/share/strandcase/workspace).
+    /// Private workspace directory (the Strandcase workspace under the user’s application data directory by default).
     #[arg(long, value_name = "DIR")]
     data_dir: Option<PathBuf>,
     /// Override the installed Foundry API executable.
@@ -156,7 +168,7 @@ fn check_ports(
     local_title: bool,
     full_agent: bool,
     backend: storage::Backend,
-) -> Result<UnixListener> {
+) -> Result<PortGuard> {
     let ports = workspace_ports(
         site,
         mcp_port,
@@ -165,6 +177,9 @@ fn check_ports(
         full_agent,
         backend,
     )?;
+    #[cfg(target_os = "macos")]
+    let guard = macos::port_guard()?;
+    #[cfg(target_os = "linux")]
     let guard = UnixListener::bind_addr(&UnixAddr::from_abstract_name(
         b"strandcase-foundry-workspace",
     )?)
@@ -206,6 +221,8 @@ impl Drop for Process {
 struct Services<'a> {
     state: &'a WorkspaceState,
     running: Vec<Process>,
+    #[cfg(target_os = "macos")]
+    group: macos::ProcessGroup,
 }
 
 impl Drop for Services<'_> {
@@ -230,18 +247,23 @@ impl Services<'_> {
         if !output.metadata()?.is_file() {
             return Err(format!("expected a regular service log at {}", log.display()).into());
         }
-        cmd.stdout(output.try_clone()?)
-            .stderr(output)
-            .process_group(0);
+        cmd.stdout(output.try_clone()?).stderr(output);
+        #[cfg(target_os = "macos")]
+        self.group.join(&mut cmd);
+        #[cfg(target_os = "linux")]
+        cmd.process_group(0);
+        #[cfg(target_os = "linux")]
         let supervisor = std::process::id() as libc::pid_t;
         // SAFETY: the post-fork closure uses only syscalls. The parent check closes
         // the race between fork and installing the Linux parent-death signal.
         unsafe {
             cmd.pre_exec(move || {
                 libc::umask(0o077);
+                #[cfg(target_os = "linux")]
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
                     return Err(io::Error::last_os_error());
                 }
+                #[cfg(target_os = "linux")]
                 if libc::getppid() != supervisor {
                     return Err(io::Error::from_raw_os_error(libc::ESRCH));
                 }
@@ -266,6 +288,8 @@ impl Services<'_> {
 
     fn check(&mut self) -> Result<()> {
         check_stop()?;
+        #[cfg(target_os = "macos")]
+        self.group.check()?;
         for proc in &mut self.running {
             if let Some(status) = proc.child.try_wait()? {
                 return Err(format!(
@@ -393,9 +417,11 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
             ))
         })
         .transpose()?;
-    let mysql = install.system_program("/usr/bin/mysql", opts.mysql.as_deref())?;
-    let mysqld = install.system_program("/usr/sbin/mysqld", opts.mysqld.as_deref())?;
+    let mysql = install.mysql("mysql", opts.mysql.as_deref())?;
+    let mysqld = install.mysql("mysqld", opts.mysqld.as_deref())?;
     let basedir = opts.mysql_basedir.map(fs::canonicalize).transpose()?;
+    #[cfg(target_os = "macos")]
+    let basedir = basedir.or_else(|| installation::homebrew_basedir(&mysqld));
     let messages = opts.mysql_messages.map(fs::canonicalize).transpose()?;
     let site = opts
         .site
@@ -428,6 +454,8 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
     let mut services = Services {
         state: &state,
         running: Vec::new(),
+        #[cfg(target_os = "macos")]
+        group: macos::ProcessGroup::start()?,
     };
     if let Some(program) = &ontology_agent {
         ontology::start(program, &mut services)?;
@@ -640,6 +668,19 @@ pub(crate) fn desktop(args: impl Iterator<Item = OsString>) -> Result<()> {
                     let _ = handle.run_on_main_thread(move || exit.exit(0));
                 }))
                 .map_err(|_| "workspace stopped while opening the Foundry window")?;
+            #[cfg(target_os = "macos")]
+            let code = app.run_return(|handle, event| {
+                if matches!(
+                    event,
+                    tauri::RunEvent::WindowEvent {
+                        event: tauri::WindowEvent::Destroyed,
+                        ..
+                    }
+                ) {
+                    handle.exit(0);
+                }
+            });
+            #[cfg(target_os = "linux")]
             let code = app.run_return(|_, _| {});
             if code != 0 {
                 return Err(format!("Foundry window exited with status {code}").into());
@@ -703,4 +744,26 @@ mod option_tests {
             Some(Some(PathBuf::from("/custom/server.js")))
         );
     }
+}
+
+#[cfg(all(target_os = "macos", feature = "desktop"))]
+pub(crate) fn installed_app() -> Result<bool> {
+    Ok(Installation::current()?.is_foundry_app())
+}
+
+#[cfg(all(target_os = "macos", feature = "desktop"))]
+pub(crate) fn installed_desktop(args: impl Iterator<Item = OsString>) -> Result<()> {
+    let mut opts = parse("strandcase desktop", args);
+    opts.site.get_or_insert(None);
+    watch_signals()?;
+    let result = finder::run(opts);
+    if let Err(error) = &result
+        && error.is::<installation::MissingMysql>()
+    {
+        use std::io::IsTerminal;
+        if !io::stderr().is_terminal() {
+            macos::show_missing_mysql();
+        }
+    }
+    result
 }

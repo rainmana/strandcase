@@ -7,7 +7,7 @@ use std::thread;
 
 type CloseWindow = Box<dyn FnOnce() + Send>;
 
-struct StopOnClose<'a>(&'a AtomicBool);
+pub(super) struct StopOnClose<'a>(pub(super) &'a AtomicBool);
 
 impl Drop for StopOnClose<'_> {
     fn drop(&mut self) {

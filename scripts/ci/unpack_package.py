@@ -31,10 +31,34 @@ def verify_workspace():
     subprocess.run(["/usr/bin/strandcase-title-agent", "--help"], check=True)
 
 
+def install_macos_image(bundle):
+    image = single(bundle / "dmg", "*.dmg")
+    applications = Path.home() / "Applications"
+    applications.mkdir(exist_ok=True)
+    # Use a normal Launch Services application location and keep the installed path
+    # distinct from both the build tree and any existing copy in this user account.
+    install = Path(tempfile.mkdtemp(prefix="Strandcase install ", dir=applications))
+    package = install / "Strandcase.app"
+    with tempfile.TemporaryDirectory(prefix="strandcase-volume-") as mount:
+        subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image], check=True)
+        try:
+            volume = Path(mount)
+            if (volume / "Applications").readlink() != Path("/Applications"):
+                raise RuntimeError("The installer is missing its Applications shortcut")
+            subprocess.run(["ditto", volume / package.name, package], check=True)
+        finally:
+            subprocess.run(["hdiutil", "detach", mount], check=True)
+    subprocess.run([sys.executable, "scripts/packaging/prepare_macos_runtime.py",
+                    "--verify", "--app", package], check=True)
+    contents = package / "Contents"
+    subprocess.run([contents / "Helpers/node", "scripts/ci/check_next_process_title.cjs",
+                    contents / "Resources/workspace/site/server.js"], check=True)
+    return package
+
+
 def unpack(bundle):
     if sys.platform == "darwin":
-        package = single(bundle / "macos", "*.app")
-        contents = package / "Contents"
+        contents = install_macos_image(bundle) / "Contents"
         with (contents / "Info.plist").open("rb") as stream:
             name = plistlib.load(stream)["CFBundleExecutable"]
         return contents / "MacOS" / name, contents / "Resources" / "licenses"

@@ -335,6 +335,10 @@ mod tests {
                     }
                     Err(e) => panic!("{}", e),
                 };
+                // Darwin inherits the listener's nonblocking mode on accepted sockets.
+                conn.set_nonblocking(false).unwrap();
+                conn.set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
                 let mut input = BufReader::new(&conn);
                 let mut request = String::new();
                 input.read_line(&mut request).unwrap();

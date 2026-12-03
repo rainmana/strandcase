@@ -1,9 +1,10 @@
-// Modified by Strandcase contributors to remove product analytics.
+// Modified by Strandcase contributors to remove analytics and allow local text storage without AI.
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { RotateCcw, X } from "lucide-react";
 import type { FoundryDocumentSet } from "../../../shared/wfe";
+import { LOCAL } from "../../../shared/deployment";
 
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
@@ -12,6 +13,7 @@ import { AiGate, SettingsLinked, useAiConfigured } from "../workspace/ai-gate";
 import { documentsChanged, uploadDocument } from "./documents-api";
 import {
   formatBytes,
+  formatOfName,
   kindText,
   readsText,
   uploadText,
@@ -22,9 +24,8 @@ import {
 // to storage with a progress bar, then completed. A file the workspace has
 // already says which set it is in; a finished upload says what the
 // ontologies that read its set do with it, or that they don't read its
-// format yet. Locally, completing an upload needs an AI provider (any
-// document may be read by a model): until an owner chooses one, `takes()`
-// refuses files before anything is sent, and `gate` says why.
+// format yet. Without a local AI provider only plain text may be stored.
+// Completion checks whether a current or running load would read the set.
 
 export type Upload = {
   key: string;
@@ -66,14 +67,18 @@ export function useUploads() {
   };
   return {
     uploads,
-    /** Whether files may be uploaded now; when not, `gate` says why. */
-    takes: () => {
-      setRefused(aiReady === false);
-      return aiReady !== false;
+    acceptedFiles: (files: File[]) => {
+      const accepted =
+        LOCAL && aiReady === false
+          ? files.filter(
+              (f) => formatOfName(f.name.trim())?.mediaType === "text/plain",
+            )
+          : files;
+      setRefused(accepted.length < files.length);
+      return accepted;
     },
-    // Why files chosen weren't sent: no AI provider is set up.
     gate: refused && aiReady === false && (
-      <AiGate action="Uploading documents" />
+      <AiGate action="Uploading files other than plain text (.txt)" />
     ),
     add: (files: File[], into: { id: string; name: string }) => {
       const added = files.map((file) => ({

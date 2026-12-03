@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors for model-free storage of local plain text.
 package api
 
 import (
@@ -157,8 +158,7 @@ func (s *Service) createFoundryDocument(ctx context.Context, ontologyID string, 
 // that job's end. An ontology whose database the caller may not write
 // (write_scope) is skipped. reads says what happened for each ontology.
 // Completing twice is no error, and reads nothing again. A local install
-// with no AI provider, which could read no document, refuses it
-// (FOUNDRY_AI_NOT_CONFIGURED).
+// without a provider can store verified plain text when no load reads its set.
 func (s *Service) CompleteFoundryDocumentUpload(ctx context.Context, req *foundryv1.CompleteFoundryDocumentUploadRequest) (*foundryv1.FoundryDocumentReadsResponse, error) {
 	return s.completeFoundryDocumentUpload(ctx, "", req)
 }
@@ -180,8 +180,9 @@ func (s *Service) completeFoundryDocumentUpload(ctx context.Context, ontologyID 
 	if s.deps.Documents == nil {
 		return nil, status.Error(codes.Unavailable, "documents are not available here")
 	}
-	if err := s.requireAI(ctx, doc.WorkspaceID); err != nil {
-		return nil, err
+	aiErr := s.requireAI(ctx, doc.WorkspaceID)
+	if aiErr != nil && (s.deps.AI == nil || !s.deps.AI.Local || doc.MediaType != foundrymodel.FoundryMediaPlainText || errorReason(aiErr) != "FOUNDRY_AI_NOT_CONFIGURED") {
+		return nil, aiErr
 	}
 	err = s.deps.Documents.Verify(ctx, doc.S3Key, document.Declared{Size: doc.SizeBytes, MediaType: doc.MediaType, SHA256: doc.SHA256})
 	switch {
@@ -193,7 +194,12 @@ func (s *Service) completeFoundryDocumentUpload(ctx context.Context, ontologyID 
 		log.From(ctx).Warn("verify document upload failed", "document", doc.ID, "err", err)
 		return nil, status.Error(codes.Unavailable, "the upload could not be checked; try again")
 	}
-	completed, reads, err := s.deps.DB.CompleteFoundryDocumentUpload(ctx, doc.WorkspaceID, doc.ID, s.foundryFanOut(ctx, doc.WorkspaceID))
+	fan := s.foundryFanOut(ctx, doc.WorkspaceID)
+	fan.RequireNoReaders = aiErr != nil
+	completed, reads, err := s.deps.DB.CompleteFoundryDocumentUpload(ctx, doc.WorkspaceID, doc.ID, fan)
+	if aiErr != nil && errors.Is(err, foundrystore.ErrFoundryDocumentReader) {
+		return nil, aiErr
+	}
 	if errors.Is(err, foundrystore.ErrNotFound) {
 		// Completed or deleted concurrently; report where it is now.
 		completed, err = s.deps.DB.GetFoundryDocument(ctx, doc.WorkspaceID, doc.ID)

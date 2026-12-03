@@ -15,7 +15,7 @@ from site_licenses import collect
 ROOT = Path(__file__).resolve().parents[2]
 FOUNDRY = ROOT / "upstream/foundry"
 INPUTS = Path(__file__).with_name("site_inputs.json")
-NODE = "node-v24.22.3-linux-x64"
+NODE_DISTRIBUTIONS = {"linux-amd64": "node-v24.22.3-linux-x64", "darwin-arm64": "node-v24.22.3-darwin-arm64"}
 FONT_SOURCE = "fonts-liberation_1.07.4.orig.tar.gz"
 PDFJS = "6.4.299"
 PDFJS_COMMIT = "d0991a0d53f3bb3a7307e3b83f279c1d117aafb3"
@@ -40,6 +40,11 @@ LIBERATION_FONTS = {
 # The Foundry UI uses ordinary image URLs; sharp and its libvips binaries are
 # traced by Next's optional general-purpose image optimization endpoint.
 OPTIMIZER_PACKAGES = ("@img+sharp-", "@img+colour@", "sharp@")
+# Mach-O and universal binaries can have arbitrary names in npm packages.
+NATIVE_HEADERS = {bytes.fromhex(magic) for magic in (
+    "7f454c46", "feedface", "cefaedfe", "feedfacf", "cffaedfe",
+    "cafebabe", "bebafeca", "cafebabf", "bfbafeca",
+)}
 # These connector marks have identifiable redistributable source terms in
 # public/connectors/README.md. The other slots receive original neutral initials.
 CONNECTOR_MARKS = {"postgresql", "planetscale", "stripe", "github", "linear",
@@ -54,8 +59,10 @@ def digest(file):
     return h.hexdigest()
 
 
-def inputs(cache, offline):
+def inputs(cache, offline, node):
     records = json.loads(INPUTS.read_text())
+    for other in set(NODE_DISTRIBUTIONS.values()) - {node}:
+        del records[other + ".tar.xz"]
     cache.mkdir(parents=True, exist_ok=True)
     for name, record in records.items():
         dest = cache / name
@@ -77,11 +84,11 @@ def inputs(cache, offline):
     return records
 
 
-def stage_node(cache, runtime, docs):
+def stage_node(cache, runtime, docs, node):
     files = {"bin/node": runtime / "node", "LICENSE": docs / "Node-LICENSE.txt"}
-    with tarfile.open(cache / (NODE + ".tar.xz"), mode="r|xz") as archive:
+    with tarfile.open(cache / (node + ".tar.xz"), mode="r|xz") as archive:
         for entry in archive:
-            prefix = NODE + "/"
+            prefix = node + "/"
             rel = entry.name.removeprefix(prefix)
             if entry.name.startswith(prefix) and rel in files and entry.isfile():
                 dest = files.pop(rel)
@@ -117,8 +124,11 @@ def stage_site(dist, site):
             target = f.resolve(strict=True)
             if not target.is_relative_to(site):
                 raise ValueError(f"Site symlink escapes the payload: {f}")
-        elif f.is_file() and (f.name.endswith(".node") or ".so" in f.suffixes or f.suffix == ".dylib"):
-            raise ValueError(f"Unexpected native site dependency: {f}")
+        elif f.is_file():
+            with f.open("rb") as payload:
+                native_header = payload.read(4) in NATIVE_HEADERS
+            if native_header or ".so" in f.suffixes or f.suffix in {".node", ".dylib", ".bundle"}:
+                raise ValueError(f"Unexpected native site dependency: {f}")
 
 
 def verify_pdfjs_decoders(wasm):
@@ -141,7 +151,7 @@ def verify_pdfjs_decoders(wasm):
     return {"package": f"pdfjs-dist@{PDFJS}", "git_commit": PDFJS_COMMIT, "files": records}
 
 
-def public_assets(site, docs, cache, records):
+def public_assets(site, docs, cache, records, node):
     pdf = site / "public/pdfjs" / PDFJS
     fonts = pdf / "standard_fonts"
     if {p.name: digest(p) for p in fonts.glob("*.ttf")} != LIBERATION_FONTS:
@@ -159,7 +169,7 @@ def public_assets(site, docs, cache, records):
         for f in sorted((pdf / name).glob("LICENSE*")):
             shutil.copy2(f, target / f.name)
     for f in records:
-        if f not in {FONT_SOURCE, NODE + ".tar.xz", "victory-vendor-LICENSE"}:
+        if f not in {FONT_SOURCE, node + ".tar.xz", "victory-vendor-LICENSE"}:
             shutil.copy2(cache / f, notices / f)
     shutil.copy2(FOUNDRY / "src/web/fonts/helix-mono/OFL.txt", notices / "HelixMono-OFL.txt")
     for group in ["connectors", "providers"]:
@@ -187,7 +197,8 @@ def public_assets(site, docs, cache, records):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dist-dir", type=Path, default=FOUNDRY / ".next")
-    parser.add_argument("--package-root", type=Path, help="Debian staging root")
+    parser.add_argument("--target", choices=NODE_DISTRIBUTIONS, default="linux-amd64")
+    parser.add_argument("--package-root", type=Path, help="Package staging root")
     parser.add_argument("--cache-dir", type=Path, required=True)
     parser.add_argument("--offline", action="store_true", help="Require every pinned input in the cache")
     parser.add_argument("--prepare-only", action="store_true", help="Fetch/verify inputs and exit")
@@ -195,7 +206,8 @@ def main():
     if not args.prepare_only and not args.package_root:
         parser.error("--package-root is required when staging")
     cache = args.cache_dir.resolve()
-    records = inputs(cache, args.offline)
+    node = NODE_DISTRIBUTIONS[args.target]
+    records = inputs(cache, args.offline, node)
     if args.prepare_only:
         return
     package = args.package_root.resolve()
@@ -213,13 +225,13 @@ def main():
         docs_tmp = staging / "notices"
         docs_tmp.mkdir()
         site = staging / "site"
-        stage_node(cache, staging, docs_tmp)
+        stage_node(cache, staging, docs_tmp, node)
         stage_site(dist, site)
-        replacements = public_assets(site, docs_tmp, cache, records)
+        replacements = public_assets(site, docs_tmp, cache, records, node)
         count = collect(FOUNDRY, dist, site, docs_tmp, cache)
         for name in ["LICENSE", "NOTICE"]:
             shutil.copy2(FOUNDRY / name, docs_tmp / ("Foundry-" + name))
-        shutil.copy2(INPUTS, docs_tmp / "inputs.json")
+        (docs_tmp / "inputs.json").write_text(json.dumps(records, indent=2) + "\n")
         shutil.copy2(Path(__file__).with_name("site_notices.txt"), docs_tmp / "README.txt")
         (docs_tmp / "connector-replacements.txt").write_text("\n".join(replacements) + "\n")
         # Include checksums for all shipped site files and the runtime, without
@@ -231,7 +243,7 @@ def main():
         os.rename(site, runtime / "site")
         os.rename(staging / "node", runtime / "node")
         os.rename(docs_tmp, docs)
-    print(f"Staged {NODE}, {count} npm package records and {len(records)} verified inputs")
+    print(f"Staged {node}, {count} npm package records and {len(records)} verified inputs")
 
 
 if __name__ == "__main__":
