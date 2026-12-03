@@ -2,7 +2,25 @@
 
 Strandcase is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). The goal is one local installation for people investigating relationships between sources, people, systems, and documents. HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
 
-**Engineering preview.** On Ubuntu 24.04 amd64, the workspace installer includes Strandcase, the original Foundry API and MCP service, the local Foundry site, Node, a filesystem-backed S3 gateway and an optional Ollama title helper. APT installs Ubuntu’s MySQL client and server-core packages alongside it. The Mac and Windows packages contain the native schema viewer and HelixDB. Ontology generation, ingestion and cited Ask still require the separate ontology agent and a configured model. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md) · [Experimental title agent](docs/AGENT.md)
+**Engineering preview.** The Ubuntu amd64 and Apple Silicon packages include HelixDB, Foundry’s API and owner MCP service, its local website and Node runtime, a filesystem-backed S3 gateway, and a local title helper. MySQL comes from APT on Ubuntu and Homebrew on Mac. Windows includes the schema viewer, database and model CLI. The full ontology agent used for extraction and cited Ask is available separately for Linux. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md)
+
+## Install on Apple Silicon
+
+Install the MySQL 8.4 prerequisite with Homebrew, then open the Strandcase disk image and drag **Strandcase** to **Applications**.
+
+```sh
+brew install mysql@8.4
+```
+
+Open **Strandcase** in Finder. It starts Foundry and a private MySQL instance. Quit the app to stop the workspace. The engineering-preview application uses an ad hoc signature. A public distribution will need Developer ID signing and Apple notarization.
+
+To use the browser and MCP instead of opening the desktop window, run the following command.
+
+```sh
+/Applications/Strandcase.app/Contents/MacOS/strandcase workspace --site
+```
+
+Open `http://localhost:3000` for Foundry. MCP clients connect to `http://localhost:8081/mcp` with the owner token. Your workspace lives in `~/Library/Application Support/Strandcase/workspace`. A plain-text file can be uploaded and reopened in a fresh document set before choosing a model. [Owner credentials and backup](docs/MCP.md#start-a-persistent-workspace-on-apple-silicon)
 
 ## Install the Ubuntu workspace
 
@@ -24,8 +42,8 @@ To review a held relationship against its source quotation, start `strandcase de
 
 | Command | What opens |
 | --- | --- |
-| `strandcase` | Tauri desktop schema viewer. Select **Open ontology** to read a local export. The initial view uses Foundry’s Acme billing fixture. |
-| `strandcase workspace --data-dir ./case-workspace` | Linux owner workspace. Starts the graph, SQL, object store and Foundry MCP. Add `--site` for the full site at `http://localhost:3000`. [Prerequisites and MCP access](docs/MCP.md#start-a-persistent-workspace-on-linux) |
+| `strandcase viewer` | Tauri desktop schema viewer. Select **Open ontology** to read a local export. The initial view uses Foundry’s Acme billing fixture. |
+| `strandcase workspace --data-dir ./case-workspace` | Ubuntu or Apple Silicon owner workspace. Starts the graph, SQL, object store and Foundry MCP. Add `--site` for the full site at `http://localhost:3000`. [Prerequisites and MCP access](docs/MCP.md#start-a-persistent-workspace-on-linux) |
 | `strandcase model decide\|chat\|info` | Classify evidence, send a text prompt or read the selected model’s advertised limits. [Usage and provider setup](docs/MODELS.md) |
 | `strandcase foundry --port 3000` | A Tauri window on the full Foundry site at `http://localhost:3000`. Start the local site and backend first. |
 | `strandcase web --port 8787` | The same viewer at `http://127.0.0.1:8787`. Files stay in the browser. Port `0` chooses a free port and prints the address. |
@@ -43,13 +61,13 @@ node desktop/build-ui.mjs
 cargo build --locked --release --manifest-path desktop/Cargo.toml
 ```
 
-The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. The schema viewer and graph engine embed everything they need beyond OS libraries. The Ubuntu workspace installer supplies the local site and Node. A source build can use separately installed services and a standalone site. All modes run without Docker or a cloud account. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web`, `serve` and, on Linux, `workspace`.
+The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. The schema viewer and graph engine embed everything they need beyond OS libraries. The Ubuntu and Apple Silicon workspace installers supply the local site and Node. A source build can use separately installed services and a standalone site. All modes run without Docker or a cloud account. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web`, `serve` and, on Linux and macOS, `workspace`.
 
 ### Native packages
 
-The build matrix assembles a Debian package on Linux, an app bundle on macOS and a per-user NSIS installer on Windows. The macOS bundle targets macOS 13 or later for the Safari 16 web assets. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. CI installs the full Debian package and its declared dependencies with APT, opens the macOS app bundle or installs the Windows package, then runs graph and web smoke tests against the packaged executable. Linux checks the rendered sample. macOS and Windows check for an app window when the runner has an interactive desktop.
+The build matrix assembles a Debian package on Linux, an Apple Silicon disk image on macOS and a per-user NSIS installer on Windows. The Mac app declares macOS 13.5 as its minimum for the bundled Node runtime. The workspace CI target is macOS 15 on Apple Silicon. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. CI installs the full Debian package and its declared dependencies with APT, mounts the Mac disk image and copies its app or installs the Windows package, then runs graph and web smoke tests against the packaged executable. Linux checks the rendered sample. macOS and Windows check for an app window when the runner has an interactive desktop.
 
-Pull requests and pushes to `main` retain the dependency reports. After approving distribution of a particular revision, a maintainer can run **Strandcase build** manually on that revision and select **Retain tested native packages after license approval**. That decision includes the component-level redistribution checks listed in [Licensing](docs/LICENSING.md). The run provides a Debian package, a compressed macOS app and a Windows installer as Actions artifacts. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
+Pull requests and pushes to `main` retain the dependency reports. After approving distribution of a particular revision, a maintainer can run **Strandcase build** manually on that revision and select **Retain tested native packages after license approval**. That decision includes the component-level redistribution checks listed in [Licensing](docs/LICENSING.md). The run provides a Debian package, an Apple Silicon disk image and a Windows installer as Actions artifacts. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
 
 To package a locally compiled release, generate the reports from the repository root, then run the same bundler used by CI. Replace `deb` with `app` or `nsis` on the matching OS.
 
@@ -60,6 +78,19 @@ npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
   --ci --no-binary-patching --bundles deb \
   --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt","target/covered-sources/":"licenses/covered-sources/"}}}'
 ```
+
+### Build the Apple Silicon disk image
+
+On an Apple Silicon Mac, build the release executable and base Tauri bundle as above using `--bundles app`. From the repository root, run the following with Python 3.11+, Go 1.26.3, Node 24, pnpm 10.17.0 and the Xcode command line tools.
+
+```sh
+app=desktop/target/release/bundle/macos/Strandcase.app
+python3 scripts/packaging/prepare_macos_runtime.py --app "$app" \
+  --work-dir desktop/target/workspace-build --cache-dir desktop/target/workspace-inputs
+python3 scripts/packaging/build_macos_dmg.py "$app" desktop/target/release/bundle/dmg
+```
+
+The app contains third-party notices and applicable source archives in `Contents/Resources/licenses`. The build checks the signatures and exact file hashes inside the assembled app. CI repeats those checks on the app installed from the disk image. [Build workflow](.github/workflows/build.yml)
 
 ### Build the full Ubuntu installer
 

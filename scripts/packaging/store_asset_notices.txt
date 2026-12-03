@@ -1,4 +1,4 @@
-Additional notices for the VersityGW v1.11.0 Linux executable
+Additional notices for the VersityGW v1.11.0 executable
 
 github.com/molecule-man/go-brrr v1.3.1 ports the Brotli reference
 implementation. Its 122784-byte internal/core/dictionary.bin matches Google's

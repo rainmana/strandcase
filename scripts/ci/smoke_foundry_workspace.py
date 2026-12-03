@@ -43,7 +43,26 @@ def require_ports_free(ports):
                 raise RuntimeError(f"Workspace port {port} is already in use") from error
 
 
+def darwin_processes(pid=None):
+    # BSD ps reports PPID plus the process's original start time. No process command
+    # lines or environments are requested: either can contain private workspace data.
+    selection = ["-p", str(pid)] if pid is not None else ["-A"]
+    result = subprocess.run(
+        ["/bin/ps", *selection, "-o", "pid=,ppid=,lstart="], capture_output=True,
+        text=True, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, timeout=10,
+    )
+    if result.returncode != 0 and not (pid is not None and result.returncode == 1):
+        raise RuntimeError("Could not inspect macOS processes")
+    table = {}
+    for line in result.stdout.splitlines():
+        proc, parent, started = line.split(maxsplit=2)
+        table[int(proc)] = (int(parent), started)
+    return table
+
+
 def process_identity(pid):
+    if sys.platform == "darwin":
+        return darwin_processes(pid).get(pid)
     # Linux /proc fields after "(comm)" start at field 3. PPID is 4, starttime is 22.
     try:
         fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
@@ -54,9 +73,12 @@ def process_identity(pid):
 
 def descendants(supervisor):
     by_parent = {}
-    for path in Path("/proc").glob("[0-9]*"):
-        pid = int(path.name)
-        identity = process_identity(pid)
+    if sys.platform == "darwin":
+        identities = darwin_processes().items()
+    else:
+        pids = (int(p.name) for p in Path("/proc").glob("[0-9]*"))
+        identities = ((pid, process_identity(pid)) for pid in pids)
+    for pid, identity in identities:
         if identity:
             by_parent.setdefault(identity[0], []).append((pid, identity))
     tracked = {}
@@ -138,7 +160,14 @@ def running(command, env, directory, stop_signal, mcp_port, *, with_site):
             try:
                 if proc.poll() is None:
                     proc.send_signal(stop_signal)
-                    require(proc.wait(timeout=90) == 0, "Supervisor returned a shutdown error")
+                    expected = -signal.SIGKILL if stop_signal == signal.SIGKILL else 0
+                    require(proc.wait(timeout=90) == expected, "Supervisor returned an unexpected exit status")
+                if stop_signal == signal.SIGKILL:
+                    # The macOS guardian observes EOF only after the supervisor has died.
+                    # Allow its documented grace period before asserting that every child exited.
+                    deadline = time.monotonic() + 145
+                    while time.monotonic() < deadline and any(still_exists(pid, saved) for pid, saved in tracked.items()):
+                        time.sleep(0.25)
                 require(not any(still_exists(pid, saved) for pid, saved in tracked.items()),
                         "A native service survived supervisor shutdown")
                 require_ports_free(ports)

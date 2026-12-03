@@ -31,10 +31,27 @@ def verify_workspace():
     subprocess.run(["/usr/bin/strandcase-title-agent", "--help"], check=True)
 
 
+def install_macos_image(bundle):
+    image = single(bundle / "dmg", "*.dmg")
+    install = Path(tempfile.mkdtemp(prefix="Strandcase install ", dir=os.environ.get("RUNNER_TEMP")))
+    package = install / "Strandcase.app"
+    with tempfile.TemporaryDirectory(prefix="strandcase-volume-") as mount:
+        subprocess.run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image], check=True)
+        try:
+            volume = Path(mount)
+            if (volume / "Applications").readlink() != Path("/Applications"):
+                raise RuntimeError("The installer is missing its Applications shortcut")
+            subprocess.run(["ditto", volume / package.name, package], check=True)
+        finally:
+            subprocess.run(["hdiutil", "detach", mount], check=True)
+    subprocess.run([sys.executable, "scripts/packaging/prepare_macos_runtime.py",
+                    "--verify", "--app", package], check=True)
+    return package
+
+
 def unpack(bundle):
     if sys.platform == "darwin":
-        package = single(bundle / "macos", "*.app")
-        contents = package / "Contents"
+        contents = install_macos_image(bundle) / "Contents"
         with (contents / "Info.plist").open("rb") as stream:
             name = plistlib.load(stream)["CFBundleExecutable"]
         return contents / "MacOS" / name, contents / "Resources" / "licenses"

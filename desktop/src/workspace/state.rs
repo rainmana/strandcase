@@ -1,4 +1,4 @@
-//! Linux workspace ownership, private credentials and crash-safe MySQL initialization.
+//! Native workspace ownership, private credentials and crash-safe MySQL initialization.
 
 use super::storage::Backend;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -78,6 +78,7 @@ fn publish_dir(staged: &Path, target: &Path) -> io::Result<()> {
     let staged = CString::new(staged.as_os_str().as_bytes())?;
     let target = CString::new(target.as_os_str().as_bytes())?;
     // SAFETY: both paths are valid C strings for the duration of the call.
+    #[cfg(target_os = "linux")]
     let status = unsafe {
         libc::syscall(
             libc::SYS_renameat2,
@@ -88,10 +89,37 @@ fn publish_dir(staged: &Path, target: &Path) -> io::Result<()> {
             libc::RENAME_NOREPLACE,
         )
     };
+    #[cfg(target_os = "macos")]
+    // SAFETY: Darwin's exclusive rename atomically refuses an existing destination.
+    let status = unsafe {
+        libc::renameatx_np(
+            libc::AT_FDCWD,
+            staged.as_ptr(),
+            libc::AT_FDCWD,
+            target.as_ptr(),
+            libc::RENAME_EXCL,
+        )
+    };
     if status != 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+fn sync_directory(path: &Path) -> io::Result<()> {
+    let dir = File::open(path)?;
+    #[cfg(target_os = "linux")]
+    return dir.sync_all();
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        // Rust's macOS sync_all requests F_FULLFSYNC, intended for file data.
+        // Darwin fsync on the parent commits the published directory entry.
+        if unsafe { libc::fsync(dir.as_raw_fd()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
 }
 
 fn make_dir(path: &Path) -> io::Result<()> {
@@ -208,9 +236,9 @@ fn create_secrets(root: &Path, secrets: &Path, uid: u32, backend: Backend) -> io
     }
     let key = STANDARD.encode(random_bytes::<32>()?);
     write_new(&staging.join("connector-key"), &key)?;
-    File::open(&staging)?.sync_all()?;
+    sync_directory(&staging)?;
     publish_dir(&staging, secrets)?;
-    File::open(root)?.sync_all()
+    sync_directory(root)
 }
 
 fn has_receipt(path: &Path, uid: u32) -> io::Result<bool> {
@@ -228,7 +256,7 @@ fn receipt(parent: &Path, name: &str, uid: u32) -> io::Result<()> {
     let path = parent.join(name);
     if !has_receipt(&path, uid)? {
         write_new(&path, "")?;
-        File::open(parent)?.sync_all()?;
+        sync_directory(parent)?;
     }
     Ok(())
 }
@@ -260,7 +288,7 @@ impl WorkspaceState {
         safe_parents(&parent, uid)?;
         let root = parent.join(name);
         match make_dir(&root) {
-            Ok(()) => File::open(&parent)?.sync_all()?,
+            Ok(()) => sync_directory(&parent)?,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -458,7 +486,7 @@ impl WorkspaceState {
         self.verify_mysql_files(staging)?;
         receipt(staging, &self.store_marker(), self.uid)?;
         publish_dir(staging, &self.mysql)?;
-        File::open(&self.root)?.sync_all()?;
+        sync_directory(&self.root)?;
         receipt(&self.root, MYSQL_PUBLISHED, self.uid)
     }
 

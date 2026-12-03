@@ -10,9 +10,8 @@ import shutil
 import subprocess
 import tempfile
 
+from workspace_runtime import DOCS, RUNTIME
 
-RUNTIME = Path("usr/lib/strandcase/workspace")
-DOCS = Path("usr/share/doc/strandcase")
 MYSQL = ("mysql-server-core-8.0", "mysql-client-core-8.0")
 
 

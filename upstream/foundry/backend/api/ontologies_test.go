@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to exercise local upload preconditions.
 package api
 
 import (
@@ -453,6 +454,9 @@ func (s *foundryStore) CompleteFoundryDocumentUpload(ctx context.Context, worksp
 	*foundrymodel.FoundryDocument, []foundrymodel.FoundryDocumentRead, error) {
 	for _, d := range s.documents {
 		if d.ID == id && d.WorkspaceID == workspaceID && d.Status == foundrymodel.FoundryDocumentPendingUpload {
+			if fan.RequireNoReaders && len(s.reads) != 0 {
+				return nil, nil, foundrystore.ErrFoundryDocumentReader
+			}
 			now := time.Now()
 			d.Status, d.UploadedAt = foundrymodel.FoundryDocumentUploaded, &now
 			s.fans = append(s.fans, fan)

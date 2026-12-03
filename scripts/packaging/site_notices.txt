@@ -1,11 +1,11 @@
 Strandcase local Foundry site and Node.js runtime
 ================================================
 
-This directory accompanies /usr/lib/strandcase/workspace/node and site/.
+This directory accompanies the bundled Node.js executable and Foundry site.
 Foundry and the Strandcase integration are licensed under Apache-2.0. See
 Foundry-LICENSE and Foundry-NOTICE. The site's source includes the fork's
-local MCP endpoint and telemetry changes. The Node executable is the unmodified
-official 24.22.3 Linux x64 distribution. Node-LICENSE.txt contains Node's terms
+local MCP endpoint and telemetry changes. The Node executable comes from the
+official 24.22.3 distribution selected for this platform. Node-LICENSE.txt contains Node's terms
 and notices for the third-party code compiled into Node, including OpenSSL,
 V8, ICU and libuv. inputs.json identifies source URLs and SHA-256 hashes.
 

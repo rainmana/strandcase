@@ -3,12 +3,12 @@ use std::{env, error::Error, net::Ipv4Addr, process::ExitCode};
 use axum::{Router, http::header, response::IntoResponse, routing::get};
 
 mod models;
-#[cfg(all(target_os = "linux", feature = "database"))]
+#[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "database"))]
 mod workspace;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-const HELP: &str = "Strandcase\n\n  strandcase                         Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase model decide|chat|info  Query a chosen model endpoint (see model --help)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)\n  strandcase workspace [--site]      Start a persistent Foundry API and MCP server (Linux, see workspace --help)\n  strandcase desktop                 Start the local workspace and open its Foundry window (Linux)";
+const HELP: &str = "Strandcase\n\n  strandcase                         Open the installed desktop app\n  strandcase viewer                  Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase model decide|chat|info  Query a chosen model endpoint (see model --help)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)\n  strandcase workspace [--site]      Start a persistent Foundry API and MCP server (Linux/macOS, see workspace --help)\n  strandcase desktop                 Start the local workspace and open its Foundry window (Linux/macOS)";
 
 fn asset(mime: &'static str, contents: &'static [u8]) -> impl IntoResponse {
     (
@@ -118,7 +118,22 @@ fn run() -> Result<()> {
         .map(|arg| arg.to_str().ok_or("invalid command"))
         .transpose()?;
     match command {
+        #[cfg(all(target_os = "macos", feature = "database"))]
+        Some("__workspace-watchdog") => workspace::watchdog(),
         None => {
+            #[cfg(all(target_os = "macos", feature = "desktop", feature = "database"))]
+            if workspace::installed_app()? {
+                return workspace::installed_desktop(args);
+            }
+            #[cfg(feature = "desktop")]
+            return desktop(None);
+            #[cfg(not(feature = "desktop"))]
+            return Err("this build has no desktop shell; use 'strandcase web'".into());
+        }
+        Some("viewer") => {
+            if args.next().is_some() {
+                return Err("usage: strandcase viewer".into());
+            }
             #[cfg(feature = "desktop")]
             return desktop(None);
             #[cfg(not(feature = "desktop"))]
@@ -131,16 +146,25 @@ fn run() -> Result<()> {
             return Err("this build was compiled without the database feature".into());
         }
         Some("desktop") => {
-            #[cfg(all(target_os = "linux", feature = "database", feature = "desktop"))]
+            #[cfg(all(
+                any(target_os = "linux", target_os = "macos"),
+                feature = "database",
+                feature = "desktop"
+            ))]
             return workspace::desktop(args);
-            #[cfg(not(all(target_os = "linux", feature = "database", feature = "desktop")))]
-            return Err("the managed Foundry desktop requires a Linux build with desktop and database features".into());
+            #[cfg(not(all(any(target_os = "linux", target_os = "macos"), feature = "database", feature = "desktop")))]
+            return Err("the managed Foundry desktop requires a Linux or macOS build with desktop and database features".into());
         }
         Some("workspace") => {
-            #[cfg(all(target_os = "linux", feature = "database"))]
+            #[cfg(all(any(target_os = "linux", target_os = "macos"), feature = "database"))]
             return workspace::run(args);
-            #[cfg(not(all(target_os = "linux", feature = "database")))]
-            return Err("workspace requires a Linux build with the database feature".into());
+            #[cfg(not(all(
+                any(target_os = "linux", target_os = "macos"),
+                feature = "database"
+            )))]
+            return Err(
+                "workspace requires a Linux or macOS build with the database feature".into(),
+            );
         }
         Some("foundry") => {
             #[cfg(feature = "desktop")]

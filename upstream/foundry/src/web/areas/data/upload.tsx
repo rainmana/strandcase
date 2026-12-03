@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to allow storage-only local text uploads.
 import { useRef, useState, type DragEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FoundryDocumentSet } from "../../../shared/wfe";
@@ -37,7 +38,7 @@ export function useDataUpload(onUpload?: (setId: string) => void) {
     name = useOntologyNames();
   const sets = useQuery(documentSetQueries.list(id)),
     setList = sets.data || [];
-  const { uploads, takes, gate, add, retry, dismiss } = useUploads();
+  const { uploads, acceptedFiles, gate, add, retry, dismiss } = useUploads();
   const input = useRef<HTMLInputElement>(null),
     choosing = useRef<string | undefined>(undefined);
   // The folder a drag of files would land in: a set's id, or "documents"
@@ -80,10 +81,12 @@ export function useDataUpload(onUpload?: (setId: string) => void) {
   };
   const upload = async (files: File[], setId?: string) => {
     // Refused files make no default set either.
-    if (!files.length || !manage || !takes()) return;
+    if (!files.length || !manage) return;
+    const accepted = acceptedFiles(files);
+    if (!accepted.length) return;
     const target = await into(setId);
     if (!target) return;
-    add(files, { id: target.id, name: target.name || "" });
+    add(accepted, { id: target.id, name: target.name || "" });
     onUpload?.(target.id);
   };
   const dropped = (e: DragEvent, setId?: string) => {
