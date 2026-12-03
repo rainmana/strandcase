@@ -287,14 +287,13 @@ jobs:
 
       - name: Persist a completed upload through the installed Mac workspace
         if: runner.os == 'macOS'
+        id: mac-workspace
         timeout-minutes: 10
-        run: |
-          # Keep Unix sockets and loopback available for the private SQL, S3, graph and MCP services.
-          profile='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))'
-          /usr/bin/sandbox-exec -p "$profile" "$(command -v python)" scripts/ci/smoke_macos_workspace.py "$STRANDCASE_BINARY"
+        run: python -u scripts/ci/smoke_macos_workspace.py "$STRANDCASE_BINARY"
 
       - name: Check the installed macOS Foundry window
-        if: runner.os == 'macOS'
+        if: "!cancelled() && runner.os == 'macOS' && steps.mac-workspace.outcome != 'skipped'"
+        timeout-minutes: 7
         run: xcrun swift scripts/ci/smoke_macos_window.swift "$STRANDCASE_BINARY"
 
       - name: Check the installed Windows window

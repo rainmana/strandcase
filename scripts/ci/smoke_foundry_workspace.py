@@ -28,6 +28,10 @@ PORTS = (16969, 16970, 18083, 15061, 18333, 19333, 18888, 18080,
 CONTENT = review_evidence.TEXT.encode()
 
 
+def phase(message):
+    print(message, flush=True)
+
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -48,14 +52,19 @@ def darwin_processes(pid=None):
     # lines or environments are requested: either can contain private workspace data.
     selection = ["-p", str(pid)] if pid is not None else ["-A"]
     result = subprocess.run(
-        ["/bin/ps", *selection, "-o", "pid=,ppid=,lstart="], capture_output=True,
+        ["/bin/ps", *selection, "-o", "pid=", "-o", "ppid=", "-o", "lstart="], capture_output=True,
         text=True, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, timeout=10,
     )
     if result.returncode != 0 and not (pid is not None and result.returncode == 1):
-        raise RuntimeError("Could not inspect macOS processes")
+        raise RuntimeError(f"Could not inspect macOS processes (ps exit {result.returncode})")
     table = {}
     for line in result.stdout.splitlines():
-        proc, parent, started = line.split(maxsplit=2)
+        if not line.strip():
+            continue
+        fields = line.split(maxsplit=2)
+        if len(fields) != 3 or not all(field.isdigit() for field in fields[:2]):
+            raise RuntimeError("macOS ps returned an incomplete process identity")
+        proc, parent, started = fields
         table[int(proc)] = (int(parent), started)
     return table
 
@@ -85,8 +94,9 @@ def descendants(supervisor):
     pending = [supervisor]
     while pending:
         for pid, identity in by_parent.get(pending.pop(), []):
-            tracked[pid] = identity
-            pending.append(pid)
+            if pid != supervisor and pid not in tracked:
+                tracked[pid] = identity
+                pending.append(pid)
     return tracked
 
 
@@ -95,40 +105,54 @@ def still_exists(pid, saved):
     return identity is not None and identity[1] == saved[1]
 
 
-def startup_error(code, stderr, directory):
-    # CI gets service names and known error categories without secret-bearing log lines.
-    stderr.seek(0)
-    output = stderr.read().lower()
+def remaining(tracked):
+    if sys.platform == "darwin":
+        current = darwin_processes()
+        return [pid for pid, (_, started) in tracked.items() if pid in current and current[pid][1] == started]
+    return [pid for pid, identity in tracked.items() if still_exists(pid, identity)]
+
+
+def diagnostic_tail(file):
+    fd = file.fileno()
+    return os.pread(fd, 64 * 1024, max(0, os.fstat(fd).st_size - 64 * 1024)).decode(errors="replace").lower()
+
+
+def startup_error(reason, stderr, directory):
+    # Report only known categories, never log lines, environment or signed URLs.
+    output = diagnostic_tail(stderr)
     logs = ("mysql-init", "mysql", "mysql-check", "graph", "storage", "foundry", "site", "ollama-title")
     named = [name for name in logs if (name + ".log") in output]
-    hints = []
+    categories = ("permission denied", "operation not permitted", "no space left on device",
+                  "address already in use", "access denied", "error while loading shared libraries",
+                  "workspace parent can be replaced by another user", "owned by this user with mode 0700",
+                  "owned by this user with mode 0600", "mysql 8.4 is required", "missing executable",
+                  "missing foundry site", "workspace service ports already in use")
+    hints = [phrase for phrase in categories if phrase in output]
     for name in named or logs:
         path = directory / "logs" / (name + ".log")
         if path.is_file():
-            content = path.read_text(errors="replace").lower()
-            for phrase in ("error while loading shared libraries", "permission denied",
-                           "no space left on device", "address already in use", "access denied"):
-                if phrase in content:
-                    hints.append(f"{name}: {phrase}")
+            with path.open("rb") as file:
+                content = diagnostic_tail(file)
+            hints.extend(f"{name}: {phrase}" for phrase in categories if phrase in content)
     detail = ", ".join(hints or named) or "check the native service binaries and workspace ports"
-    return RuntimeError(f"Workspace exited during startup (status {code}): {detail}")
+    return RuntimeError(f"Workspace startup failed ({reason}): {detail}")
 
 
 @contextlib.contextmanager
 def running(command, env, directory, stop_signal, mcp_port, *, with_site):
     ports = (*PORTS, mcp_port, 3000) if with_site else (*PORTS, mcp_port)
     require_ports_free(ports)
-    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as stderr, subprocess.Popen(
-        command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=stderr,
-        start_new_session=True,
-    ) as proc:
+    phase("Starting the workspace and waiting for backend readiness")
+    with tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as stderr:
+        proc = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=stderr, start_new_session=True)
         tracked = {}
         try:
             token_file = directory / "secrets/site-token"
             deadline = time.monotonic() + 180
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
-                    raise startup_error(proc.returncode, stderr, directory)
+                    raise startup_error(f"exit {proc.returncode}", stderr, directory)
                 try:
                     if token_file.exists() and request(18083, "/readyz")[0] == 200:
                         break
@@ -136,46 +160,57 @@ def running(command, env, directory, stop_signal, mcp_port, *, with_site):
                     pass
                 time.sleep(0.2)
             else:
-                raise RuntimeError("Workspace readiness timed out")
+                raise startup_error("readiness timed out", stderr, directory)
             require(stat.S_IMODE(directory.stat().st_mode) == 0o700, "Workspace must be owner-only")
             require(stat.S_IMODE(token_file.stat().st_mode) == 0o600, "Owner bearer must be private")
             token = token_file.read_text().strip()
             require(bool(token), "Owner bearer is empty")
             client = FoundryClient(f"http://127.0.0.1:{mcp_port}/mcp", token)
+            phase("Backend ready; checking owner MCP discovery and authorization")
             check(client)
             status, _ = request(mcp_port, "/mcp", headers={
                 "Accept": "text/event-stream", "Authorization": "Bearer invalid",
             })
             require(status == 401, "Owner endpoint accepted an invalid bearer")
             if with_site:
+                phase("Checking the packaged site, owner session and production assets")
                 verify_site()
+            phase("Recording supervised processes")
             tracked = descendants(proc.pid)
             require(len(tracked) >= (5 if with_site else 4), "Expected supervised services are missing")
             yield client, token, tracked
             require(proc.poll() is None, "Workspace exited before the shutdown signal")
         finally:
-            tracked.update(descendants(proc.pid))
-            # Signal only the supervisor, then check the actual PIDs across process groups.
-            # A PID's start time prevents confusing an unrelated process which reused its ID.
             try:
-                if proc.poll() is None:
-                    proc.send_signal(stop_signal)
+                # Inspection itself can fail. Still stop the supervisor before propagating the error.
+                status = None
+                try:
+                    tracked.update(descendants(proc.pid))
+                finally:
+                    if proc.poll() is None:
+                        phase(f"Stopping the supervisor with {stop_signal.name}")
+                        proc.send_signal(stop_signal)
+                        status = proc.wait(timeout=90)
+                if status is not None:
                     expected = -signal.SIGKILL if stop_signal == signal.SIGKILL else 0
-                    require(proc.wait(timeout=90) == expected, "Supervisor returned an unexpected exit status")
+                    require(status == expected, "Supervisor returned an unexpected exit status")
                 if stop_signal == signal.SIGKILL:
                     # The macOS guardian observes EOF only after the supervisor has died.
                     # Allow its documented grace period before asserting that every child exited.
                     deadline = time.monotonic() + 145
-                    while time.monotonic() < deadline and any(still_exists(pid, saved) for pid, saved in tracked.items()):
+                    phase("Waiting for the macOS guardian to release its services")
+                    while time.monotonic() < deadline and remaining(tracked):
                         time.sleep(0.25)
-                require(not any(still_exists(pid, saved) for pid, saved in tracked.items()),
+                require(not remaining(tracked),
                         "A native service survived supervisor shutdown")
                 require_ports_free(ports)
+                phase("All tracked processes and workspace listeners are gone")
             finally:
                 if proc.poll() is None:
                     proc.kill()
-                for pid, saved in tracked.items():
-                    if still_exists(pid, saved):
+                    proc.wait(timeout=10)
+                if tracked:
+                    for pid in remaining(tracked):
                         with contextlib.suppress(ProcessLookupError):
                             os.kill(pid, signal.SIGKILL)
 
@@ -202,15 +237,18 @@ def verify_site():
 
 
 def reject_second_writer(command, env):
-    with subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.PIPE, start_new_session=True) as other:
+    with tempfile.TemporaryFile("w+b") as stderr:
+        other = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=stderr, start_new_session=True)
         try:
-            _, stderr = other.communicate(timeout=15)
-            require(other.returncode != 0 and b"cannot lock workspace" in stderr.lower(),
+            code = other.wait(timeout=15)
+            stderr.seek(0)
+            require(code != 0 and b"cannot lock workspace" in stderr.read().lower(),
                     "Concurrent launch did not fail on the workspace lock")
         finally:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(other.pid, signal.SIGKILL)
+            if other.poll() is None:
+                other.kill()
+                other.wait(timeout=10)
 
 
 def tool(client, name, arguments):
