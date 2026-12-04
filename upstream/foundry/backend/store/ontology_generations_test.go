@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package store_test
 
 import (
@@ -9,6 +11,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -46,6 +49,31 @@ func TestOntologyGenerationQueue(t *testing.T) {
 			Status: model.OntologyGenerationSucceeded, Result: draft(suffix), Model: "claude-opus-5-5", InputTokens: 1000, OutputTokens: 100,
 		}
 	}
+
+	t.Run("leases a portable draft only to the chosen local model", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
+		gen := newGeneration("P")
+		gen.Input.PortableDraftModel = "local:tag"
+		require.NoError(t, db.EnqueueOntologyGeneration(ctx, gen, perHour))
+		claimed, err := db.ClaimOntologyGeneration(ctx, "full-agent", time.Minute)
+		require.NoError(t, err)
+		require.Nil(t, claimed)
+		claimed, err = db.ClaimPortableOntologyGeneration(ctx, "other-agent", time.Minute, "LOCAL:tag")
+		require.NoError(t, err)
+		require.Nil(t, claimed)
+		// On a long hostname the worker uses a full 64-character SHA-256 identity.
+		worker := strings.Repeat("a", 64)
+		claimed, err = db.ClaimPortableOntologyGeneration(ctx, worker, time.Minute, "local:tag")
+		require.NoError(t, err)
+		require.NotNil(t, claimed)
+		require.Equal(t, gen.ID, claimed.ID)
+		require.NoError(t, db.RenewOntologyGenerationLease(ctx, gen.ID, worker, time.Minute))
+		active, err := db.GetOntologyGeneration(ctx, gen.OntologyID, gen.ID)
+		require.NoError(t, err)
+		require.Equal(t, &worker, active.LeaseOwner)
+	})
 
 	// Two generations of one ontology would draft from the same base and race;
 	// another ontology of the workspace drafts on its own.

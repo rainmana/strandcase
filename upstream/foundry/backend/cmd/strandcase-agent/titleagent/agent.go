@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ type Server struct {
 	model string
 	http  *http.Client
 	busy  chan struct{}
+	files *os.Root
 	// Set before serving in managed mode.
 	pinnedDigest  string
 	pinnedContext uint32
@@ -89,7 +91,11 @@ func New(base, model string) (*Server, error) {
 	}}, nil
 }
 
-func (*Server) GetInfo(context.Context, *pb.GetInfoRequest) (*pb.GetInfoResponse, error) {
+func (s *Server) GetInfo(context.Context, *pb.GetInfoRequest) (*pb.GetInfoResponse, error) {
+	if s.files != nil {
+		return &pb.GetInfoResponse{ContractVersion: testedContract, PromptVersion: "strandcase-document-draft-1",
+			Build: "strandcase-draft/1", Providers: []string{"ollama"}, PrivateModelHosts: true}, nil
+	}
 	return &pb.GetInfoResponse{ContractVersion: testedContract, PromptVersion: "strandcase-title-1",
 		Build: "strandcase-title/1", Providers: []string{"ollama"}, PrivateModelHosts: true}, nil
 }
@@ -314,9 +320,11 @@ func (s *Server) generate(ctx context.Context, req *request) (string, tokenUsage
 }
 
 func (s *Server) titleChat(ctx context.Context, goal string, model modelSpec) (string, tokenUsage, string) {
+	return s.chat(ctx, model, "Write a short descriptive title for the user's ontology generation goal. Return only the title on one line.", goal, 128, false)
+}
+
+func (s *Server) chat(ctx context.Context, model modelSpec, system, user string, maxTokens uint32, jsonOutput bool) (string, tokenUsage, string) {
 	var usage tokenUsage
-	// A title takes a single short text completion. No tools or agent actions are offered.
-	maxTokens := uint32(128)
 	if model.Output != nil {
 		maxTokens = min(maxTokens, *model.Output)
 	}
@@ -326,9 +334,13 @@ func (s *Server) titleChat(ctx context.Context, goal string, model modelSpec) (s
 	}
 	payload := map[string]any{"model": s.model, "stream": false, "think": false, "options": options,
 		"messages": []map[string]string{
-			{"role": "system", "content": "Write a short descriptive title for the user's ontology generation goal. Return only the title on one line."},
-			{"role": "user", "content": goal},
+			{"role": "system", "content": system},
+			{"role": "user", "content": user},
 		}}
+	if jsonOutput {
+		payload["format"] = "json"
+	}
+
 	var result struct {
 		Model   string `json:"model"`
 		Done    bool   `json:"done"`

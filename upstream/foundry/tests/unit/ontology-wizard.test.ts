@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to exercise portable draft selection.
 import { describe, expect, it } from "vitest";
 import type {
   Connector,
@@ -1423,5 +1424,60 @@ describe("firstOntologyName", () => {
         "Acme",
       ),
     ).toBe("x".repeat(100));
+  });
+});
+
+describe("portable document draft", () => {
+  const choices = {
+    ...draft,
+    connectorIds: null,
+    eventSources: new Map([
+      ["events", "FOUNDRY_EVENT_SOURCE_MODE_EXTRACTION" as const],
+    ]),
+    setIds: new Set(["notes"]),
+    draftedName: "An old company suggestion",
+  };
+  const facts: WizardFacts = {
+    portableDraft: true,
+    connectors: [synced("database", "Orders")],
+    projects: [],
+    databases: [],
+    sets: [set("notes", "Notes")],
+    documents: [
+      doc("a", "notes", "text/plain"),
+      doc("b", "notes", "text/markdown"),
+    ],
+  };
+
+  it("starts at documents, skips company research, and sends only the selected folder for review", () => {
+    const first = newOntologyWizard(choices, facts, "Team", "company");
+    expect(first.current).toBe("sources");
+    expect(first.steps.map((s) => s.id)).toEqual(["sources", "goal", "review"]);
+    expect(first.derivedName).toBe("Notes");
+    expect(first.request?.generate).toEqual({
+      noConnectors: true,
+      documentSetIds: ["notes"],
+      loadWhenReady: false,
+    });
+  });
+
+  it("blocks mixed formats, excessive document counts and byte totals before creating anything", () => {
+    for (const documents of [
+      [doc("a", "notes", "application/pdf")],
+      Array.from({ length: 6 }, (_, i) =>
+        doc(String(i), "notes", "text/plain"),
+      ),
+      [{ ...doc("a", "notes", "text/plain"), sizeBytes: "24577" }],
+      [{ ...doc("a", "notes", "text/plain"), sizeBytes: "0" }],
+    ]) {
+      const w = newOntologyWizard(
+        choices,
+        { ...facts, documents },
+        "Team",
+        "review",
+      );
+      expect(w.current).toBe("sources");
+      expect(w.request).toBeNull();
+    }
   });
 });

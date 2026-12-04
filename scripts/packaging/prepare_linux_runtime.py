@@ -19,6 +19,8 @@ def main():
     parser.add_argument("--site-dist", type=Path, help="Reuse a cold local-mode production webpack build from "
                         "this checkout. Set STRANDCASE_PACKAGE_SITE=1 when running next build --webpack "
                         "so the license inventory includes every processed dependency.")
+    parser.add_argument("--with-ontology-agent", action="store_true",
+                        help="Include the pinned upstream Linux agent for a local offline installation")
     args = parser.parse_args()
     work = args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -26,8 +28,11 @@ def main():
     with tempfile.TemporaryDirectory(dir=work, prefix="workspace-") as temp:
         stage = Path(temp)
         build_payload(stage, work, args.cache_dir.resolve(), args.site_dist, "linux-amd64")
-        subprocess.run([sys.executable, HERE / "build_linux_installer.py", "--base-deb", args.base_deb,
-                        "--staged-root", stage, "--output", args.output], check=True)
+        command = [sys.executable, HERE / "build_linux_installer.py", "--base-deb", args.base_deb,
+                   "--staged-root", stage, "--output", args.output]
+        if args.with_ontology_agent:
+            command.append("--with-ontology-agent")
+        subprocess.run(command, check=True)
 
 
 if __name__ == "__main__":

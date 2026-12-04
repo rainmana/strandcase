@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors for portable document draft review.
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -19,6 +20,7 @@ import {
   type TabItem,
 } from "../../kit";
 import { paths } from "../../paths";
+import { usePortableDraftModel } from "../../portable-draft";
 import { useWorkspace } from "../../ui";
 import { documentSetQueries } from "../documents/documents-api";
 import { andList } from "../documents/model";
@@ -47,6 +49,7 @@ import { useSources, type Sources } from "./sources";
 import {
   AgentLinks,
   AgentMappings,
+  DocumentDraftPassages,
   AgentQuestions,
   AgentRules,
   AgentSources,
@@ -80,7 +83,7 @@ function read(v: OntologyVersion): Read {
   return { format: "foundry_v1", view, graph: foundryGraph(view) };
 }
 
-function tabsOf(r: Read): TabItem[] {
+function tabsOf(r: Read, canEdit: boolean): TabItem[] {
   if (r.format === "foundry_v1")
     return [
       { id: "graph", label: "Graph" },
@@ -118,13 +121,14 @@ function tabsOf(r: Read): TabItem[] {
     },
     { id: "questions", label: "Questions", count: r.bundle.questions.length },
     { id: "toml", label: "TOML" },
-    { id: "edit", label: "Edit" },
+    ...(canEdit ? [{ id: "edit", label: "Edit" }] : []),
   ];
 }
 
 export function VersionPage({ versionId }: { versionId: string }) {
   const { id } = useWorkspace(),
     { id: o, ontology } = useOntology();
+  const portable = !!usePortableDraftModel();
   const version = useQuery(ontologyQueries.version(id, o, versionId));
   // The tables its generation drafted from name its agent sources.
   const generationId = version.data?.version?.generationId || "";
@@ -187,6 +191,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
   // The WFE's current pointer, as loaded: set-current compares against it.
   const currentId = ontology.currentVersionId || "";
   const isCurrent = currentId === v.id;
+  const tabs = tabsOf(r, !portable);
   const title = `Version ${v.version ?? "?"}`;
   // Which sets of its scope an agent draft's routes read.
   const reads = scopeReads(
@@ -256,18 +261,23 @@ export function VersionPage({ versionId }: { versionId: string }) {
           </>
         }
         actions={
-          <>
-            <MakeCurrent version={{ ...v, isCurrent }} currentId={currentId} />
-            <LoadButton
-              key={v.id}
-              version={{ ...v, isCurrent }}
-              opened={openLoad}
-            />
-          </>
+          !portable && (
+            <>
+              <MakeCurrent
+                version={{ ...v, isCurrent }}
+                currentId={currentId}
+              />
+              <LoadButton
+                key={v.id}
+                version={{ ...v, isCurrent }}
+                opened={openLoad}
+              />
+            </>
+          )
         }
-        tabs={<Tabs label="Version" items={tabsOf(r)} />}
+        tabs={<Tabs label="Version" items={tabs} />}
       />
-      <VersionTabs key={v.id} r={r} v={v} sources={sources} />
+      <VersionTabs key={v.id} r={r} v={v} sources={sources} tabs={tabs} />
     </Page>
   );
 }
@@ -276,8 +286,10 @@ function VersionTabs({
   r,
   v,
   sources,
+  tabs,
 }: {
   r: Read;
+  tabs: TabItem[];
   v: OntologyVersion;
   sources: Sources;
 }) {
@@ -288,8 +300,7 @@ function VersionTabs({
   const [edits, setEdits] = useState<OntologyEdit[]>([]);
   const [run, setRun] = useState<RevisionRun | null>(null);
   const [tryBase, setTryBase] = useState<TryBase | null>(null);
-  const items = tabsOf(r);
-  const [tab, setTab] = useTabParam(items.map((t) => t.id));
+  const [tab, setTab] = useTabParam(tabs.map((t) => t.id));
   if (r.format === "foundry_v1")
     return (
       <>
@@ -349,6 +360,7 @@ function VersionTabs({
         <AgentMappings bundle={bundle} sources={sources} />
       </TabPanel>
       <TabPanel id="sources" value={tab}>
+        <DocumentDraftPassages version={v} bundle={bundle} />
         <AgentSources bundle={bundle} sources={sources} />
       </TabPanel>
       <TabPanel id="rules" value={tab}>

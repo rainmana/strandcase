@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors for portable document draft review.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -26,6 +27,7 @@ import {
   useNow,
 } from "../../kit";
 import { paths } from "../../paths";
+import { usePortableDraftModel } from "../../portable-draft";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorsQuery } from "../data/data-api";
 import { documentSetQueries } from "../documents/documents-api";
@@ -80,6 +82,7 @@ export function GenerationPage({ generationId }: { generationId: string }) {
   const { id, role } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     qc = useQueryClient();
+  const portable = !!usePortableDraftModel();
   const query = useQuery(ontologyQueries.generation(id, o, generationId));
   const g = query.data?.generation;
   const now = useNow(tick(isLive(g))),
@@ -135,7 +138,13 @@ export function GenerationPage({ generationId }: { generationId: string }) {
       <Page>
         <PageHeader breadcrumbs={crumbs} title={generationTitle(g)} />
         {g.revision.parentVersionId && (
-          <ButtonLink to={paths.version(o, g.revision.parentVersionId, "edit")}>
+          <ButtonLink
+            to={paths.version(
+              o,
+              g.revision.parentVersionId,
+              portable ? undefined : "edit",
+            )}
+          >
             Parent version
           </ButtonLink>
         )}
@@ -370,7 +379,11 @@ export function GenerationPage({ generationId }: { generationId: string }) {
               icon={CircleCheck}
               tone="muted"
               title={`Drafted version ${result.data?.version?.version ?? ""}`}
-              text="It isn’t current yet. Review it, then make it current to use it in this workspace."
+              text={
+                portable
+                  ? "Review the saved types and links. The Sources tab shows the passages cited by a portable draft."
+                  : "It isn’t current yet. Review it, then make it current to use it in this workspace."
+              }
             />
           )
         )}

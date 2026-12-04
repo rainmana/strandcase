@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package api
 
 import (
@@ -46,6 +48,9 @@ func (s *Service) CreateFoundryLoad(ctx context.Context, req *foundryv1.CreateFo
 		return s.foundryLoadResponse(ctx, o, existing.LoadID)
 	case !errors.Is(err, foundrystore.ErrNotFound):
 		return nil, status.Errorf(codes.Internal, "look up load: %v", err)
+	}
+	if s.portableDraft() {
+		return nil, portableUnsupported()
 	}
 	v, err := s.loadOntologyVersion(ctx, o.ID, req.GetVersionId())
 	if err != nil {

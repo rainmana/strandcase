@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Command strandcase-title-agent serves Foundry generation titles on loopback.
+// Command strandcase-title-agent serves Foundry titles and optional document drafts on loopback.
 package main
 
 import (
@@ -21,6 +21,7 @@ import (
 
 func run() error {
 	port := flag.Uint("port", 50052, "local gRPC port for Foundry titles")
+	filesRoot := flag.String("files-root", "", "enable document drafting from the managed Foundry staging root")
 	base := flag.String("ollama-url", "http://127.0.0.1:11434", "local Ollama HTTP origin")
 	model := flag.String("model", "", "name of an installed local Ollama model (required)")
 	probeStart := flag.Bool("probe-on-start", false, "test the local title model and pin its weights before serving")
@@ -40,6 +41,14 @@ func run() error {
 	agent, err := titleagent.New(*base, *model)
 	if err != nil {
 		return err
+	}
+	if *filesRoot != "" {
+		files, err := os.OpenRoot(*filesRoot)
+		if err != nil {
+			return fmt.Errorf("open the Foundry document staging root: %w", err)
+		}
+		defer files.Close()
+		agent.EnableDrafts(files)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -89,7 +98,7 @@ func run() error {
 		srv.GracefulStop()
 		deadline.Stop()
 	}()
-	fmt.Fprintf(os.Stderr, "Strandcase Foundry title service listening on %s\n", lis.Addr())
+	fmt.Fprintf(os.Stderr, "Strandcase Foundry agent listening on %s\n", lis.Addr())
 	return srv.Serve(lis)
 }
 

@@ -73,14 +73,14 @@ type component interface {
 // which the API asks for graph reads and titles, and the workers of syncs,
 // documents, drafts, loads and questions. People enrichment's worker is not
 // one: an install has no lookup provider.
-var workers = []any{
+var documentDraftWorkers = []any{
 	foundryreadservice.New,
 	foundrysyncworker.New,
 	foundrydocumentworker.New,
 	foundryontologyworker.New,
-	foundrygraphworker.New,
-	foundryaskworker.New,
 }
+
+var workers = append(slices.Clone(documentDraftWorkers), foundrygraphworker.New, foundryaskworker.New)
 
 // healWorker audits loads for self-healing's findings, beside the graph
 // worker on its sidecar, only with foundry.heal.enabled (off by default).
@@ -156,9 +156,12 @@ func run(parent context.Context, cfg *Config) error {
 	}
 
 	st := store.NewMySQL(db, local.Workspaces{})
-	rebuildsOwed, err := local.RebuildOwedLoads(ctx, db, st, logger)
-	if err != nil {
-		return err
+	var rebuildsOwed bool
+	if fcfg.Foundry.AI.PortableDraftModel == "" {
+		rebuildsOwed, err = local.RebuildOwedLoads(ctx, db, st, logger)
+		if err != nil {
+			return err
+		}
 	}
 	probes := newProbes(db.PingContext, logger)
 	link, err := newRelay(cfg, fcfg, logger, dir, st)
@@ -317,7 +320,7 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 	}
 	// The Assistant's tools call this front end's gRPC as the owner, as the
 	// MCP's do; its clicks run them from the API, its turns from the worker.
-	sessions := local.NewAgentSessions(auth, local.LocalService(dir, ep.GatewayConn, fcfg.Foundry.Documents, fcfg.Foundry.Automations.Enabled, cfg.Local.SiteOrigin,
+	sessions := local.NewAgentSessions(auth, local.LocalService(dir, ep.GatewayConn, fcfg.Foundry.Documents, fcfg.Foundry.Automations, cfg.Local.SiteOrigin,
 		logger.With("component", "agent")), foundryv1.NewFoundryServiceClient(ep.GatewayConn), directoryv1.NewDirectoryServiceClient(ep.GatewayConn),
 		cfg.Local.SiteToken)
 	dbs := local.Databases{Directory: dir, HelixURL: cfg.Local.HelixURL}
@@ -368,7 +371,7 @@ func newFront(ctx context.Context, cfg *Config, logger *slog.Logger, probes *pro
 		return nil, err
 	}
 	ep.RegisterHTTPHandler(local.ReviewEvidencePath, local.StrandcaseReviewEvidenceHandler(auth, cfg.Local.SiteOrigin, foundrySvc.StrandcaseReviewEvidence, reviewer))
-	integrations := local.IntegrationHandler(auth, dir, ep.GatewayConn, fcfg.Foundry.Documents, fcfg.Foundry.Automations.Enabled, cfg.Local.SiteOrigin, turns, logger.With("component", "integration"))
+	integrations := local.IntegrationHandler(auth, dir, ep.GatewayConn, fcfg.Foundry.Documents, fcfg.Foundry.Automations, cfg.Local.SiteOrigin, turns, logger.With("component", "integration"))
 	ep.RegisterHTTPHandler("/mcp", integrations)
 	ep.RegisterHTTPHandler("/v1/ontologies/", integrations)
 	ep.RegisterHTTPHandler("/agent-host/", integrations)
@@ -442,6 +445,11 @@ func buildWorkers(cfg *foundryconfig.Config, logger *slog.Logger, probes *probes
 		}
 	}
 	constructors := slices.Clip(workers)
+	if cfg.Foundry.AI.PortableDraftModel != "" {
+		// The full agent's pending questions, probes and graph jobs wait for its next launch.
+		// Keep ordinary connector sync and file processing available.
+		constructors = slices.Clip(documentDraftWorkers)
+	}
 	if cfg.Foundry.Heal.Enabled {
 		constructors = append(constructors, healWorker)
 	}

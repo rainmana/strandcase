@@ -87,20 +87,25 @@ def upload(client, api, ws):
     return ontology, docset, doc
 
 
-def generate_and_load(api, ws, ontology, docset, doc, timeout=420):
-    base = f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}"
+def generate_version(api, base, goal, docset, *, load, timeout):
     generation = api.call("POST", base + ":generate", {
-        "goal": GOAL, "noConnectors": True, "documentSetIds": [docset], "loadWhenReady": True,
+        "goal": goal, "noConnectors": True, "documentSetIds": [docset], "loadWhenReady": load,
     })["generation"]["id"]
     path = f"{base}/generations/{generation}"
     deadline = time.monotonic() + timeout
     answered = set()
+    last = None
     while time.monotonic() < deadline:
         row = api.call("GET", path)["generation"]
         state = row["status"].removeprefix("ONTOLOGY_GENERATION_STATUS_")
+        if state not in {"QUEUED", "RUNNING", "NEEDS_INPUT", "SUCCEEDED", "FAILED", "CANCELLED"}:
+            raise RuntimeError("Ontology generation returned an unknown state")
+        attempts = int(row.get("attempts", 0))
+        if (state, attempts) != last:
+            workspace.phase(f"Ontology generation {state} (attempts {attempts})")
+            last = (state, attempts)
         if state == "SUCCEEDED":
-            version_id = row["resultVersionId"]
-            break
+            return generation, row["resultVersionId"]
         if state == "NEEDS_INPUT":
             round_id = row["questionRound"]
             if round_id not in answered:
@@ -109,8 +114,13 @@ def generate_and_load(api, ws, ontology, docset, doc, timeout=420):
         elif state not in ("QUEUED", "RUNNING"):
             raise RuntimeError(f"Ontology generation {generation} ended {state}")
         time.sleep(0.5)
-    else:
-        raise TimeoutError(f"Ontology generation {generation} did not finish")
+    raise RuntimeError(f"Ontology generation did not finish within {timeout}s")
+
+
+def generate_and_load(api, ws, ontology, docset, doc, timeout=420):
+    base = f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}"
+    deadline = time.monotonic() + timeout
+    _, version_id = generate_version(api, base, GOAL, docset, load=True, timeout=timeout)
     while time.monotonic() < deadline:
         loads = api.call("GET", base + "/loads").get("loads", [])
         load = next((r for r in loads if r["versionId"] == version_id), None)

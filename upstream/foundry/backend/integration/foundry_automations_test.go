@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support read-only local workflows.
+
 package integration
 
 import (
@@ -276,12 +278,12 @@ func TestAutomationOperations(t *testing.T) {
 }
 
 // A host with workflows off refuses every workflow route, so it neither registers the workflow
-// tools nor offers their operations; on, it does both.
+// tools nor offers their operations; in a portable drafting session it offers only the four reads.
 func TestWorkflowsOffOffersNoWorkflowTools(t *testing.T) {
 	workflowTools := []string{toolFoundryListWorkflows, toolFoundryGetWorkflow, toolFoundryListWorkflowRuns, toolFoundryGetWorkflowRun}
 	workflowOps := []any{"create_workflow", "update_workflow", "pause_workflow", "resume_workflow", "delete_workflow", "run_workflow"}
-	for _, off := range []bool{false, true} {
-		s := &Service{FoundryURL: "https://foundry.example", AutomationsOff: off}
+	for _, mode := range []struct{ off, reads bool }{{false, false}, {true, false}, {true, true}} {
+		s := &Service{FoundryURL: "https://foundry.example", AutomationsOff: mode.off, ReadOnlyAutomations: mode.reads}
 		listed, err := connect(t, s, everyTool()).ListTools(context.Background(), nil)
 		require.NoError(t, err)
 		var names []string
@@ -293,14 +295,14 @@ func TestWorkflowsOffOffersNoWorkflowTools(t *testing.T) {
 		schema, err := json.Marshal(foundryOperationSchema(s, func(string) bool { return true }))
 		require.NoError(t, err)
 		for _, name := range workflowTools {
-			if off {
+			if mode.off && !mode.reads {
 				assert.NotContains(t, names, name)
 			} else {
 				assert.Contains(t, names, name)
 			}
 		}
 		for _, op := range workflowOps {
-			if off {
+			if mode.off {
 				assert.NotContains(t, ops, op)
 				assert.NotContains(t, payloads, "- "+op.(string))
 			} else {
@@ -308,6 +310,6 @@ func TestWorkflowsOffOffersNoWorkflowTools(t *testing.T) {
 			}
 		}
 		assert.Contains(t, ops, any("create_dashboard"))
-		assert.Equal(t, !off, strings.Contains(string(schema), "the other workflow operations"), "off: %v", off)
+		assert.Equal(t, !mode.off, strings.Contains(string(schema), "the other workflow operations"), "mode: %+v", mode)
 	}
 }

@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support read-only local workflows.
+
 package integration
 
 import (
@@ -1027,7 +1029,7 @@ func (s *Service) AddFoundryTools(server *mcp.Server, identity *Identity) {
 	}
 	if browse && user {
 		s.addFoundryDashboardTools(server, identity, reads)
-		if !s.AutomationsOff {
+		if !s.AutomationsOff || s.ReadOnlyAutomations {
 			s.addFoundryAutomationTools(server, identity)
 		}
 	}

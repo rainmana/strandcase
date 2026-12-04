@@ -6,6 +6,7 @@ import { RotateCcw, X } from "lucide-react";
 import type { FoundryDocumentSet } from "../../../shared/wfe";
 import { LOCAL } from "../../../shared/deployment";
 
+import { usePortableDraftModel } from "../../portable-draft";
 import { paths } from "../../paths";
 import { useWorkspace } from "../../ui";
 import { Button, IconButton, SourceLogo, cx } from "../../kit";
@@ -43,7 +44,8 @@ export function useUploads() {
     qc = useQueryClient();
   const [uploads, setUploads] = useState<Upload[]>([]),
     [refused, setRefused] = useState(false),
-    aiReady = useAiConfigured();
+    aiReady = useAiConfigured(),
+    draftModel = usePortableDraftModel();
   const set = (key: string, state: UploadStep) =>
     setUploads((list) =>
       list.map((u) => (u.key === key ? { ...u, state } : u)),
@@ -70,16 +72,28 @@ export function useUploads() {
     acceptedFiles: (files: File[]) => {
       const accepted =
         LOCAL && aiReady === false
-          ? files.filter(
-              (f) => formatOfName(f.name.trim())?.mediaType === "text/plain",
-            )
+          ? files.filter((f) => {
+              const media = formatOfName(f.name.trim())?.mediaType;
+              return (
+                media === "text/plain" ||
+                (!!draftModel && media === "text/markdown")
+              );
+            })
           : files;
       setRefused(accepted.length < files.length);
       return accepted;
     },
-    gate: refused && aiReady === false && (
-      <AiGate action="Uploading files other than plain text (.txt)" />
-    ),
+    gate:
+      refused &&
+      aiReady === false &&
+      (draftModel ? (
+        <p role="alert">
+          Choose plain text (.txt) or Markdown (.md, .markdown) for a portable
+          draft.
+        </p>
+      ) : (
+        <AiGate action="Uploading files other than plain text (.txt)" />
+      )),
     add: (files: File[], into: { id: string; name: string }) => {
       const added = files.map((file) => ({
         key: crypto.randomUUID(),

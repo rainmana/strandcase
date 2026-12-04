@@ -114,7 +114,14 @@ def remaining(tracked):
 
 def diagnostic_tail(file):
     fd = file.fileno()
-    return os.pread(fd, 64 * 1024, max(0, os.fstat(fd).st_size - 64 * 1024)).decode(errors="replace").lower()
+    offset = max(0, os.fstat(fd).st_size - 64 * 1024)
+    if hasattr(os, "pread"):
+        data = os.pread(fd, 64 * 1024, offset)
+    else:
+        # Windows has no pread. The diagnostic is only used after a startup failure.
+        os.lseek(fd, offset, os.SEEK_SET)
+        data = os.read(fd, 64 * 1024)
+    return data.decode(errors="replace").lower()
 
 
 def startup_error(reason, stderr, directory):
@@ -138,6 +145,36 @@ def startup_error(reason, stderr, directory):
     return RuntimeError(f"Workspace startup failed ({reason}): {detail}")
 
 
+def wait_for_owner(proc, stderr, directory, mcp_port):
+    token_file = directory / "secrets/site-token"
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise startup_error(f"exit {proc.returncode}", stderr, directory)
+        try:
+            if (token_file.is_file() and request(18083, "/readyz")[0] == 200
+                    and request(mcp_port, "/v1/whoami")[0] == 401):
+                break
+        except (OSError, http.client.HTTPException):
+            pass
+        time.sleep(0.2)
+    else:
+        raise startup_error("readiness timed out", stderr, directory)
+    if os.name != "nt":
+        require(stat.S_IMODE(directory.stat().st_mode) == 0o700, "Workspace must be owner-only")
+        require(stat.S_IMODE(token_file.stat().st_mode) == 0o600, "Owner bearer must be private")
+    token = token_file.read_text().strip()
+    require(bool(token), "Owner bearer is empty")
+    client = FoundryClient(f"http://127.0.0.1:{mcp_port}/mcp", token)
+    phase("Backend ready; checking owner MCP discovery and authorization")
+    check(client)
+    status, _ = request(mcp_port, "/mcp", headers={
+        "Accept": "text/event-stream", "Authorization": "Bearer invalid",
+    })
+    require(status == 401, "Owner endpoint accepted an invalid bearer")
+    return client, token
+
+
 @contextlib.contextmanager
 def running(command, env, directory, stop_signal, mcp_port, *, with_site):
     ports = (*PORTS, mcp_port, 3000) if with_site else (*PORTS, mcp_port)
@@ -148,30 +185,7 @@ def running(command, env, directory, stop_signal, mcp_port, *, with_site):
                                 stderr=stderr, start_new_session=True)
         tracked = {}
         try:
-            token_file = directory / "secrets/site-token"
-            deadline = time.monotonic() + 180
-            while time.monotonic() < deadline:
-                if proc.poll() is not None:
-                    raise startup_error(f"exit {proc.returncode}", stderr, directory)
-                try:
-                    if token_file.exists() and request(18083, "/readyz")[0] == 200:
-                        break
-                except (OSError, http.client.HTTPException):
-                    pass
-                time.sleep(0.2)
-            else:
-                raise startup_error("readiness timed out", stderr, directory)
-            require(stat.S_IMODE(directory.stat().st_mode) == 0o700, "Workspace must be owner-only")
-            require(stat.S_IMODE(token_file.stat().st_mode) == 0o600, "Owner bearer must be private")
-            token = token_file.read_text().strip()
-            require(bool(token), "Owner bearer is empty")
-            client = FoundryClient(f"http://127.0.0.1:{mcp_port}/mcp", token)
-            phase("Backend ready; checking owner MCP discovery and authorization")
-            check(client)
-            status, _ = request(mcp_port, "/mcp", headers={
-                "Accept": "text/event-stream", "Authorization": "Bearer invalid",
-            })
-            require(status == 401, "Owner endpoint accepted an invalid bearer")
+            client, token = wait_for_owner(proc, stderr, directory, mcp_port)
             if with_site:
                 phase("Checking the packaged site, owner session and production assets")
                 verify_site()
@@ -264,10 +278,10 @@ def action(client, operation, target, payload):
     return tool(client, "helix_foundry_execute_operation", {**arguments, **receipt})["result"]
 
 
-def upload_document(client, target, set_id):
+def upload_document(client, target, set_id, content=CONTENT):
     result = action(client, "upload_document", target, {
-        "name": "source.txt", "set_id": set_id, "size_bytes": len(CONTENT),
-        "sha256": hashlib.sha256(CONTENT).hexdigest(),
+        "name": "source.txt", "set_id": set_id, "size_bytes": len(content),
+        "sha256": hashlib.sha256(content).hexdigest(),
     })
     upload = result["upload"]
     url = urlsplit(upload["url"])
@@ -275,7 +289,7 @@ def upload_document(client, target, set_id):
             "Foundry did not return a signed upload to the workspace object store")
     conn = http.client.HTTPConnection("127.0.0.1", 18333, timeout=15)
     try:
-        conn.request("PUT", f"{url.path}?{url.query}", CONTENT, upload["headers"])
+        conn.request("PUT", f"{url.path}?{url.query}", content, upload["headers"])
         require(200 <= conn.getresponse().status < 300, "Signed document upload failed")
     finally:
         conn.close()

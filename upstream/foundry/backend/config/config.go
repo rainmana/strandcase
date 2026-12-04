@@ -158,7 +158,9 @@ func (r CompanyResearchConfig) validate() error {
 // people out of it. Off unless enabled: the API refuses automations and the
 // worker idles; a standalone install turns it on.
 type AutomationsConfig struct {
-	Enabled bool `koanf:"enabled"`
+	// ReadOnly retains workflow and run history in a portable drafting session while execution is paused.
+	ReadOnly bool `koanf:"-"`
+	Enabled  bool `koanf:"enabled"`
 	// HTTP is the worker's health listener.
 	HTTP ServiceHTTPConfig `koanf:"http"`
 	// PollInterval is how often the worker fires schedules due, looks for
@@ -1465,6 +1467,8 @@ type AgentLimits struct {
 // the deployment's default, the provider kinds an owner may choose for a
 // workspace instead, and how a choice is tested before it is used.
 type AIConfig struct {
+	// PortableDraftModel is an explicit local launch setting for the bundled document drafter.
+	PortableDraftModel string `koanf:"portable_draft_model"`
 	// Default is the deployment's provider. Hosted it is Helix's Claude and
 	// required; locally it is the install's own, and none while Provider is
 	// empty, so model work is refused until an owner chooses one.

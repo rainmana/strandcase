@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package api
 
 import (
@@ -101,7 +103,12 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	}
 	// The sample's draft is ready-made: no model drafts or titles it, so it
 	// needs no AI provider.
-	if req.GetSample() == "" {
+	if s.portableDraft() {
+		if req.GetSample() != "" || req.GetLoadWhenReady() || o.CurrentVersionID != nil ||
+			!req.GetNoConnectors() || len(req.GetEventSources()) != 0 || len(req.GetDocumentSetIds()) != 1 {
+			return nil, status.Error(codes.FailedPrecondition, "portable drafting needs a first draft, one document set, no connectors, and load_when_ready disabled")
+		}
+	} else if req.GetSample() == "" {
 		if err := s.requireAI(ctx, ws); err != nil {
 			return nil, err
 		}
@@ -253,6 +260,14 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	}
 	if o.CurrentVersionID != nil {
 		gen.Input.BaseVersionID = *o.CurrentVersionID
+	}
+	if s.portableDraft() {
+		docIDs, err := s.portableDocumentIDs(ctx, ws, gen.Input.DocumentSetIDs[0])
+		if err != nil {
+			return nil, err
+		}
+		gen.Input.PortableDraftModel = s.deps.AI.PortableDraftModel
+		gen.Input.PortableDocuments = docIDs
 	}
 	gen.Input.LoadWhenReady = req.GetLoadWhenReady()
 	if goal := req.GetGoal(); goal != "" {

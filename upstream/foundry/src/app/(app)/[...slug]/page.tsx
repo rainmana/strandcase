@@ -14,7 +14,12 @@ export const generateStaticParams = LOCAL ? undefined : () => [];
 export default async function Page() {
   if (LOCAL) {
     await connection();
-    return <ClientOnly mcpUrl={localMcpUrl(process.env.HELIX_WFE_ORIGIN)} />;
+    return (
+      <ClientOnly
+        mcpUrl={localMcpUrl(process.env.HELIX_WFE_ORIGIN)}
+        draftModel={process.env.STRANDCASE_DRAFT_MODEL}
+      />
+    );
   }
   return <ClientOnly />;
 }

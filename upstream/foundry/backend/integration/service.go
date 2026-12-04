@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support read-only local workflows.
+
 // Package integration exposes Foundry's operations to agent tools and HTTP clients.
 // Authentication, authorization and hosting-specific resources are supplied by the host.
 package integration
@@ -132,6 +134,8 @@ type Service struct {
 	// false), where the backend refuses every workflow route: its workflow tools are then not
 	// registered and their operations not offered. The zero value offers them.
 	AutomationsOff bool
+	// ReadOnlyAutomations serves workflow history with workflow mutations disabled.
+	ReadOnlyAutomations bool
 }
 
 func (s *Service) AddTools(server *mcp.Server, identity *Identity) {

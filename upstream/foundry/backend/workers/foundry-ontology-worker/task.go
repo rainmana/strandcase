@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package foundryontologyworker
 
 import (
@@ -156,9 +158,16 @@ const overdueBatch = 50
 // drain answers overdue questions, then runs due generations until none is
 // left.
 func (t *Task) drain(ctx context.Context) {
-	t.answerOverdue(ctx)
+	claim := t.queue.ClaimOntologyGeneration
+	if t.deps.Cfg != nil && t.deps.Cfg.Foundry.AI.PortableDraftModel != "" {
+		claim = func(ctx context.Context, owner string, lease time.Duration) (*model.OntologyGeneration, error) {
+			return t.deps.DB.ClaimPortableOntologyGeneration(ctx, owner, lease, t.deps.Cfg.Foundry.AI.PortableDraftModel)
+		}
+	} else {
+		t.answerOverdue(ctx)
+	}
 	for ctx.Err() == nil {
-		gen, err := t.queue.ClaimOntologyGeneration(ctx, t.workerID, t.cfg.Lease)
+		gen, err := claim(ctx, t.workerID, t.cfg.Lease)
 		if err != nil {
 			log.From(ctx).Error("claim ontology generation failed", "err", err)
 			return

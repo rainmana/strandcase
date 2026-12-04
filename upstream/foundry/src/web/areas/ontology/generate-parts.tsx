@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors to remove product analytics.
+// Modified by Strandcase contributors to remove product analytics and select portable draft sources.
 import "../data/data.css";
 import "../documents/documents.css";
 import {
@@ -43,6 +43,8 @@ import {
   formatRelative,
   plural,
 } from "../../kit";
+import { usePortableDraftModel } from "../../portable-draft";
+import { SetDialog } from "../documents/sets";
 import { canManage, useWorkspace } from "../../ui";
 import { ConnectData } from "../data/connect-data";
 import {
@@ -91,6 +93,7 @@ import {
   generationSources,
   isEventSourceSet,
   pickerSets,
+  portableFolderProblem,
   setRoom,
   setSourcesText,
 } from "./model";
@@ -238,6 +241,7 @@ export function GoalPanel({
   children?: ReactNode;
 }) {
   const { name, notify } = useWorkspace();
+  const portable = !!usePortableDraftModel();
   const data = useGoalSources({ chosen, chosenEvents, chosenSets, keepSample });
   const chars = [...(goal ?? "").trim()].length;
   const copyPrompt = () =>
@@ -255,11 +259,15 @@ export function GoalPanel({
   return (
     <Panel
       title="What do you want to understand?"
-      subtitle="For help, copy the prompt into your AI agent."
+      subtitle={
+        portable ? undefined : "For help, copy the prompt into your AI agent."
+      }
       actions={
-        <Button size="sm" icon={Copy} disabled={!data} onClick={copyPrompt}>
-          Copy prompt for your agent
-        </Button>
+        !portable && (
+          <Button size="sm" icon={Copy} disabled={!data} onClick={copyPrompt}>
+            Copy prompt for your agent
+          </Button>
+        )
       }
     >
       <label className="hf-field on-goal">
@@ -606,6 +614,7 @@ export function SourcesPicker({
   keepSample?: boolean;
 }) {
   const { id } = useWorkspace();
+  const portable = !!usePortableDraftModel();
   const connectors = useQuery(connectorsQuery(id)),
     sets = useQuery(documentSetQueries.list(id)),
     documents = useQuery(documentQueries.workspace(id));
@@ -625,13 +634,20 @@ export function SourcesPicker({
   );
   return (
     <div className="on-stack">
-      <ConnectorPicker
-        chosen={chosen}
-        setChosen={setChosen}
-        tables={tables}
-        keepSample={keepSample}
-      />
-      <EventSourcePicker chosen={chosenEvents} setChosen={setChosenEvents} />
+      {!portable && (
+        <>
+          <ConnectorPicker
+            chosen={chosen}
+            setChosen={setChosen}
+            tables={tables}
+            keepSample={keepSample}
+          />
+          <EventSourcePicker
+            chosen={chosenEvents}
+            setChosen={setChosenEvents}
+          />
+        </>
+      )}
       <SetPicker
         chosen={chosenSets}
         setChosen={setChosenSets}
@@ -968,20 +984,28 @@ export function SetPicker({
   keepSample?: boolean;
 }) {
   const { id } = useWorkspace();
+  const portable = !!usePortableDraftModel();
+  const [creating, setCreating] = useState(false);
   const sets = useQuery(documentSetQueries.list(id)),
     documents = useQuery(documentQueries.workspace(id)),
     connectors = useQuery(connectorsQuery(id));
   // A connection added here writes its sets as its first sync ends.
   useSetsAfterSyncs(id, connectors.data?.connectors);
   // What the sets chosen here may number: what extraction leaves.
-  const cap = Math.max(0, setRoom(chosenEvents, connectors.data?.connectors)),
-    extracted = cap < MAX_GENERATION_SETS;
-  const files = useDataUpload((setId) =>
-    setChosen((prev) =>
-      prev && !prev.has(setId) && prev.size < cap
-        ? new Set([...prev, setId])
-        : prev,
-    ),
+  const cap = portable
+      ? 1
+      : Math.max(0, setRoom(chosenEvents, connectors.data?.connectors)),
+    extracted = !portable && cap < MAX_GENERATION_SETS;
+  const files = useDataUpload(
+    (setId) =>
+      setChosen((prev) =>
+        portable
+          ? new Set([setId])
+          : prev && !prev.has(setId) && prev.size < cap
+            ? new Set([...prev, setId])
+            : prev,
+      ),
+    portable ? ".txt,.md,.markdown" : undefined,
   );
   // Sets whose documents show.
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -994,20 +1018,27 @@ export function SetPicker({
     owned,
     ordered: setList,
   } = pickerSets(
-    (sets.data || []).filter((x) => keepSample || !isSampleSet(x)),
+    (sets.data || []).filter(
+      (x) => (!portable || !x.connector) && (keepSample || !isSampleSet(x)),
+    ),
     connectors.data?.connectors || [],
     connectorLabel,
   );
   const picked = setList.filter((x) => selected.has(x.id)),
     full = picked.length >= cap;
   // A set's choice: none until the starting sets load, nor past the cap.
-  const check = (x: FoundryDocumentSet) => (
+  const check = (x: FoundryDocumentSet, problem?: string) => (
     <input
-      type="checkbox"
-      checked={selected.has(x.id)}
-      disabled={!ready || (full && !selected.has(x.id))}
-      aria-describedby={full ? "on-sets-cap" : undefined}
-      onChange={() => setChosen(toggle(selected, x.id))}
+      type={portable ? "radio" : "checkbox"}
+      name={portable ? "portable-document-set" : undefined}
+      checked={(!portable || picked.length === 1) && selected.has(x.id)}
+      disabled={
+        !!problem || !ready || (!portable && full && !selected.has(x.id))
+      }
+      aria-describedby={!portable && full ? "on-sets-cap" : undefined}
+      onChange={() =>
+        setChosen(portable ? new Set([x.id]) : toggle(selected, x.id))
+      }
     />
   );
   const error = (!sets.data && sets.error) || (!ready && failed?.error);
@@ -1016,7 +1047,11 @@ export function SetPicker({
       size="sm"
       icon={Upload}
       disabled={!files.ready}
-      onClick={() => files.choose()}
+      onClick={() =>
+        files.choose(
+          portable && picked.length === 1 ? picked[0]!.id : undefined,
+        )
+      }
     >
       Upload documents
     </Button>
@@ -1024,12 +1059,16 @@ export function SetPicker({
   return (
     <Panel
       title="Documents"
-      subtitle={`Choose folders from Connectors: the new version reads their documents, and only theirs. Each table file (CSV, TSV, JSON, JSONL or Parquet) Foundry has read is a table of its own. Of the rest, the agent reads up to ${DOCUMENTS_PER_SET} of the newest in each folder and drafts routes for them, which say what its documents may fill.`}
+      subtitle={
+        portable
+          ? "Choose one folder with up to five plain-text or Markdown documents, up to 24 KiB in total."
+          : `Choose folders from Connectors: the new version reads their documents, and only theirs. Each table file (CSV, TSV, JSON, JSONL or Parquet) Foundry has read is a table of its own. Of the rest, the agent reads up to ${DOCUMENTS_PER_SET} of the newest in each folder and drafts routes for them, which say what its documents may fill.`
+      }
       padded={false}
       actions={
-        setList.length > 0 && (
+        (portable || setList.length > 0) && (
           <span className="on-select-actions">
-            {setList.length > 1 && (
+            {!portable && setList.length > 1 && (
               <>
                 <button
                   type="button"
@@ -1053,7 +1092,12 @@ export function SetPicker({
                 </button>
               </>
             )}
-            {upload}
+            {portable && (
+              <Button size="sm" icon={Plus} onClick={() => setCreating(true)}>
+                New folder
+              </Button>
+            )}
+            {setList.length > 0 && upload}
           </span>
         )
       }
@@ -1081,7 +1125,11 @@ export function SetPicker({
           size="sm"
           icon={FileText}
           title="No documents yet"
-          text="Upload contracts, notes and meeting transcripts (Markdown, MDX, text, PDF or WebVTT), or tables (CSV, TSV, JSON, JSONL or Parquet). They go in a new set, General, chosen here."
+          text={
+            portable
+              ? "Upload a plain-text or Markdown file to start a draft."
+              : "Upload contracts, notes and meeting transcripts (Markdown, MDX, text, PDF or WebVTT), or tables (CSV, TSV, JSON, JSONL or Parquet). They go in a new set, General, chosen here."
+          }
           action={upload}
         />
       ) : (
@@ -1090,17 +1138,22 @@ export function SetPicker({
             const x = f.set,
               held = f.documents,
               count = x.documents ?? held.length,
-              isOpen = open.has(x.id);
+              isOpen = open.has(x.id),
+              problem =
+                portable && documents.data
+                  ? portableFolderProblem(held)
+                  : undefined;
             return (
               <li key={x.id} className="on-connector">
                 <div className="on-connector-row">
                   <label className="on-check">
-                    {check(x)}
+                    {check(x, problem)}
                     <Folder size={20} className="on-set-icon" aria-hidden />
                     <span className="on-connector-text">
                       <strong>{x.name}</strong>
                       <small>
-                        {count ? setSourcesText(held) : "No documents yet"}
+                        {problem ??
+                          (count ? setSourcesText(held) : "No documents yet")}
                         {x.description ? ` · ${x.description}` : ""}
                       </small>
                     </span>
@@ -1156,7 +1209,9 @@ export function SetPicker({
                         if (el) el.indeterminate = state === "some";
                       }}
                       disabled={!ready || (state === "none" && room <= 0)}
-                      aria-describedby={full ? "on-sets-cap" : undefined}
+                      aria-describedby={
+                        !portable && full ? "on-sets-cap" : undefined
+                      }
                       onChange={() =>
                         setChosen(
                           state === "all"
@@ -1230,12 +1285,15 @@ export function SetPicker({
           })}
         </ul>
       )}
-      {ready && full && (
+      {!portable && ready && full && (
         <p id="on-sets-cap" className="on-pad on-muted" role="status">
           A generation reads at most {MAX_GENERATION_SETS} document sets
           {extracted ? ", each API source read by extraction among them" : ""}
           {setList.length > cap ? ": uncheck one to choose another." : "."}
         </p>
+      )}
+      {creating && (
+        <SetDialog sets={sets.data || []} onClose={() => setCreating(false)} />
       )}
       {files.chooser}
       {files.list && <div className="on-pad">{files.list}</div>}

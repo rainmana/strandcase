@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package ontologyagent
 
 import (
@@ -51,6 +53,8 @@ const (
 	// text was read) a generation shows the agent: enough to see what the set
 	// holds, which its routes then extract from every document.
 	MaxSetDocuments = 5
+	// PortableDraftBytes bounds the entire source corpus for one native draft.
+	PortableDraftBytes = 24 << 10
 )
 
 type store interface {
@@ -238,6 +242,9 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 		return result, &ontologygen.Failure{Permanent: true,
 			Message: fmt.Sprintf("the ontology agent speaks contract %s, not %s", info.GetContractVersion(), ContractVersion)}
 	}
+	if (gen.Input.PortableDraftModel != "") != (info.GetBuild() == "strandcase-draft/1") {
+		return result, &ontologygen.Failure{Message: "this generation requires the ontology agent selected when it was queued; check the workspace launch options", Permanent: true}
+	}
 	deleting, err := g.DB.WorkspaceDeleting(ctx, gen.WorkspaceID)
 	if errors.Is(err, foundrystore.ErrNotFound) || err == nil && deleting {
 		return result, &ontologygen.Failure{Message: "the workspace was deleted", Permanent: true}
@@ -261,6 +268,9 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 	}
 	defer func() { _ = os.RemoveAll(filepath.Join(g.WorkDir, "generations", gen.ID)) }() // best-effort: the next attempt starts afresh
 	documents, err := g.stageDocumentSets(ctx, gen)
+	if errors.Is(err, errPortableSourcesChanged) {
+		return result, &ontologygen.Failure{Permanent: true, Message: err.Error(), Err: err}
+	}
 	if err != nil {
 		return result, &ontologygen.Failure{Message: "could not read the documents; Helix will retry", Err: err}
 	}
@@ -463,6 +473,8 @@ func (g *Generator) draftedFrom(ctx context.Context, gen *model.OntologyGenerati
 	return drafted.Input, true
 }
 
+var errPortableSourcesChanged = errors.New("the selected documents changed after drafting was requested; review the set and generate again")
+
 // stageDocumentSets writes the newest MaxSetDocuments uploaded documents
 // that read as text (model.FoundryDocument.TextKey: text documents, and PDFs
 // whose read succeeded) of each of the generation's document sets, as
@@ -493,6 +505,17 @@ func (g *Generator) stageDocumentSets(ctx context.Context, gen *model.OntologyGe
 		if err != nil {
 			return nil, fmt.Errorf("list document set %s: %w", set.ID, err)
 		}
+		if gen.Input.PortableDraftModel != "" {
+			ids := make([]string, 0, len(docs))
+			for _, d := range docs {
+				ids = append(ids, d.ID)
+			}
+			slices.Sort(ids)
+			if !slices.Equal(ids, gen.Input.PortableDocuments) {
+				return nil, errPortableSourcesChanged
+			}
+		}
+		var bytesLeft int64 = PortableDraftBytes
 		files := []DocumentFile{}
 		fingerprint := sha256.New()
 		for _, d := range docs {
@@ -503,15 +526,28 @@ func (g *Generator) stageDocumentSets(ctx context.Context, gen *model.OntologyGe
 			}
 			body, err := g.Documents.Open(ctx, key)
 			if errors.Is(err, document.ErrMissing) {
+				if gen.Input.PortableDraftModel != "" {
+					return nil, errPortableSourcesChanged
+				}
 				continue
 			}
 			if err != nil {
 				return nil, err
 			}
-			stored, err := io.ReadAll(body)
+			var input io.Reader = body
+			if gen.Input.PortableDraftModel != "" {
+				input = io.LimitReader(body, bytesLeft+1)
+			}
+			stored, err := io.ReadAll(input)
 			_ = body.Close() // best-effort: only read
 			if err != nil {
 				return nil, fmt.Errorf("read document %s: %w", d.ID, err)
+			}
+			if gen.Input.PortableDraftModel != "" {
+				bytesLeft -= int64(len(stored))
+				if bytesLeft < 0 || int64(len(stored)) != d.SizeBytes || fmt.Sprintf("%x", sha256.Sum256(stored)) != d.SHA256 {
+					return nil, errPortableSourcesChanged
+				}
 			}
 			media, ext, text, _ := StageText(d.MediaType, stored) // a document with text, checked above
 			path := filepath.Join(dir, d.ID+ext)

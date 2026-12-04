@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package api
 
 import (
@@ -54,6 +56,9 @@ func foundryPrecondition(workspaceID, reason, msg string) error {
 // local install without a default), or a hosted workspace's own provider off
 // Pro and Max. It opens no key.
 func (s *Service) requireAI(ctx context.Context, workspaceID string) error {
+	if s.portableDraft() {
+		return portableUnsupported()
+	}
 	err := (&ai.Resolver{DB: s.deps.DB, Deployment: s.deps.AI, Plans: s.deps.AIPlans}).Usable(ctx, workspaceID)
 	switch {
 	case errors.Is(err, ai.ErrNotConfigured):
@@ -104,6 +109,8 @@ func (s *Service) UpdateFoundryAI(ctx context.Context, req *foundryv1.UpdateFoun
 		return nil, status.Error(codes.InvalidArgument, "workspace_id is required")
 	case userID == "":
 		return nil, status.Error(codes.PermissionDenied, "only a signed-in owner can change the AI settings")
+	case s.portableDraft():
+		return nil, status.Error(codes.FailedPrecondition, "the launch option --draft-model selects this session's local model; restart without it to change workspace AI settings")
 	}
 	var choice *foundryv1.FoundryAIProvider
 	switch c := req.GetChoice().(type) {
@@ -290,6 +297,13 @@ func (s *Service) foundryAIKey(ctx context.Context, workspaceID string, next ai.
 // those who may change them.
 func (s *Service) foundryAIResponse(ctx context.Context, workspaceID string, hints bool) (*foundryv1.FoundryAIResponse, error) {
 	d := s.deps.AI
+	if s.portableDraft() {
+		return &foundryv1.FoundryAIResponse{Ai: &foundryv1.FoundryAI{
+			PrivateHostsAllowed: true,
+			Default: &foundryv1.FoundryAIDefault{Kind: kindToProto[ai.KindOllama], Label: "Portable document drafts (local Ollama)",
+				Models: &foundryv1.FoundryAIModels{Draft: modelToProto(ai.Model{Name: d.PortableDraftModel, Price: ai.PriceFree{}})}},
+		}}, nil
+	}
 	view, err := s.deps.DB.GetFoundryAIView(ctx, workspaceID)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "read the AI settings: %v", err)

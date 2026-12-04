@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package api
 
 import (
@@ -444,6 +446,9 @@ func (s *Service) ReviseOntologyVersion(ctx context.Context, req *foundryv1.Revi
 	o, err := s.liveFoundryOntology(ctx, req.GetWorkspaceId(), req.GetOntologyId())
 	if err != nil {
 		return nil, err
+	}
+	if s.portableDraft() {
+		return nil, portableUnsupported()
 	}
 	parent, err := s.loadOntologyVersion(ctx, o.ID, req.GetVersionId())
 	if err != nil {

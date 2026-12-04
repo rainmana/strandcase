@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 // Package store is Foundry's MySQL store: its connectors and syncs,
 // documents and document sets, ontologies, loads and graph jobs, questions,
 // People enrichment, event sources, model providers and the emails it sends.
@@ -425,6 +427,7 @@ type Store interface {
 	SetCurrentOntologyVersion(ctx context.Context, ontologyID, versionID string, expected *string) error
 	EnqueueOntologyGeneration(ctx context.Context, gen *model.OntologyGeneration, perHour int) error
 	SetOntologyGenerationTitle(ctx context.Context, id, title string) error
+	ClaimPortableOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, draftModel string) (*model.OntologyGeneration, error)
 	ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration) (*model.OntologyGeneration, error)
 	RenewOntologyGenerationLease(ctx context.Context, id, workerID string, lease time.Duration) error
 	FinishOntologyGeneration(ctx context.Context, id, workerID string, outcome model.OntologyGenerationOutcome) error
