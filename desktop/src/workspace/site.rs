@@ -23,6 +23,7 @@ pub(super) fn command(
         .current_dir(root)
         .stdin(std::process::Stdio::null())
         .env_clear();
+    super::set_platform_environment(&mut command);
     // A portable Node distribution may use these for its executable or libraries.
     for key in ["PATH", "LD_LIBRARY_PATH"] {
         if let Some(value) = env::var_os(key) {

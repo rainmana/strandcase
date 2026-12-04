@@ -18,14 +18,16 @@ SPECIAL = {
 }
 
 
-def package_paths(site, dist):
+def package_paths(site, dist, traces):
     records = {}
     def record(text, source):
-        for store, name in PNPM_PACKAGE.findall(text):
+        for store, name in PNPM_PACKAGE.findall(text.replace("\\", "/")):
             key = Path("node_modules/.pnpm") / store / "node_modules" / name
             records.setdefault(key, set()).add(source)
+    for path in traces:
+        record(path, "standalone")
     # Webpack records every processed module, including those later tree-shaken.
-    for line in (dist / "trace").read_text().splitlines():
+    for line in (dist / "trace").read_text(encoding="utf-8").splitlines():
         for event in json.loads(line):
             if event["name"].startswith("build-module"):
                 record(event.get("tags", {}).get("name", ""), "webpack")
@@ -49,7 +51,7 @@ def package_notices(root):
                     yield f
 
 
-def collect(foundry, dist, site, docs, cache):
+def collect(foundry, dist, site, docs, cache, traces=()):
     packages = []
     texts_dir = docs / "npm-texts"
     texts_dir.mkdir()
@@ -62,11 +64,11 @@ def collect(foundry, dist, site, docs, cache):
     def save(path):
         return store(path.read_bytes())
 
-    for path, evidence in sorted(package_paths(site, dist).items()):
+    for path, evidence in sorted(package_paths(site, dist, traces).items()):
         root = foundry / path
         if not root.resolve().is_relative_to((foundry / "node_modules/.pnpm").resolve()):
             raise ValueError(f"Unexpected package path in build trace: {path}")
-        meta = json.loads((root / "package.json").read_text())
+        meta = json.loads((root / "package.json").read_text(encoding="utf-8"))
         name = meta["name"]
         if name in BLOCKED_SDK:
             raise ValueError(f"Unexpected agent SDK in packaged site: {name}")

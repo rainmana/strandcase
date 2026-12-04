@@ -317,3 +317,5 @@ crates/metrics/src/telemetry.rs
 ```
 
 </details>
+
+The Windows x64 installer includes the local Foundry site and its Node runtime, Foundry and the title helper, and VersityGW. The native launcher provisions owner-only NTFS workspace state and runs the separate Oracle MySQL 8.4 distribution on a private loopback port. It starts the graph and service processes within a Windows Job Object so they stop when the workspace exits.

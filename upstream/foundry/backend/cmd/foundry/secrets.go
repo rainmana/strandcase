@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to keep Windows secret provisioning in the owner-protected workspace.
 package main
 
 import (
@@ -13,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -100,6 +102,11 @@ func (l secretsLayout) of(file string) (fs.FileMode, ids) {
 //
 //	initSecrets("/secrets", layout, os.Getenv, logger)
 func initSecrets(dir string, layout secretsLayout, getenv func(string) string, logger *slog.Logger) error {
+	// Windows Chown cannot grant Unix UID/GID rights. Refuse before creating
+	// a temporary file containing a credential on a directory with inherited ACLs.
+	if runtime.GOOS == "windows" {
+		return errors.New("init-secrets requires Unix file ownership; use strandcase workspace --data-dir DIR to provision a private Windows workspace")
+	}
 	if err := os.MkdirAll(dir, 0o711); err != nil {
 		return fmt.Errorf("secrets directory: %w", err)
 	}
@@ -186,6 +193,9 @@ func (c *Config) fillSecrets() error {
 	read := func(file string) (string, error) {
 		b, err := os.ReadFile(filepath.Join(dir, file))
 		if errors.Is(err, fs.ErrNotExist) {
+			if runtime.GOOS == "windows" {
+				return "", fmt.Errorf("local.secrets_dir %s has no %s: restore the workspace secrets or create a new workspace with strandcase", dir, file)
+			}
 			return "", fmt.Errorf("local.secrets_dir %s has no %s: run foundry init-secrets", dir, file)
 		}
 		if err != nil {

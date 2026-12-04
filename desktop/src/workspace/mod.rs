@@ -1,6 +1,6 @@
 //! Supervise a single owner's native Foundry services.
 mod decision;
-#[cfg(all(target_os = "macos", feature = "desktop"))]
+#[cfg(all(any(target_os = "macos", windows), feature = "desktop"))]
 mod finder;
 mod installation;
 #[cfg(target_os = "macos")]
@@ -11,8 +11,17 @@ pub(crate) use macos::watchdog;
 mod managed;
 mod ontology;
 mod site;
+#[cfg_attr(windows, path = "windows_state.rs")]
 mod state;
+#[cfg(windows)]
+mod windows_mysql;
+#[cfg(windows)]
+mod windows_process;
+#[cfg(windows)]
+pub(crate) use windows_process::console_break;
 mod storage;
+#[cfg(all(windows, feature = "desktop"))]
+mod windows_ui;
 
 use crate::Result;
 use clap::{CommandFactory, FromArgMatches, Parser};
@@ -21,21 +30,29 @@ use reqwest::blocking::{Client, Response};
 use state::WorkspaceState;
 use std::env;
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::fs;
+#[cfg(unix)]
+use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::num::NonZeroU16;
 #[cfg(target_os = "linux")]
 use std::os::linux::net::SocketAddrExt;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 #[cfg(target_os = "linux")]
 use std::os::unix::net::{SocketAddr as UnixAddr, UnixListener};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+#[cfg(unix)]
+use std::process::Child;
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+#[cfg(windows)]
+use windows_process::Process as Child;
 
 const CONFIG: &[u8] = include_bytes!("../../../upstream/foundry/backend/cmd/foundry/foundry.yaml");
 const LOCAL_TITLE_PORT: u16 = 50052;
@@ -44,6 +61,8 @@ const OLLAMA_PORT: u16 = 11434;
 type PortGuard = fs::File;
 #[cfg(target_os = "linux")]
 type PortGuard = UnixListener;
+#[cfg(windows)]
+type PortGuard = std::os::windows::io::OwnedHandle;
 const POLL: Duration = Duration::from_millis(150);
 static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -97,10 +116,15 @@ struct Options {
     node: Option<PathBuf>,
 }
 
+#[cfg(windows)]
+use windows_process::watch_signals;
+
+#[cfg(unix)]
 extern "C" fn request_shutdown(_: libc::c_int) {
     STOP.store(true, Ordering::Relaxed);
 }
 
+#[cfg(unix)]
 fn watch_signals() -> io::Result<()> {
     // Installed only for the foreground workspace command, before any services are started.
     // SAFETY: an initialized sigaction with an empty mask and our signal-safe handler.
@@ -135,6 +159,8 @@ fn workspace_ports(
     let mut ports = vec![
         15061, 18083, 16969, 16970, 8097, 8098, 8099, 8100, 8101, 8102, 8103, 50068,
     ];
+    #[cfg(windows)]
+    ports.push(windows_mysql::PORT);
     ports.extend_from_slice(backend.ports());
     if site {
         ports.push(3000);
@@ -169,6 +195,8 @@ fn check_ports(
     full_agent: bool,
     backend: storage::Backend,
 ) -> Result<PortGuard> {
+    #[cfg(windows)]
+    let guard = state::port_guard()?;
     let ports = workspace_ports(
         site,
         mcp_port,
@@ -195,6 +223,8 @@ struct Process {
     child: Child,
     log: PathBuf,
     grace: Duration,
+    #[cfg(windows)]
+    mysql: bool,
 }
 
 impl Drop for Process {
@@ -203,11 +233,26 @@ impl Drop for Process {
             return;
         }
         // The graph also responds to its supervisor closing stdin.
+        #[cfg(unix)]
         drop(self.child.stdin.take());
         // SAFETY: this still-unreaped child owns the PID.
-        unsafe { libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM) };
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(self.child.id() as libc::pid_t, libc::SIGTERM)
+        };
+        #[cfg(windows)]
+        let mut mysql_stopping = false;
+        #[cfg(windows)]
+        if !self.mysql {
+            let _ = self.child.request_stop();
+        }
         let deadline = Instant::now() + self.grace;
         while Instant::now() < deadline {
+            // A quit during startup may precede creation of MySQL's shutdown event.
+            #[cfg(windows)]
+            if self.mysql && !mysql_stopping {
+                mysql_stopping = windows_mysql::request_shutdown(self.child.id()).is_ok();
+            }
             if self.child.try_wait().is_ok_and(|s| s.is_some()) {
                 return;
             }
@@ -223,6 +268,8 @@ struct Services<'a> {
     running: Vec<Process>,
     #[cfg(target_os = "macos")]
     group: macos::ProcessGroup,
+    #[cfg(windows)]
+    job: windows_process::Job,
 }
 
 impl Drop for Services<'_> {
@@ -235,48 +282,58 @@ impl Drop for Services<'_> {
 }
 
 impl Services<'_> {
-    fn spawn(&self, mut cmd: Command, name: &str, grace_secs: u64) -> Result<Process> {
+    fn spawn(&self, cmd: Command, name: &str, grace_secs: u64) -> Result<Process> {
         check_stop()?;
         let log = self.state.logs.join(format!("{name}.log"));
-        let output = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&log)?;
-        if !output.metadata()?.is_file() {
-            return Err(format!("expected a regular service log at {}", log.display()).into());
-        }
-        cmd.stdout(output.try_clone()?).stderr(output);
-        #[cfg(target_os = "macos")]
-        self.group.join(&mut cmd);
-        #[cfg(target_os = "linux")]
-        cmd.process_group(0);
-        #[cfg(target_os = "linux")]
-        let supervisor = std::process::id() as libc::pid_t;
-        // SAFETY: the post-fork closure uses only syscalls. The parent check closes
-        // the race between fork and installing the Linux parent-death signal.
-        unsafe {
-            cmd.pre_exec(move || {
-                libc::umask(0o077);
-                #[cfg(target_os = "linux")]
-                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                #[cfg(target_os = "linux")]
-                if libc::getppid() != supervisor {
-                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
-                }
-                Ok(())
-            });
-        }
-        let child = cmd
-            .spawn()
+        #[cfg(windows)]
+        let child = self
+            .job
+            .spawn(&cmd, &state::open_log(&log)?, name == "graph")
             .map_err(|e| format!("could not start {name}: {e}"))?;
+        #[cfg(unix)]
+        let child = {
+            let mut cmd = cmd;
+            let output = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(&log)?;
+            if !output.metadata()?.is_file() {
+                return Err(format!("expected a regular service log at {}", log.display()).into());
+            }
+            cmd.stdout(output.try_clone()?).stderr(output);
+            #[cfg(target_os = "macos")]
+            self.group.join(&mut cmd);
+            #[cfg(target_os = "linux")]
+            cmd.process_group(0);
+            #[cfg(target_os = "linux")]
+            let supervisor = std::process::id() as libc::pid_t;
+            // SAFETY: the post-fork closure uses only syscalls. The parent check closes
+            // the race between fork and installing the Linux parent-death signal.
+            unsafe {
+                cmd.pre_exec(move || {
+                    libc::umask(0o077);
+                    #[cfg(target_os = "linux")]
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) == -1 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    #[cfg(target_os = "linux")]
+                    if libc::getppid() != supervisor {
+                        return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                    }
+                    Ok(())
+                });
+            }
+            cmd.spawn()
+                .map_err(|e| format!("could not start {name}: {e}"))?
+        };
         Ok(Process {
             child,
             log,
             grace: Duration::from_secs(grace_secs),
+            #[cfg(windows)]
+            mysql: name == "mysql",
         })
     }
 
@@ -377,6 +434,7 @@ fn command(program: &Path, state: &WorkspaceState) -> Command {
         .env("HOME", &state.runtime)
         .env("TMPDIR", &state.runtime)
         .stdin(Stdio::null());
+    set_platform_environment(&mut cmd);
     for key in ["PATH", "LD_LIBRARY_PATH"] {
         if let Some(value) = env::var_os(key) {
             cmd.env(key, value);
@@ -385,11 +443,100 @@ fn command(program: &Path, state: &WorkspaceState) -> Command {
     cmd
 }
 
+// Child environments deliberately omit credentials and unrelated user configuration.
+fn set_platform_environment(_cmd: &mut Command) {
+    #[cfg(windows)]
+    for key in [
+        "SystemRoot",
+        "WINDIR",
+        "SystemDrive",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "LOCALAPPDATA",
+    ] {
+        if let Some(value) = env::var_os(key) {
+            _cmd.env(key, value);
+        }
+    }
+}
+
 // Keep filesystem paths as native arguments. Some MySQL/Seaweed options require a single flag=value.
 fn file_arg(prefix: &str, path: &Path) -> OsString {
     let mut arg = OsString::from(prefix);
     arg.push(path);
     arg
+}
+
+#[cfg(unix)]
+fn start_unix_mysql(
+    services: &mut Services<'_>,
+    mysqld: &Path,
+    mysql: &Path,
+    basedir: Option<&Path>,
+    messages: Option<&Path>,
+) -> Result<String> {
+    let state = services.state;
+    let socket = state.runtime.join("mysql.sock");
+    let server = |dir: &Path| {
+        let mut cmd = command(mysqld, state);
+        cmd.arg("--no-defaults")
+            .arg(file_arg("--datadir=", dir))
+            .arg("--secure-file-priv=NULL");
+        if let Some(dir) = basedir {
+            cmd.arg(file_arg("--basedir=", dir));
+        }
+        if let Some(dir) = messages {
+            cmd.arg(file_arg("--lc-messages-dir=", dir));
+        }
+        cmd
+    };
+    if let Some(stage) = state.mysql_init_staging()? {
+        let mut cmd = server(&stage);
+        cmd.arg("--initialize-insecure");
+        let status = services.once(cmd, "mysql-init", Duration::from_secs(300))?;
+        if !status.success() {
+            return Err(format!(
+                "MySQL initialization failed ({status}); see {}",
+                state.logs.join("mysql-init.log").display()
+            )
+            .into());
+        }
+        state.publish_mysql(&stage)?;
+    }
+    let mut db = server(&state.mysql);
+    db.args(["--skip-networking", "--mysqlx=off"])
+        .arg(file_arg("--socket=", &socket))
+        .arg(file_arg("--pid-file=", &state.runtime.join("mysql.pid")));
+    if state.mysql_needs_bootstrap()? {
+        db.arg(file_arg(
+            "--init-file=",
+            &state.runtime.join("bootstrap.sql"),
+        ));
+    }
+    services.start(db, "mysql", 60)?;
+    services.ready("MySQL", |services| {
+        let mut cmd = command(mysql, state);
+        cmd.arg(file_arg(
+            "--defaults-file=",
+            &state.runtime.join("mysql-client.cnf"),
+        ))
+        .arg("--protocol=socket")
+        .arg(file_arg("--socket=", &socket))
+        .args([
+            "--database=foundry",
+            "--connect-timeout=2",
+            "--execute=SELECT 1",
+        ]);
+        Ok(services
+            .once(cmd, "mysql-check", Duration::from_secs(5))?
+            .success())
+    })?;
+    state.finish_mysql_bootstrap()?;
+    Ok(format!(
+        "foundry@unix({})/foundry?parseTime=true&multiStatements=true",
+        socket.display()
+    ))
 }
 
 fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -417,8 +564,16 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
             ))
         })
         .transpose()?;
-    let mysql = install.mysql("mysql", opts.mysql.as_deref())?;
-    let mysqld = install.mysql("mysqld", opts.mysqld.as_deref())?;
+    let mysql = install.mysql(
+        "mysql",
+        opts.mysql.as_deref(),
+        opts.mysql_basedir.as_deref(),
+    )?;
+    let mysqld = install.mysql(
+        "mysqld",
+        opts.mysqld.as_deref(),
+        opts.mysql_basedir.as_deref(),
+    )?;
     let basedir = opts.mysql_basedir.map(fs::canonicalize).transpose()?;
     #[cfg(target_os = "macos")]
     let basedir = basedir.or_else(|| installation::homebrew_basedir(&mysqld));
@@ -456,6 +611,8 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         running: Vec::new(),
         #[cfg(target_os = "macos")]
         group: macos::ProcessGroup::start()?,
+        #[cfg(windows)]
+        job: windows_process::Job::new()?,
     };
     if let Some(program) = &ontology_agent {
         ontology::start(program, &mut services)?;
@@ -477,62 +634,22 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         // after both the title probe and listener bind succeed.
         services.ready("local Ollama title probe", |_| Ok(ready_file.try_exists()?))?;
     }
-    let socket = state.runtime.join("mysql.sock");
-    let server = |dir: &Path| {
-        let mut cmd = command(&mysqld, &state);
-        cmd.arg("--no-defaults")
-            .arg(file_arg("--datadir=", dir))
-            .arg("--secure-file-priv=NULL");
-        if let Some(dir) = &basedir {
-            cmd.arg(file_arg("--basedir=", dir));
-        }
-        if let Some(dir) = &messages {
-            cmd.arg(file_arg("--lc-messages-dir=", dir));
-        }
-        cmd
-    };
-    if let Some(stage) = state.mysql_init_staging()? {
-        let mut cmd = server(&stage);
-        cmd.arg("--initialize-insecure");
-        let status = services.once(cmd, "mysql-init", Duration::from_secs(300))?;
-        if !status.success() {
-            return Err(format!(
-                "MySQL initialization failed ({status}); see {}",
-                state.logs.join("mysql-init.log").display()
-            )
-            .into());
-        }
-        state.publish_mysql(&stage)?;
-    }
-    let mut db = server(&state.mysql);
-    db.args(["--skip-networking", "--mysqlx=off"])
-        .arg(file_arg("--socket=", &socket))
-        .arg(file_arg("--pid-file=", &state.runtime.join("mysql.pid")));
-    if state.mysql_needs_bootstrap()? {
-        db.arg(file_arg(
-            "--init-file=",
-            &state.runtime.join("bootstrap.sql"),
-        ));
-    }
-    services.start(db, "mysql", 60)?;
-    services.ready("MySQL", |services| {
-        let mut cmd = command(&mysql, &state);
-        cmd.arg(file_arg(
-            "--defaults-file=",
-            &state.runtime.join("mysql-client.cnf"),
-        ))
-        .arg("--protocol=socket")
-        .arg(file_arg("--socket=", &socket))
-        .args([
-            "--database=foundry",
-            "--connect-timeout=2",
-            "--execute=SELECT 1",
-        ]);
-        Ok(services
-            .once(cmd, "mysql-check", Duration::from_secs(5))?
-            .success())
-    })?;
-    state.finish_mysql_bootstrap()?;
+    #[cfg(unix)]
+    let dsn = start_unix_mysql(
+        &mut services,
+        &mysqld,
+        &mysql,
+        basedir.as_deref(),
+        messages.as_deref(),
+    )?;
+    #[cfg(windows)]
+    let dsn = windows_mysql::start(
+        &mut services,
+        &mysqld,
+        &mysql,
+        basedir.as_deref(),
+        messages.as_deref(),
+    )?;
 
     services.start(
         state.backend.command(&storage_program, &state),
@@ -566,13 +683,7 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
     api.envs(decision_env)
         .arg("-config")
         .arg(&config)
-        .env(
-            "HELIX_DB_DSN",
-            format!(
-                "foundry@unix({})/foundry?parseTime=true&multiStatements=true",
-                socket.display()
-            ),
-        )
+        .env("HELIX_DB_DSN", dsn)
         .env("HELIX_LOCAL__SECRETS_DIR", &state.secrets)
         .env("HELIX_LOCAL__S3__ENDPOINT", "http://127.0.0.1:18333")
         .env("HELIX_LOCAL__MCP_PORT", mcp_port.to_string())
@@ -680,7 +791,7 @@ pub(crate) fn desktop(args: impl Iterator<Item = OsString>) -> Result<()> {
                     handle.exit(0);
                 }
             });
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             let code = app.run_return(|_, _| {});
             if code != 0 {
                 return Err(format!("Foundry window exited with status {code}").into());
@@ -746,17 +857,24 @@ mod option_tests {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "desktop"))]
+#[cfg(all(any(target_os = "macos", windows), feature = "desktop"))]
 pub(crate) fn installed_app() -> Result<bool> {
     Ok(Installation::current()?.is_foundry_app())
 }
 
-#[cfg(all(target_os = "macos", feature = "desktop"))]
+#[cfg(all(any(target_os = "macos", windows), feature = "desktop"))]
 pub(crate) fn installed_desktop(args: impl Iterator<Item = OsString>) -> Result<()> {
     let mut opts = parse("strandcase desktop", args);
     opts.site.get_or_insert(None);
     watch_signals()?;
+    #[cfg(windows)]
+    let from_explorer = windows_ui::hide_own_console();
     let result = finder::run(opts);
+    #[cfg(windows)]
+    if from_explorer && let Err(error) = &result {
+        windows_ui::startup_error(error.as_ref());
+    }
+    #[cfg(target_os = "macos")]
     if let Err(error) = &result
         && error.is::<installation::MissingMysql>()
     {

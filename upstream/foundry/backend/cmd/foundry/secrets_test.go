@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to verify Windows secret loading and Unix-only provisioning.
 package main
 
 import (
@@ -8,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,7 +19,11 @@ import (
 
 // own is this process's user and group: the only owner a test can give a
 // file without root.
-func own() secretsLayout {
+func own(t *testing.T) secretsLayout {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("init-secrets provisions Unix ownership")
+	}
 	return secretsLayout{owner: ids{uid: os.Getuid(), gid: os.Getgid()}, readers: map[string]int{}}
 }
 
@@ -49,7 +55,7 @@ func modeOf(t *testing.T, path string) fs.FileMode {
 func TestInitSecretsGenerates(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "secrets")
 	var log bytes.Buffer
-	if err := initSecrets(dir, own(), noEnv, logged(&log)); err != nil {
+	if err := initSecrets(dir, own(t), noEnv, logged(&log)); err != nil {
 		t.Fatal(err)
 	}
 	if m := modeOf(t, dir); m != 0o711 {
@@ -86,7 +92,7 @@ func TestInitSecretsGenerates(t *testing.T) {
 // never logs one.
 func TestInitSecretsKeeps(t *testing.T) {
 	dir := t.TempDir()
-	if err := initSecrets(dir, own(), noEnv, logged(&bytes.Buffer{})); err != nil {
+	if err := initSecrets(dir, own(t), noEnv, logged(&bytes.Buffer{})); err != nil {
 		t.Fatal(err)
 	}
 	before := map[string]string{}
@@ -101,7 +107,7 @@ func TestInitSecretsKeeps(t *testing.T) {
 		}
 		return ""
 	}
-	if err := initSecrets(dir, own(), env, logged(&log)); err != nil {
+	if err := initSecrets(dir, own(t), env, logged(&log)); err != nil {
 		t.Fatal(err)
 	}
 	for file, v := range before {
@@ -129,7 +135,7 @@ func TestInitSecretsAdoptsVariables(t *testing.T) {
 		"FOUNDRY_CONNECTOR_KEY":  base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)),
 	}
 	var log bytes.Buffer
-	if err := initSecrets(dir, own(), func(k string) string { return env[k] }, logged(&log)); err != nil {
+	if err := initSecrets(dir, own(t), func(k string) string { return env[k] }, logged(&log)); err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range installSecrets {
@@ -145,7 +151,7 @@ func TestInitSecretsAdoptsVariables(t *testing.T) {
 // A file some other service reads is its group's too.
 func TestInitSecretsReaders(t *testing.T) {
 	dir := t.TempDir()
-	layout := own()
+	layout := own(t)
 	layout.readers[secretSiteToken] = os.Getgid()
 	if err := initSecrets(dir, layout, noEnv, logged(&bytes.Buffer{})); err != nil {
 		t.Fatal(err)
@@ -175,7 +181,7 @@ func TestInitSecretsRefusesAnEmptyFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, secretConnectorKey), []byte("\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err := initSecrets(dir, own(), noEnv, logged(&bytes.Buffer{}))
+	err := initSecrets(dir, own(t), noEnv, logged(&bytes.Buffer{}))
 	if err == nil || !strings.Contains(err.Error(), "connector-key is empty") {
 		t.Fatalf("err = %v", err)
 	}
@@ -190,20 +196,30 @@ func TestInitSecretsCannotWrite(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := initSecrets(file, own(), noEnv, logged(&bytes.Buffer{})); err == nil || !strings.Contains(err.Error(), "secrets directory") {
+	if err := initSecrets(file, own(t), noEnv, logged(&bytes.Buffer{})); err == nil || !strings.Contains(err.Error(), "secrets directory") {
 		t.Fatalf("err = %v", err)
 	}
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, secretSiteToken), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := initSecrets(dir, own(), noEnv, logged(&bytes.Buffer{})); err == nil || !strings.Contains(err.Error(), "read "+filepath.Join(dir, secretSiteToken)) {
+	if err := initSecrets(dir, own(t), noEnv, logged(&bytes.Buffer{})); err == nil || !strings.Contains(err.Error(), "read "+filepath.Join(dir, secretSiteToken)) {
 		t.Fatalf("err = %v", err)
 	}
 }
 
 func TestRunInitSecretsFlags(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "secrets")
+	if runtime.GOOS == "windows" {
+		err := runInitSecrets([]string{"--dir", dir}, noEnv, logged(&bytes.Buffer{}))
+		if err == nil || !strings.Contains(err.Error(), "strandcase workspace") {
+			t.Fatal("init-secrets must direct Windows users to private workspace provisioning")
+		}
+		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+			t.Fatal("init-secrets must refuse before creating a directory or secret")
+		}
+		return
+	}
 	if err := runInitSecrets([]string{"--dir", dir, "--owner", strconv.Itoa(os.Getuid()) + ":" + strconv.Itoa(os.Getgid()),
 		"--reader", "mysql-password=" + strconv.Itoa(os.Getgid())}, noEnv, logged(&bytes.Buffer{})); err != nil {
 		t.Fatal(err)
@@ -238,7 +254,7 @@ func writeSecrets(t *testing.T) string {
 		secretSiteToken: siteToken + "\n", secretS3: "s3-from-file", secretMySQLPassword: "pw-from-file",
 		secretConnectorKey: base64.StdEncoding.EncodeToString(make([]byte, 32)),
 	} {
-		if err := os.WriteFile(filepath.Join(dir, file), []byte(v), 0o400); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(v), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -287,7 +303,7 @@ func TestSecretsDirMissing(t *testing.T) {
 		prepare func(dir string)
 		want    string
 	}{
-		"a missing file": {func(dir string) { _ = os.Remove(filepath.Join(dir, secretMySQLPassword)) }, "has no mysql-password: run foundry init-secrets"},
+		"a missing file": {func(dir string) { _ = os.Remove(filepath.Join(dir, secretMySQLPassword)) }, "has no mysql-password:"},
 		"an empty file": {func(dir string) {
 			_ = os.Remove(filepath.Join(dir, secretSiteToken))
 			_ = os.WriteFile(filepath.Join(dir, secretSiteToken), []byte(" \n"), 0o400)

@@ -6,8 +6,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import tarfile
 import tempfile
+import zipfile
 from urllib.request import urlopen
 
 from site_licenses import collect
@@ -15,7 +17,11 @@ from site_licenses import collect
 ROOT = Path(__file__).resolve().parents[2]
 FOUNDRY = ROOT / "upstream/foundry"
 INPUTS = Path(__file__).with_name("site_inputs.json")
-NODE_DISTRIBUTIONS = {"linux-amd64": "node-v24.22.3-linux-x64", "darwin-arm64": "node-v24.22.3-darwin-arm64"}
+NODE_DISTRIBUTIONS = {
+    "linux-amd64": "node-v24.22.3-linux-x64.tar.xz",
+    "darwin-arm64": "node-v24.22.3-darwin-arm64.tar.xz",
+    "windows-amd64": "node-v24.22.3-win-x64.zip",
+}
 FONT_SOURCE = "fonts-liberation_1.07.4.orig.tar.gz"
 PDFJS = "6.4.299"
 PDFJS_COMMIT = "d0991a0d53f3bb3a7307e3b83f279c1d117aafb3"
@@ -60,9 +66,9 @@ def digest(file):
 
 
 def inputs(cache, offline, node):
-    records = json.loads(INPUTS.read_text())
+    records = json.loads(INPUTS.read_text(encoding="utf-8"))
     for other in set(NODE_DISTRIBUTIONS.values()) - {node}:
-        del records[other + ".tar.xz"]
+        del records[other]
     cache.mkdir(parents=True, exist_ok=True)
     for name, record in records.items():
         dest = cache / name
@@ -85,10 +91,18 @@ def inputs(cache, offline, node):
 
 
 def stage_node(cache, runtime, docs, node):
+    if node.endswith(".zip"):
+        prefix = node.removesuffix(".zip") + "/"
+        with zipfile.ZipFile(cache / node) as archive:
+            for member, dest in (("node.exe", runtime / "node.exe"), ("LICENSE", docs / "Node-LICENSE.txt")):
+                with archive.open(prefix + member) as src, dest.open("xb") as out:
+                    shutil.copyfileobj(src, out)
+        return
+
     files = {"bin/node": runtime / "node", "LICENSE": docs / "Node-LICENSE.txt"}
-    with tarfile.open(cache / (node + ".tar.xz"), mode="r|xz") as archive:
+    prefix = node.removesuffix(".tar.xz") + "/"
+    with tarfile.open(cache / node, mode="r|xz") as archive:
         for entry in archive:
-            prefix = node + "/"
             rel = entry.name.removeprefix(prefix)
             if entry.name.startswith(prefix) and rel in files and entry.isfile():
                 dest = files.pop(rel)
@@ -110,25 +124,128 @@ def omitted(directory, names):
     return []
 
 
-def stage_site(dist, site):
-    config = json.loads((dist / "required-server-files.json").read_text())["config"]
+def linked(path):
+    # Directory junctions (including pnpm installations without Developer Mode)
+    # carry a Windows reparse tag and may not be reported as symbolic links.
+    return path.is_symlink() or (os.name == "nt" and
+                                 bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT))
+
+
+def flat_copy(directory, names):
+    for name in names:
+        path = Path(directory) / name
+        if linked(path):
+            raise ValueError(f"Unexpected link within a Windows site file tree: {path}")
+    return []
+
+
+def flatten_windows_packages(standalone, site, source_modules):
+    # NSIS installs ordinary files. The pinned trace has a single resolved copy
+    # per package, so Node can use its standard flat node_modules lookup. Refuse
+    # an ambiguous future dependency graph instead of silently picking a peer.
+    modules = standalone / "node_modules"
+    store = modules / ".pnpm"
+    packages = {}
+    aliases = []
+    source_targets = {}
+    traces = []
+
+    def entries(parent):
+        if linked(parent):
+            raise ValueError(f"Unexpected link for package container: {parent}")
+        for path in parent.iterdir():
+            if path.name.startswith("@") and path.is_dir():
+                if linked(path):
+                    raise ValueError(f"Unexpected link for package scope: {path}")
+                yield from path.iterdir()
+            else:
+                yield path
+
+    if linked(store) or linked(modules):
+        raise ValueError(f"Expected a regular standalone pnpm tree: {store}")
+    for group in sorted(store.iterdir()):
+        if group.name.startswith(OPTIMIZER_PACKAGES):
+            continue
+        if linked(group) or not group.is_dir():
+            raise ValueError(f"Unexpected pnpm store entry: {group}")
+        for package in entries(group / "node_modules"):
+            name = package.relative_to(group / "node_modules")
+            if name.as_posix() == "sharp":
+                continue
+            if linked(package):
+                aliases.append((package, name))
+                continue
+            if not package.is_dir() or name in packages:
+                raise ValueError(f"Cannot flatten standalone dependency {name} from {group.name}")
+            packages[name] = package
+            traces.append(package.relative_to(standalone).as_posix())
+
+    for alias in entries(modules):
+        if alias != store:
+            aliases.append((alias, alias.relative_to(modules)))
+    for alias, name in aliases:
+        target = alias.resolve(strict=True)
+        if name not in packages:
+            raise ValueError(f"No traced package for {alias} pointing to {target}")
+        traced = packages[name]
+        if target.samefile(traced):
+            continue
+        # Webpack NFT traces can preserve pnpm's absolute Windows junction to
+        # the build checkout. Accept only the corresponding locked store entry.
+        # Its full package can contain untraced files; ship the traced subset.
+        source_store = (source_modules / ".pnpm").resolve(strict=True)
+        expected = source_store / traced.relative_to(store)
+        if expected.resolve(strict=True) != expected or not target.samefile(expected):
+            raise ValueError(f"Unexpected package target {alias} -> {target}; expected {traced} or {expected}")
+        source_targets[name] = expected
+    for name, package in packages.items():
+        dest = site / "node_modules" / name
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copytree(package, dest, ignore=flat_copy)
+        if name in source_targets:
+            source = source_targets[name]
+            for file in dest.rglob("*"):
+                if file.is_file():
+                    original = (source / file.relative_to(dest)).resolve(strict=True)
+                    if not original.is_relative_to(source) or digest(original) != digest(file):
+                        raise ValueError(f"Traced file differs from its locked package: {file}")
+    return traces
+
+
+def stage_site(dist, site, windows=False):
+    config = json.loads((dist / "required-server-files.json").read_text(encoding="utf-8"))["config"]
     if (config.get("output") != "standalone" or config["env"].get("NEXT_PUBLIC_DEFAULT_WORKSPACE_REGION") != "local"
             or config["env"].get("NEXT_PUBLIC_HELIX_EVENTS_URL") != "" or config["distDir"] != dist.name):
         raise ValueError("Expected a standalone local Foundry build with the original dist directory name")
-    shutil.copytree(dist / "standalone", site, symlinks=True, ignore=omitted)
+    standalone = dist / "standalone"
+    if windows:
+        def skip_modules(directory, names):
+            if Path(directory) == standalone:
+                flat_copy(directory, set(names) - {"public", "node_modules"})
+                return ["public", "node_modules"]
+            return flat_copy(directory, names)
+        shutil.copytree(standalone, site, symlinks=True, ignore=skip_modules)
+        traces = flatten_windows_packages(standalone, site, FOUNDRY / "node_modules")
+    else:
+        shutil.copytree(standalone, site, symlinks=True, ignore=omitted)
+        traces = []
     # An upstream build may already have copied these static assets into standalone.
     shutil.copytree(dist / "static", site / dist.name / "static", dirs_exist_ok=True)
     shutil.copytree(FOUNDRY / "public", site / "public")
     for f in site.rglob("*"):
-        if f.is_symlink():
+        if linked(f):
+            if windows:
+                raise ValueError(f"The Windows workspace requires regular site files: {f}")
             target = f.resolve(strict=True)
             if not target.is_relative_to(site):
                 raise ValueError(f"Site symlink escapes the payload: {f}")
         elif f.is_file():
             with f.open("rb") as payload:
-                native_header = payload.read(4) in NATIVE_HEADERS
-            if native_header or ".so" in f.suffixes or f.suffix in {".node", ".dylib", ".bundle"}:
+                header = payload.read(4)
+                native_header = header in NATIVE_HEADERS or header[:2] == b"MZ"
+            if native_header or ".so" in f.suffixes or f.suffix in {".node", ".dylib", ".bundle", ".dll", ".exe"}:
                 raise ValueError(f"Unexpected native site dependency: {f}")
+    return traces
 
 
 def verify_pdfjs_decoders(wasm):
@@ -169,7 +286,7 @@ def public_assets(site, docs, cache, records, node):
         for f in sorted((pdf / name).glob("LICENSE*")):
             shutil.copy2(f, target / f.name)
     for f in records:
-        if f not in {FONT_SOURCE, node + ".tar.xz", "victory-vendor-LICENSE"}:
+        if f not in {FONT_SOURCE, node, "victory-vendor-LICENSE"}:
             shutil.copy2(cache / f, notices / f)
     shutil.copy2(FOUNDRY / "src/web/fonts/helix-mono/OFL.txt", notices / "HelixMono-OFL.txt")
     for group in ["connectors", "providers"]:
@@ -207,6 +324,7 @@ def main():
         parser.error("--package-root is required when staging")
     cache = args.cache_dir.resolve()
     node = NODE_DISTRIBUTIONS[args.target]
+    executable = "node.exe" if args.target == "windows-amd64" else "node"
     records = inputs(cache, args.offline, node)
     if args.prepare_only:
         return
@@ -218,7 +336,7 @@ def main():
     docs = package / "usr/share/doc/strandcase/workspace-site"
     runtime.mkdir(exist_ok=True, parents=True)
     docs.parent.mkdir(exist_ok=True, parents=True)
-    if any(p.exists() or p.is_symlink() for p in (runtime / "site", runtime / "node", docs)):
+    if any(p.exists() or p.is_symlink() for p in (runtime / "site", runtime / executable, docs)):
         raise ValueError("Site staging paths already exist; use a fresh staging root")
     with tempfile.TemporaryDirectory(dir=package) as tmp:
         staging = Path(tmp)
@@ -226,9 +344,9 @@ def main():
         docs_tmp.mkdir()
         site = staging / "site"
         stage_node(cache, staging, docs_tmp, node)
-        stage_site(dist, site)
+        traces = stage_site(dist, site, args.target == "windows-amd64")
         replacements = public_assets(site, docs_tmp, cache, records, node)
-        count = collect(FOUNDRY, dist, site, docs_tmp, cache)
+        count = collect(FOUNDRY, dist, site, docs_tmp, cache, traces)
         for name in ["LICENSE", "NOTICE"]:
             shutil.copy2(FOUNDRY / name, docs_tmp / ("Foundry-" + name))
         (docs_tmp / "inputs.json").write_text(json.dumps(records, indent=2) + "\n")
@@ -237,11 +355,11 @@ def main():
         # Include checksums for all shipped site files and the runtime, without
         # repeating the contents of pnpm's internal symlinks.
         with (docs_tmp / "SHA256SUMS").open("w") as f:
-            for path in [staging / "node", *sorted(site.rglob("*"))]:
+            for path in [staging / executable, *sorted(site.rglob("*"))]:
                 if path.is_file() and not path.is_symlink():
-                    print(digest(path), " " + str(path.relative_to(staging)), file=f)
+                    print(digest(path), " " + path.relative_to(staging).as_posix(), file=f)
         os.rename(site, runtime / "site")
-        os.rename(staging / "node", runtime / "node")
+        os.rename(staging / executable, runtime / executable)
         os.rename(docs_tmp, docs)
     print(f"Staged {node}, {count} npm package records and {len(records)} verified inputs")
 
