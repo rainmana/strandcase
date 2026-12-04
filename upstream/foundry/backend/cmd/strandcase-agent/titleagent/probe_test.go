@@ -156,7 +156,8 @@ func TestFoundryClientProbeMixedRoles(t *testing.T) {
 	result := x.call(t, x.req(ontologyagent.ProbeAsk, ontologyagent.ProbeTitle, ontologyagent.ProbeVerify, ontologyagent.ProbeDraft, ontologyagent.ProbeExtract))
 	for _, c := range result.Checks {
 		if c.Role == ontologyagent.ProbeTitle {
-			if !c.Passed || c.Reasoning || c.Seconds <= 0 {
+			// Fast local probes can complete within a single platform clock tick.
+			if !c.Passed || c.Reasoning || c.Seconds < 0 {
 				t.Fatal("incorrect title result", c)
 			}
 		} else if c.Passed || c.Failure != ontologyagent.ModelUnsupported || c.Detail != ontologyagent.ProbeNoDetail {
