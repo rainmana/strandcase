@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import tarfile
 import tempfile
 import zipfile
@@ -123,6 +124,21 @@ def omitted(directory, names):
     return []
 
 
+def linked(path):
+    # Directory junctions (including pnpm installations without Developer Mode)
+    # carry a Windows reparse tag and may not be reported as symbolic links.
+    return path.is_symlink() or (os.name == "nt" and
+                                 bool(path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT))
+
+
+def flat_copy(directory, names):
+    for name in names:
+        path = Path(directory) / name
+        if linked(path):
+            raise ValueError(f"Unexpected link within a Windows site file tree: {path}")
+    return []
+
+
 def flatten_windows_packages(standalone, site):
     # NSIS installs ordinary files. The pinned trace has a single resolved copy
     # per package, so Node can use its standard flat node_modules lookup. Refuse
@@ -140,12 +156,11 @@ def flatten_windows_packages(standalone, site):
             else:
                 yield path
 
-    def linked(path):
-        return path.is_symlink() or os.path.isjunction(path)
-
     for group in sorted(store.iterdir()):
         if group.name.startswith(OPTIMIZER_PACKAGES):
             continue
+        if linked(group) or not group.is_dir():
+            raise ValueError(f"Unexpected pnpm store entry: {group}")
         for package in entries(group / "node_modules"):
             name = package.relative_to(group / "node_modules")
             if name.as_posix() == "sharp":
@@ -167,7 +182,7 @@ def flatten_windows_packages(standalone, site):
     for name, package in packages.items():
         dest = site / "node_modules" / name
         dest.parent.mkdir(exist_ok=True, parents=True)
-        shutil.copytree(package, dest, symlinks=True)
+        shutil.copytree(package, dest, ignore=flat_copy)
     return traces
 
 
@@ -179,7 +194,10 @@ def stage_site(dist, site, windows=False):
     standalone = dist / "standalone"
     if windows:
         def skip_modules(directory, names):
-            return ["public", "node_modules"] if Path(directory) == standalone else []
+            if Path(directory) == standalone:
+                flat_copy(directory, set(names) - {"public", "node_modules"})
+                return ["public", "node_modules"]
+            return flat_copy(directory, names)
         shutil.copytree(standalone, site, symlinks=True, ignore=skip_modules)
         traces = flatten_windows_packages(standalone, site)
     else:
@@ -189,7 +207,7 @@ def stage_site(dist, site, windows=False):
     shutil.copytree(dist / "static", site / dist.name / "static", dirs_exist_ok=True)
     shutil.copytree(FOUNDRY / "public", site / "public")
     for f in site.rglob("*"):
-        if f.is_symlink() or os.path.isjunction(f):
+        if linked(f):
             if windows:
                 raise ValueError(f"The Windows workspace requires regular site files: {f}")
             target = f.resolve(strict=True)

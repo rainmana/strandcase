@@ -90,7 +90,10 @@ function Wait-FoundryWindow([string]$Shortcut, [string]$Workspace) {
         while ([DateTime]::UtcNow -lt $deadline) {
             foreach ($p in Get-InstalledProcesses) {
                 if ($p.MainWindowHandle -ne [IntPtr]::Zero -and $p.MainWindowTitle -like '*Foundry*' -and
-                    (Test-Path -LiteralPath "$Workspace\secrets\site-token")) { return $p }
+                    (Test-Path -LiteralPath "$Workspace\secrets\site-token")) {
+                    $null = $p.Handle  # Retain this app instance so ExitCode remains available after WM_CLOSE.
+                    return $p
+                }
             }
             if ($launched -and $launched.HasExited) {
                 throw "Shortcut process exited before its Foundry window was ready (code $($launched.ExitCode)). $(Get-StartupSummary $Workspace)"
@@ -131,11 +134,13 @@ $shortcut = Find-InstalledShortcut
 $temp = Join-Path ([IO.Path]::GetTempPath()) ("sc-" + [guid]::NewGuid().ToString("N").Substring(0, 12))
 $null = New-Item -ItemType Directory -Path $temp
 $oldData = $env:XDG_DATA_HOME
+$oldWebViewData = $env:WEBVIEW2_USER_DATA_FOLDER
 $workspace = Join-Path $temp "strandcase\workspace"
 $record = Join-Path $temp "fixture.json"
 $finished = $false
 try {
     $env:XDG_DATA_HOME = $temp
+    $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $temp 'webview'
     foreach ($step in 'create', 'before-crash', 'after-crash') {
         Write-Host "Opening the installed Start menu shortcut ($step)."
         $app = $null
@@ -180,6 +185,7 @@ try {
     Write-Host "Verified three shortcut launches, private owner and original document bytes, durable graph, normal quit and crash recovery."
 } finally {
     $env:XDG_DATA_HOME = $oldData
+    $env:WEBVIEW2_USER_DATA_FOLDER = $oldWebViewData
     try { Remove-Item -LiteralPath $temp -Recurse -Force }
     catch {
         if ($finished) { throw "The disposable workspace remained locked after shutdown." }

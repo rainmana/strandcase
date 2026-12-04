@@ -19,8 +19,8 @@ use windows_sys::Win32::{
     Foundation::{ERROR_INVALID_HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Console::{
-            AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent,
-            GetStdHandle, STD_INPUT_HANDLE, SetConsoleCtrlHandler,
+            AttachConsole, CTRL_BREAK_EVENT, CTRL_C_EVENT, GenerateConsoleCtrlEvent, GetStdHandle,
+            STD_INPUT_HANDLE, SetConsoleCtrlHandler,
         },
         JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -205,10 +205,10 @@ pub(crate) fn console_break() -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     check(unsafe { AttachConsole(target) })?;
-    let result = check(unsafe { SetConsoleCtrlHandler(Some(ignore_own_break), 1) })
-        .and_then(|()| check(unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) }));
-    unsafe { FreeConsole() };
-    result
+    check(unsafe { SetConsoleCtrlHandler(Some(ignore_own_break), 1) })?;
+    // This one-shot process exits immediately. Leave the handler installed
+    // until exit, since the console delivers its own broadcast asynchronously.
+    check(unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0) })
 }
 
 pub(super) fn watch_signals() -> io::Result<()> {

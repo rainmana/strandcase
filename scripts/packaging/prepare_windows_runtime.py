@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-from site_stage import NODE_DISTRIBUTIONS, digest
+from site_stage import NODE_DISTRIBUTIONS, digest, linked
 from workspace_runtime import DOCS, RUNTIME, build_payload
 
 
@@ -22,7 +22,7 @@ CHECKSUMS = NOTICES / "SHA256SUMS"
 def payload_files(root):
     for folder in ("workspace", NOTICES):
         for path in sorted((root / folder).rglob("*")):
-            if path.is_symlink() or os.path.isjunction(path):
+            if linked(path):
                 raise ValueError(f"Windows installers require regular payload files: {path}")
             if path.is_file() and path != root / CHECKSUMS:
                 yield path.relative_to(root)

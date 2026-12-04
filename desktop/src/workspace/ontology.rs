@@ -67,10 +67,10 @@ async fn available(endpoint: &Endpoint) -> Result<bool> {
 
 pub(super) fn start(program: &Path, services: &mut Services<'_>) -> Result<()> {
     let private = services.state.runtime.join("ontology-agent");
-    let mut dir = fs::DirBuilder::new();
     #[cfg(unix)]
-    dir.mode(0o700);
-    dir.create(&private)?;
+    fs::DirBuilder::new().mode(0o700).create(&private)?;
+    #[cfg(windows)]
+    fs::create_dir(&private)?;
     let addr = format!("127.0.0.1:{PORT}");
     let mut cmd = Command::new(program);
     cmd.env_clear()
