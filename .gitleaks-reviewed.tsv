@@ -121,6 +121,7 @@ upstream/foundry/backend/api/connectors_test.go	stripe-access-token	6cf0b4833ce3
 upstream/foundry/backend/api/event_sources_test.go	generic-api-key	c05ebedfee1150666b48581e9a4bd49bc3a058eb	816,1408
 upstream/foundry/backend/api/slack_connector_test.go	generic-api-key	39f776dab1c47101393c47af4ddab8979755dbd7	261
 upstream/foundry/backend/cmd/foundry/config_test.go	generic-api-key	492f255443efc3773c06b2518d382a74983a9ccd	151,153
+upstream/foundry/backend/cmd/foundry/config_test.go	generic-api-key	7cafd0be9d670c5aaeeebb4cecd43b10866c2854	153,155
 upstream/foundry/backend/connector/attio_test.go	generic-api-key	07cc96c32b5362e4382a1a92b4c30c1feebee91c	24
 upstream/foundry/backend/connector/calcom_test.go	generic-api-key	1ef567797f43f67fd25583114b4409760fa16fff	18
 upstream/foundry/backend/connector/databuddy_test.go	generic-api-key	8945a14458014849fd2631cfa3da6a8c415fe6c9	16

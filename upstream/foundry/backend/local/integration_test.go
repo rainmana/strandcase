@@ -220,7 +220,7 @@ func TestLocalMCPDeclaresAndAnswersTasks(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	auth, err := NewAuthenticator(token, &fakeDirectory{owner: &directory.User{ID: "owner"}}, fakeOntologies{}, logger)
 	require.NoError(t, err)
-	handler := IntegrationHandler(auth, nil, nil, config.DocumentsConfig{}, true, "http://localhost:3000", nil, logger)
+	handler := IntegrationHandler(auth, nil, nil, config.DocumentsConfig{}, config.AutomationsConfig{Enabled: true}, "http://localhost:3000", nil, logger)
 	call := func(method string, params map[string]any) map[string]any {
 		params["_meta"] = map[string]any{
 			mcp.MetaKeyProtocolVersion:    "2026-07-28",
