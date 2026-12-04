@@ -1,7 +1,7 @@
 //! Windows filesystem state, with the same durable layout as the Unix supervisor.
 use super::storage::Backend;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read, Write};
 use std::os::windows::ffi::OsStrExt;
@@ -48,6 +48,19 @@ fn wide(value: &OsStr) -> io::Result<Vec<u16>> {
     Ok(value)
 }
 
+// A known absolute local path can use the extended DOS path syntax, even on
+// systems that have disabled the process-wide Win32 long path policy.
+fn file_name(path: &Path) -> io::Result<Vec<u16>> {
+    if path.is_absolute()
+        && matches!(path.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+    {
+        let mut name = OsString::from(r"\\?\");
+        name.push(path);
+        return wide(&name);
+    }
+    wide(path.as_os_str())
+}
+
 fn file_at(
     path: &Path,
     access: u32,
@@ -56,7 +69,7 @@ fn file_at(
     flags: u32,
     security: *const SECURITY_ATTRIBUTES,
 ) -> io::Result<File> {
-    let name = wide(path.as_os_str())?;
+    let name = file_name(path)?;
     let handle = unsafe {
         CreateFileW(
             name.as_ptr(),
@@ -109,7 +122,7 @@ fn private_dir(path: &Path, uid: OwnerId) -> io::Result<()> {
 }
 
 fn make_dir(path: &Path) -> io::Result<()> {
-    let name = wide(path.as_os_str())?;
+    let name = file_name(path)?;
     acl::with_security(|attrs| unsafe { acl::check(CreateDirectoryW(name.as_ptr(), attrs)) })
 }
 
@@ -131,10 +144,25 @@ fn managed_path(input: &Path) -> io::Result<PathBuf> {
             "choose a named workspace on a local Windows drive",
         ));
     }
-    for part in path.components() {
+    for part in input.components().chain(path.components()) {
         if let Component::Normal(part) = part {
             let s = part.to_string_lossy();
-            if s.ends_with(['.', ' '])
+            let stem = s
+                .split('.')
+                .next()
+                .unwrap_or("")
+                .trim_end()
+                .to_ascii_uppercase();
+            let port = stem
+                .strip_prefix("COM")
+                .or_else(|| stem.strip_prefix("LPT"));
+            if matches!(
+                stem.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            ) || matches!(
+                port,
+                Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            ) || s.ends_with(['.', ' '])
                 || s.contains([':', '*', '?', '<', '>', '|', '"'])
                 || s.chars().any(char::is_control)
             {
@@ -168,7 +196,8 @@ fn open_root(input: &Path) -> io::Result<(PathBuf, OwnerId, WorkspaceLock)> {
         } else {
             SHARE
         };
-        let file = directory_handle(path, access, share)?;
+        // An attribute-only open does not participate in all NT share checks.
+        let file = directory_handle(path, access | FILE_TRAVERSE, share)?;
         if path == root {
             acl::private(&file, path, uid, true)?;
         }
@@ -254,8 +283,8 @@ fn runtime_dir(root: &Path, _: OwnerId) -> io::Result<PathBuf> {
 }
 
 fn publish_dir(staged: &Path, target: &Path) -> io::Result<()> {
-    let staged = wide(staged.as_os_str())?;
-    let target = wide(target.as_os_str())?;
+    let staged = file_name(staged)?;
+    let target = file_name(target)?;
     unsafe {
         acl::check(MoveFileExW(
             staged.as_ptr(),
@@ -401,6 +430,7 @@ mod tests {
         let sandbox = Sandbox::new();
         let state = sandbox.open().unwrap();
         assert!(sandbox.open().is_err());
+        assert!(fs::rename(&sandbox.0, sandbox.0.with_extension("moved")).is_err());
         let token = read_value(&state.secrets, "site-token", state.uid).unwrap();
         let sql = read_value(&state.runtime, "mysql-client.cnf", state.uid).unwrap();
         assert!(sql.contains("user=foundry\n"));
