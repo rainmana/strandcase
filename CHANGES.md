@@ -33,7 +33,7 @@ The paths below are relative to each imported tree. They describe the changes si
 ### Helix Foundry
 
 <details>
-<summary>Modified · 171 files</summary>
+<summary>Modified · 172 files</summary>
 
 ```text
 AGENTS.md
@@ -68,6 +68,7 @@ backend/integration/service.go
 backend/local/integration.go
 backend/local/integration_test.go
 backend/ontologyagent/generator.go
+backend/pkg/id/id.go
 backend/services/foundry-read/read.go
 backend/services/foundry-read/read_test.go
 backend/services/foundry-read/service.go
@@ -212,7 +213,7 @@ tests/unit/workspaces.test.ts
 </details>
 
 <details>
-<summary>Added · 31 files</summary>
+<summary>Added · 32 files</summary>
 
 ```text
 backend/agent/llm/output_limit.go
@@ -235,6 +236,7 @@ backend/local/strandcase_review_evidence.go
 backend/local/strandcase_review_evidence_test.go
 backend/local/strandcasejev/runner.go
 backend/local/strandcasejev/runner_test.go
+backend/pkg/id/id_test.go
 backend/services/foundry-read/strandcase_title_test.go
 backend/store/strandcase_document_upload_test.go
 patches/next@16.4.6.patch

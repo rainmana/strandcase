@@ -11,6 +11,7 @@ import (
 	"github.com/helixdb/helix-foundry/backend/store/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -62,10 +63,16 @@ func TestOntologyGenerationQueue(t *testing.T) {
 		claimed, err = db.ClaimPortableOntologyGeneration(ctx, "other-agent", time.Minute, "LOCAL:tag")
 		require.NoError(t, err)
 		require.Nil(t, claimed)
-		claimed, err = db.ClaimPortableOntologyGeneration(ctx, "draft-agent", time.Minute, "local:tag")
+		// On a long hostname the worker uses a full 64-character SHA-256 identity.
+		worker := strings.Repeat("a", 64)
+		claimed, err = db.ClaimPortableOntologyGeneration(ctx, worker, time.Minute, "local:tag")
 		require.NoError(t, err)
 		require.NotNil(t, claimed)
 		require.Equal(t, gen.ID, claimed.ID)
+		require.NoError(t, db.RenewOntologyGenerationLease(ctx, gen.ID, worker, time.Minute))
+		active, err := db.GetOntologyGeneration(ctx, gen.OntologyID, gen.ID)
+		require.NoError(t, err)
+		require.Equal(t, &worker, active.LeaseOwner)
 	})
 
 	// Two generations of one ontology would draft from the same base and race;

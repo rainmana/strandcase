@@ -211,7 +211,12 @@ jobs:
       - name: Test the Foundry Assistant adapters and native title integration
         if: runner.os == 'Linux'
         working-directory: upstream/foundry/backend
-        run: go test -mod=readonly ./agent ./agent/llm ./cmd/strandcase-agent/... ./services/foundry-read ./config
+        run: go test -mod=readonly ./agent ./agent/llm ./cmd/strandcase-agent/... ./services/foundry-read ./config ./pkg/id
+
+      - name: Test document staging, worker identities and the portable agent on the native filesystem
+        if: runner.os != 'Linux'
+        working-directory: upstream/foundry/backend
+        run: go test -mod=readonly ./cmd/strandcase-agent/titleagent ./pkg/id
 
       - name: Test evidence provenance, owner authentication and the decision subprocess
         if: runner.os == 'Linux'

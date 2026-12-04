@@ -9,6 +9,7 @@ from http.client import HTTPException
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -94,6 +95,34 @@ def listener_alive(port):
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
+def report_generation_failure(directory, model):
+    # Worker logs and model requests can contain owner data. Emit only fixed
+    # labels and database error numbers, never a line, URL, path or prompt.
+    labels = (
+        "claim ontology generation failed", "ontology generation attempt failed",
+        "finish ontology generation failed", "ontology generation lease lost",
+        "could not read the documents", "could not read the synced data",
+        "the ontology agent is unavailable", "generation staging is unavailable",
+        "generation staging directory unavailable", "staged document is unavailable",
+        "staged document changed", "staged document set fingerprint changed",
+        "data too long for column 'lease_owner'", "operation not permitted",
+        "permission denied", "no such file or directory", "connection refused",
+    )
+    found = set()
+    path = directory / "logs" / "foundry.log"
+    if path.is_file():
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                line = line.lower()
+                matches = [label for label in labels if label in line]
+                if matches:
+                    found.update(matches)
+                    found.update("MySQL " + code for code in re.findall(r"\berror (\d{4}) \([0-9a-z]{5}\)", line))
+    calls = sorted(set(model.calls) & {"title", "draft-probe", "document-draft", "unexpected"})
+    workspace.phase(f"Generation diagnostics: worker observations={sorted(found)}, "
+                    f"model calls={calls}, hostname bytes={len(socket.gethostname().encode())}")
+
+
 def verify_version(api, client, ws, ontology, generation, version_id, docset, doc):
     base = f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}"
     workflows = workspace.tool(client, "helix_foundry_list_workflows", {"workspace_id": ws})
@@ -166,6 +195,7 @@ def smoke(binary, extra_workspace_args=()):
             ai = api.call("GET", f"/v1/workspaces/{ws}/foundry/ai")["ai"]
             workspace.require(ai["default"]["models"]["draft"]["name"] == model.model and not ai.get("active"),
                               "The owner AI setting does not show the explicitly selected draft model")
+            workspace.phase("Uploading and completing the selected and unselected documents")
             ontology, docset, doc = owner.upload(client, api, ws)
             target = f"ontology:{ws}/{ontology}"
             other_set = workspace.action(client, "create_document_set", target, {"name": "Unselected notes"})["id"]
@@ -173,7 +203,12 @@ def smoke(binary, extra_workspace_args=()):
             api.call("POST", f"/v1/workspaces/{ws}/foundry/documents/{other_doc}:complete", {})
             model.document_id = doc
             base = f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}"
-            generation, version = owner.generate_version(api, base, GOAL, docset, load=False, timeout=120)
+            workspace.phase("Requesting the document draft and waiting for its saved version")
+            try:
+                generation, version = owner.generate_version(api, base, GOAL, docset, load=False, timeout=120)
+            except (RuntimeError, OSError, HTTPException):
+                report_generation_failure(directory, model)
+                raise
             before = verify_version(api, client, ws, ontology, generation, version, docset, doc)
             workspace.require("document-draft" in model.calls and "unexpected" not in model.calls,
                               "The installed agent did not draft from the uploaded document")
