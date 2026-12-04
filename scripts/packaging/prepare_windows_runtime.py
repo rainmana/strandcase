@@ -38,6 +38,30 @@ def check_executable(path):
             raise ValueError(f"Expected an AMD64 PE executable: {path}")
 
 
+def verify_node(path):
+    if sys.platform != "win32":
+        raise ValueError("Node Authenticode verification requires Windows")
+    check_executable(path)
+    # A PowerShell 7 build can pass an incompatible PSModulePath to Windows
+    # PowerShell 5.1. Load its own inbox security module from the system host.
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    env["STRANDCASE_VERIFY_NODE"] = str(path)
+    command = r"""$ErrorActionPreference = 'Stop'
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1"
+$s = Microsoft.PowerShell.Security\Get-AuthenticodeSignature -LiteralPath $env:STRANDCASE_VERIFY_NODE
+if ($s.Status -ne 'Valid') { throw "Node Authenticode status: $($s.Status) ($($s.StatusMessage))" }
+if ($s.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'OpenJS Foundation') {
+    throw "Unexpected Node signer: $($s.SignerCertificate.Subject)"
+}
+Write-Output "Node signer: $($s.SignerCertificate.Subject)"
+"""
+    subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command", command], env=env, check=True)
+    version = NODE_DISTRIBUTIONS["windows-amd64"].split("-")[1]
+    if subprocess.check_output([path, "--version"], text=True).strip() != version:
+        raise ValueError("Installed Node does not match the pinned runtime version")
+
+
 def verify(root):
     runtime, docs = root / "workspace", root / NOTICES
     expected = {*GO_HELPERS, "node.exe", "site"}
@@ -60,18 +84,7 @@ def verify(root):
         raise ValueError(f"Installed files missing from the fingerprint list: {sorted(expected_files)[:5]}")
     if sys.platform == "win32":
         # The official archive is pinned independently. Retain and verify its vendor signature.
-        command = """$s = Get-AuthenticodeSignature -LiteralPath $env:STRANDCASE_VERIFY_NODE
-if ($s.Status -ne 'Valid') { throw "Node Authenticode status: $($s.Status)" }
-if ($s.SignerCertificate.GetNameInfo('SimpleName', $false) -ne 'OpenJS Foundation') {
-    throw "Unexpected Node signer: $($s.SignerCertificate.Subject)"
-}
-Write-Output "Node signer: $($s.SignerCertificate.Subject)"
-"""
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
-                       env=dict(os.environ, STRANDCASE_VERIFY_NODE=str(runtime / "node.exe")), check=True)
-        version = NODE_DISTRIBUTIONS["windows-amd64"].split("-")[1]
-        if subprocess.check_output([runtime / "node.exe", "--version"], text=True).strip() != version:
-            raise ValueError("Installed Node does not match the pinned runtime version")
+        verify_node(runtime / "node.exe")
 
 
 def prepare(work, cache, config, site):
@@ -113,8 +126,11 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=Path, help="Write the Tauri CLI resource configuration here")
     parser.add_argument("--site-dist", type=Path, help="Reuse this checkout's cold local Foundry webpack build")
     parser.add_argument("--verify", type=Path, metavar="INSTALL_DIR", help="Check the installed workspace and notices")
+    parser.add_argument("--verify-node", type=Path, metavar="EXE", help="Verify the pinned Node runtime on Windows")
     args = parser.parse_args()
-    if args.verify:
+    if args.verify_node:
+        verify_node(args.verify_node.resolve(strict=True))
+    elif args.verify:
         root = args.verify.resolve(strict=True)
         check_executable(root / "strandcase.exe")
         verify(root)
