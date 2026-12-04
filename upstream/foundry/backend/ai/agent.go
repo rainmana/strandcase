@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package ai
 
 import (
@@ -200,7 +202,20 @@ func ReportOf(r ontologyagent.ProbeResult) ProbeReport {
 // setting that can't run is an *ontologygen.Failure worded by
 // ResolveFailure.
 func (r *Resolver) Draft(ctx context.Context, workspaceID string, providers []string) (ontologyagent.Draft, error) {
-	resolved, err := r.ResolveServed(ctx, workspaceID, providers)
+	var resolved Resolved
+	var err error
+	if name := r.Deployment.PortableDraftModel; name != "" {
+		model := Model{Name: name, Price: PriceFree{}}
+		// Turn requires model specs for its optional extraction and verification previews.
+		// The portable helper only calls the draft model.
+		resolved = Resolved{Source: SourceDefault, CallTimeout: r.Deployment.CallTimeout, Settings: Settings{
+			Provider: Ollama{BaseURL: "http://127.0.0.1:11434"},
+			Models:   Roles{Draft: model, Extract: model, Verify: model},
+		}}
+		err = resolved.CheckServed(providers)
+	} else {
+		resolved, err = r.ResolveServed(ctx, workspaceID, providers)
+	}
 	if err != nil {
 		return ontologyagent.Draft{}, Failure(ctx, ResolveFailure(err), err)
 	}

@@ -1,4 +1,6 @@
+// Modified by Strandcase contributors for portable document draft review.
 import { Fragment, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -15,6 +17,7 @@ import {
 } from "lucide-react";
 import type {
   AgentDraftQuestion,
+  OntologyVersion,
   FoundryDocumentSet,
 } from "../../../shared/wfe";
 import {
@@ -27,8 +30,13 @@ import {
   plural,
 } from "../../kit";
 import { paths } from "../../paths";
+import { usePortableDraftModel } from "../../portable-draft";
 import { canManage, useWorkspace } from "../../ui";
-import { documentSetQueries } from "../documents/documents-api";
+import { isRecord } from "../../../shared/json";
+import {
+  documentQueries,
+  documentSetQueries,
+} from "../documents/documents-api";
 import { enrichmentQuery } from "../workspace/enrichment-api";
 import {
   cluesText,
@@ -159,6 +167,7 @@ export function AgentTypes({
 }) {
   const { id: ws, role } = useWorkspace(),
     { id: o } = useOntology();
+  const portable = !!usePortableDraftModel();
   // While Helix has lookups off, Edit offers no Enrich people form to open.
   const paused =
     useQuery(enrichmentQuery(ws)).data?.availability ===
@@ -224,7 +233,7 @@ export function AgentTypes({
               {enriched && (
                 <EnrichmentNotes bundle={bundle} versionId={versionId} />
               )}
-              {enriched && canManage(role) && !paused && (
+              {enriched && canManage(role) && !portable && !paused && (
                 <ButtonLink
                   size="sm"
                   icon={UserSearch}
@@ -532,6 +541,120 @@ function SourceCellView({ cell }: { cell: SourceCell | null }) {
         <small className="hf-mono">{cell.props.join(", ")}</small>
       )}
     </span>
+  );
+}
+
+type DraftPassage = {
+  item: string;
+  docId: string;
+  quote: string;
+  sha256: string;
+  start: number;
+  end: number;
+};
+
+// Foundry stores the agent's original DraftView in the immutable version.
+// Older bundles and free-form rationale have no portable citation record.
+function documentDraftPassages(
+  version: OntologyVersion,
+  bundle: AgentBundle,
+): DraftPassage[] {
+  const view = version.definition?.draft;
+  const marker = isRecord(view) && view.strandcase_document_draft;
+  if (
+    version.source !== "ONTOLOGY_SOURCE_GENERATED" ||
+    !version.generationId ||
+    version.evidenceWithheld ||
+    !isRecord(marker) ||
+    marker.version !== 1 ||
+    typeof marker.set_id !== "string" ||
+    version.documentSetIds?.length !== 1 ||
+    marker.set_id !== version.documentSetIds[0] ||
+    !isRecord(marker.passages) ||
+    !bundle.ontology.ok
+  )
+    return [];
+
+  const items = [
+    ...bundle.ontology.value.types.map((t) => "type." + t.name),
+    ...bundle.ontology.value.links.map((l) => "link." + l.name),
+  ];
+  const passages: DraftPassage[] = [];
+  for (const item of items) {
+    const p = marker.passages[item];
+    if (
+      !isRecord(p) ||
+      bundle.items[item]?.status !== "proposed" ||
+      typeof p.doc_id !== "string" ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(p.doc_id) ||
+      typeof p.quote !== "string" ||
+      !p.quote.trim() ||
+      p.quote.length > 512 ||
+      typeof p.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/.test(p.sha256) ||
+      typeof p.start_byte !== "number" ||
+      !Number.isSafeInteger(p.start_byte) ||
+      p.start_byte < 0 ||
+      typeof p.end_byte !== "number" ||
+      !Number.isSafeInteger(p.end_byte) ||
+      p.end_byte - p.start_byte > 512 ||
+      p.end_byte - p.start_byte !== new TextEncoder().encode(p.quote).length
+    )
+      continue;
+    passages.push({
+      item,
+      docId: p.doc_id,
+      quote: p.quote,
+      sha256: p.sha256,
+      start: p.start_byte,
+      end: p.end_byte,
+    });
+  }
+  return passages;
+}
+
+export function DocumentDraftPassages({
+  version,
+  bundle,
+}: {
+  version: OntologyVersion;
+  bundle: AgentBundle;
+}) {
+  const { id, grantee } = useWorkspace();
+  const passages = grantee ? [] : documentDraftPassages(version, bundle);
+  const ids = [...new Set(passages.map((p) => p.docId))].sort();
+  const docs = useQuery({
+    ...documentQueries.byIds(id, ids),
+    enabled: ids.length > 0,
+  });
+  if (!passages.length) return null;
+  const uploads = new Map(
+    (docs.data || [])
+      .filter((doc) => !doc.source && doc.setId === version.documentSetIds?.[0])
+      .map((doc) => [doc.id, doc]),
+  );
+  return (
+    <section className="on-stack" aria-label="Cited source passages">
+      <h2>Cited source passages</h2>
+      {passages.map((p) => {
+        const doc = uploads.get(p.docId);
+        return (
+          <div key={p.item}>
+            <strong>{p.item}</strong>
+            <blockquote>{p.quote}</blockquote>
+            {doc ? (
+              <Link to={paths.dataDocument(doc.id)}>{doc.name || doc.id}</Link>
+            ) : (
+              <code>{p.docId}</code>
+            )}
+            <small title={`Staged text SHA-256: ${p.sha256}`}>
+              {" "}
+              · UTF-8 bytes [{p.start}, {p.end}) in staged text
+            </small>
+          </div>
+        );
+      })}
+    </section>
   );
 }
 

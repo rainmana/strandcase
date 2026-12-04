@@ -1,5 +1,6 @@
-// Modified by Strandcase contributors to remove product analytics.
+// Modified by Strandcase contributors to remove analytics and show the portable draft model.
 import "./workspace.css";
+import { usePortableDraftModel } from "../../portable-draft";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -109,6 +110,25 @@ type CardFields = {
 type Picks = Record<FoundryAiRole, AI.ModelPick>;
 
 export function AiTab() {
+  const draftModel = usePortableDraftModel();
+  if (draftModel)
+    return (
+      <Panel title="AI models">
+        <strong>Portable document drafts</strong>
+        <p>
+          Strandcase uses <code>{draftModel}</code> in local Ollama to draft
+          types and links from uploaded text documents.
+        </p>
+        <p>
+          Restart with a different <code>--draft-model</code> to change models.
+          Graph loading, extraction, and Ask require the full ontology agent.
+        </p>
+      </Panel>
+    );
+  return <ProviderSettings />;
+}
+
+function ProviderSettings() {
   const { id, role, notify, onboarding } = useWorkspace(),
     qc = useQueryClient(),
     navigate = useNavigate();

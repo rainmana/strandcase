@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors for portable document draft review.
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { History } from "lucide-react";
@@ -12,6 +13,7 @@ import {
   formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
+import { usePortableDraftModel } from "../../portable-draft";
 import { RefreshFailed, useWorkspace } from "../../ui";
 import { formatLabel, versionFormat } from "./format";
 import { generationTitle, versionRows } from "./model";
@@ -31,6 +33,7 @@ export function VersionsSection() {
   const { id } = useWorkspace(),
     { id: o, ontology } = useOntology(),
     navigate = useNavigate();
+  const portable = !!usePortableDraftModel();
   const versions = useQuery(ontologyQueries.versions(id, o)),
     generations = useQuery(ontologyQueries.generations(id, o));
   // The versions are the page; the generations only name them and add the
@@ -75,7 +78,11 @@ export function VersionsSection() {
       <Section
         id="on-versions"
         title="Schema versions"
-        description="Each generation drafts a new version of this ontology’s types, links and rules. Making an older one current rolls back."
+        description={
+          portable
+            ? "Open a saved version to review its types, links and sources."
+            : "Each generation drafts a new version of this ontology’s types, links and rules. Making an older one current rolls back."
+        }
       >
         {versions.data && <RefreshFailed query={versions} />}
         {versions.data && <RefreshFailed query={generations} />}
@@ -178,26 +185,33 @@ export function VersionsSection() {
                   </span>
                 ),
               },
-              {
-                key: "actions",
-                label: <span className="hf-sr-only">Actions</span>,
-                // No type icon: the column holds buttons, not values.
-                className: "on-actions",
-                width: 185,
-                sortable: false,
-                render: (r) =>
-                  r.row.kind === "version" &&
-                  versions.isSuccess && (
-                    <span onClick={(e) => e.stopPropagation()}>
-                      <MakeCurrent
-                        version={{ ...r.row.version, isCurrent: r.isCurrent }}
-                        currentId={currentId}
-                        variant="secondary"
-                        size="sm"
-                      />
-                    </span>
-                  ),
-              },
+              ...(portable
+                ? []
+                : [
+                    {
+                      key: "actions",
+                      label: <span className="hf-sr-only">Actions</span>,
+                      // No type icon: the column holds buttons, not values.
+                      className: "on-actions",
+                      width: 185,
+                      sortable: false,
+                      render: (r: (typeof rows)[number]) =>
+                        r.row.kind === "version" &&
+                        versions.isSuccess && (
+                          <span onClick={(e) => e.stopPropagation()}>
+                            <MakeCurrent
+                              version={{
+                                ...r.row.version,
+                                isCurrent: r.isCurrent,
+                              }}
+                              currentId={currentId}
+                              variant="secondary"
+                              size="sm"
+                            />
+                          </span>
+                        ),
+                    },
+                  ]),
             ]}
           />
         )}

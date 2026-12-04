@@ -134,8 +134,11 @@ def model_reply(body):
 class OntologyModelFixture:
     model = "strandcase-fixture:local"
 
-    def __init__(self):
+    chat_reply = staticmethod(model_reply)
+
+    def __init__(self, port=0):
         self.calls = []
+        self.port = port
 
     def verify_role_calls(self):
         """Require the actual agent's role probes, draft preview and subsequent load."""
@@ -189,7 +192,7 @@ class OntologyModelFixture:
 
             do_GET = do_POST = respond
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler)
         self.thread = Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.origin = f"http://127.0.0.1:{self.server.server_port}"
@@ -212,7 +215,7 @@ class OntologyModelFixture:
                     "model_info": {"general.architecture": "qwen3", "qwen3.context_length": 65536}}
         if path != "/api/chat":
             raise ValueError("unexpected fixture route")
-        kind, answer = model_reply(body)
+        kind, answer = self.chat_reply(body)
         self.calls.append(kind)
         message = {"role": "assistant", "content": ""}
         if isinstance(answer, tuple):

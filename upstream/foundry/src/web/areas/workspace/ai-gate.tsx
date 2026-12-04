@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to show the local document draft capability.
+import { usePortableDraftModel } from "../../portable-draft";
 import "./workspace.css";
 import { useEffect, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -26,9 +28,13 @@ export { isAiNotConfigured };
  * that can't be read counts as one: the WFE still refuses the work without
  * a provider (FOUNDRY_AI_NOT_CONFIGURED), and nothing waits on it for good.
  */
-export function useAiConfigured(): boolean | undefined {
+export function useAiConfigured(
+  role: "draft" | "general" = "general",
+): boolean | undefined {
   const { id } = useWorkspace();
-  const ai = useQuery({ ...aiQuery(id), enabled: LOCAL });
+  const draftModel = usePortableDraftModel();
+  const ai = useQuery({ ...aiQuery(id), enabled: LOCAL && !draftModel });
+  if (draftModel) return role === "draft";
   if (!LOCAL) return true;
   if (ai.data) return inForce(ai.data).source !== "none";
   return ai.isPending ? undefined : true;
@@ -52,6 +58,16 @@ export function AiGate({
   className?: string;
 }) {
   const { role, name } = useWorkspace();
+  const draftModel = usePortableDraftModel();
+  if (draftModel)
+    return (
+      <div role="note" className={cx("wk-pro-gate", className)}>
+        <div className="wk-pro-gate-text">
+          <strong>{action} requires the full ontology agent</strong>
+          <p>This workspace is running the portable document draft agent.</p>
+        </div>
+      </div>
+    );
   const owner = role === "owner";
   return (
     <div role="note" className={cx("wk-pro-gate", className)}>

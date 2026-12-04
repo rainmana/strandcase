@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors to remove product analytics.
+// Modified by Strandcase contributors to remove product analytics and support portable document drafts.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -33,6 +33,7 @@ import {
   formatRelative,
 } from "../../kit";
 import { paths } from "../../paths";
+import { usePortableDraftModel } from "../../portable-draft";
 
 import { canManage, useWorkspace } from "../../ui";
 import { ConnectData } from "../data/connect-data";
@@ -57,6 +58,7 @@ import {
 import { goalData } from "./goal-prompt";
 import {
   STEP_COPY,
+  PORTABLE_STEP_COPY,
   companyDomain,
   companyFlow,
   databaseChoices,
@@ -454,7 +456,9 @@ export function NewOntologyPage() {
     [redrafting, setRedrafting] = useState(false);
   // Locally, the first draft waits for an AI provider: the ontology is
   // still created, and its page says why its draft didn't start.
-  const aiReady = useAiConfigured();
+  const aiReady = useAiConfigured("draft");
+  const portable = !!usePortableDraftModel();
+  const stepCopy = portable ? PORTABLE_STEP_COPY : STEP_COPY;
   // Set once the ontology exists (or on Cancel): these are no longer kept.
   const created = useRef(false);
   const { domain, company, drafted, goal } = flow;
@@ -506,6 +510,7 @@ export function NewOntologyPage() {
       goal,
     },
     {
+      portableDraft: portable,
       databases: choices,
       projects: databases.data?.map((p) => p.project),
       connectors: connectors.data?.connectors?.filter(
@@ -520,7 +525,7 @@ export function NewOntologyPage() {
   const ontologyName = name.trim() || wizard.derivedName;
   const at = wizard.steps.findIndex((s) => s.id === wizard.current),
     step = wizard.steps[at]!;
-  const choosing = onboarding && !own;
+  const choosing = onboarding && !own && !portable;
   // The chosen data as the goal's draft reads it.
   const sources = useGoalSources({ chosen, chosenEvents, chosenSets });
   // Each call starts only when its start changed the flow, and its answer
@@ -609,10 +614,15 @@ export function NewOntologyPage() {
   const autoStarted = useRef<string | null>(null);
   useEffect(() => {
     const researchId = company?.research.id;
-    if (step.id !== "goal" || !researchId || autoStarted.current === researchId)
+    if (
+      portable ||
+      step.id !== "goal" ||
+      !researchId ||
+      autoStarted.current === researchId
+    )
       return;
     if (writeGoal(true)) autoStarted.current = researchId;
-  }, [step.id, company?.research.id, !!sources]);
+  }, [portable, step.id, company?.research.id, !!sources]);
   // A draft that lands puts the cursor in the goal it wrote.
   const goalField = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -714,7 +724,7 @@ export function NewOntologyPage() {
       keep(id, { ...entry, ontologyId: o });
       const [to, state] = await generateOntology(id, o, {
         ...request.generate,
-        loadWhenReady: true,
+        loadWhenReady: !portable,
       }).then(
         (res): [string, Arrival] => [
           paths.generation(o, res.generation!.id),
@@ -815,7 +825,7 @@ export function NewOntologyPage() {
             chosenSets={chosenSets}
             fieldRef={goalField}
           >
-            {company && (
+            {!portable && company && (
               <div className="on-goal-draft">
                 {flow.draft.kind === "failed" && (
                   <p className="hf-form-error" role="alert">
@@ -853,15 +863,21 @@ export function NewOntologyPage() {
       case "review":
         return (
           <>
-            <p className="on-muted">
-              Foundry creates {ontologyName || "the ontology"} on{" "}
-              {database?.kind === "existing"
-                ? "the database you chose"
-                : "a new Helix database"}
-              , then its agent drafts it from what you chose. Once the draft is
-              ready, Foundry makes it current and loads it, and emails you when
-              you can ask it questions.
-            </p>
+            {portable ? (
+              <p className="on-muted">
+                {ontologyName} will be saved with its draft version.
+              </p>
+            ) : (
+              <p className="on-muted">
+                Foundry creates {ontologyName || "the ontology"} on{" "}
+                {database?.kind === "existing"
+                  ? "the database you chose"
+                  : "a new Helix database"}
+                , then its agent drafts it from what you chose. Once the draft
+                is ready, Foundry makes it current and loads it, and emails you
+                when you can ask it questions.
+              </p>
+            )}
             <details
               className="on-advanced"
               // Open while what it holds keeps the review from creating.
@@ -897,7 +913,7 @@ export function NewOntologyPage() {
   };
 
   const message = error instanceof Error ? error.message : "";
-  const connecting = adding !== null && (
+  const connecting = !portable && adding !== null && (
     <ConnectData
       initialKind={adding}
       signIn={signIn}
@@ -952,7 +968,7 @@ export function NewOntologyPage() {
       <Page width="narrow">
         <PageHeader breadcrumbs={crumbs} title={title} />
         {connecting}
-        {sending && (
+        {!portable && sending && (
           <EventSourceSendDialog
             connectorId={sending}
             onClose={() => setSending(null)}
@@ -1019,10 +1035,10 @@ export function NewOntologyPage() {
           <div className="on-step">
             <header className="on-step-head">
               <h2>
-                {STEP_COPY[step.id].title}
+                {stepCopy[step.id].title}
                 {step.optional && <small>Optional</small>}
               </h2>
-              <p>{STEP_COPY[step.id].text}</p>
+              <p>{stepCopy[step.id].text}</p>
             </header>
             {body()}
             <div className="on-generate-foot">
@@ -1106,7 +1122,7 @@ export function NewOntologyPage() {
               <div className="hf-form-actions">
                 {wizard.back ? (
                   <Button onClick={() => go(wizard.back!)}>Back</Button>
-                ) : onboarding ? (
+                ) : onboarding && !portable ? (
                   <Button
                     onClick={() => {
                       setOwn(false);
@@ -1115,9 +1131,9 @@ export function NewOntologyPage() {
                   >
                     Back
                   </Button>
-                ) : (
+                ) : !onboarding ? (
                   <Button onClick={cancel}>Cancel</Button>
-                )}
+                ) : null}
                 {wizard.next ? (
                   <Button
                     variant="primary"

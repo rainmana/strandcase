@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package model
 
 import (
@@ -195,6 +197,9 @@ type OntologyGenerationInput struct {
 	// and loaded once stored (OntologyGenerationOutcome.Load), and its
 	// requester emailed when that ends (FoundryNotifyOntologyReady).
 	LoadWhenReady bool `json:"load_when_ready,omitempty"`
+	// A pending portable draft belongs to this local model across restarts.
+	PortableDraftModel string   `json:"strandcase_draft_model,omitempty"`
+	PortableDocuments  []string `json:"strandcase_document_ids,omitempty"`
 }
 
 // FirstDraftLoadTokenPrefix, then the generation's id, is the client token

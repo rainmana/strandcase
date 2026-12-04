@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package store
 
 import (
@@ -119,13 +121,27 @@ FROM foundry_ontology_generations WHERE ontology_id=? ORDER BY created_at DESC, 
 // Nil means none is due. One that was answered comes with its TurnState.
 // One waiting for answers is never due.
 func (s *mysqlDB) ClaimOntologyGeneration(ctx context.Context, workerID string, lease time.Duration) (*model.OntologyGeneration, error) {
+	return s.claimGeneration(ctx, workerID, lease, "")
+}
+
+// ClaimPortableOntologyGeneration leases only jobs explicitly requested for this local model.
+// A different launch mode must never replay these documents into a saved remote provider.
+func (s *mysqlDB) ClaimPortableOntologyGeneration(ctx context.Context, workerID string, lease time.Duration, draftModel string) (*model.OntologyGeneration, error) {
+	if draftModel == "" {
+		return nil, errors.New("portable draft model required")
+	}
+	return s.claimGeneration(ctx, workerID, lease, draftModel)
+}
+
+func (s *mysqlDB) claimGeneration(ctx context.Context, workerID string, lease time.Duration, draftModel string) (*model.OntologyGeneration, error) {
 	columns := strings.TrimSuffix(ontologyGenerationColumns, ", NULL") + generationStateColumn
 	return claimLease(ctx, s.root, "ontology generation", "foundry_ontology_generations", workerID, lease, func(tx *sql.Tx) (*model.OntologyGeneration, string, error) {
 		gen, err := scanOntologyGeneration(tx.QueryRowContext(ctx, "SELECT "+columns+`
 FROM foundry_ontology_generations
-WHERE (status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6))
+WHERE ((status='queued' AND next_attempt_at <= NOW(6)) OR (status='running' AND lease_until < NOW(6)))
+  AND BINARY COALESCE(JSON_UNQUOTE(JSON_EXTRACT(input, '$.strandcase_draft_model')), '') = BINARY ?
 ORDER BY next_attempt_at, id
-LIMIT 1 FOR UPDATE SKIP LOCKED`))
+LIMIT 1 FOR UPDATE SKIP LOCKED`, draftModel))
 		if err != nil {
 			return nil, "", err
 		}

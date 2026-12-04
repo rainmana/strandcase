@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package ai
 
 import (
@@ -36,8 +38,9 @@ type Deployment struct {
 	Rules    Rules
 	Catalog  *Catalog
 	// Local is a local install: no plan is sold, so owners bring keys freely.
-	Local       bool
-	CallTimeout time.Duration
+	PortableDraftModel string
+	Local              bool
+	CallTimeout        time.Duration
 }
 
 // Current is the default in force: the configured one, else the one a local
@@ -97,6 +100,16 @@ func NewDeployment(cfg *config.Config) (*Deployment, error) {
 		return nil, err
 	}
 	d.Catalog = catalog
+	if a.PortableDraftModel != "" {
+		if !d.Local || !a.AllowPrivateHosts || a.Default.Provider != "" || cfg.Host.DetectedAI != nil {
+			return nil, errors.New("portable document drafting needs a local workspace with no general AI default")
+		}
+		if err := ModelName(a.PortableDraftModel); err != nil {
+			return nil, fmt.Errorf("portable draft model: %w", err)
+		}
+		d.PortableDraftModel = a.PortableDraftModel
+		return d, nil
+	}
 	for _, name := range a.Kinds {
 		kind, err := ParseKind(name)
 		if err != nil {

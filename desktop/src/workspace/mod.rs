@@ -100,6 +100,9 @@ struct Options {
     /// Supervise this full ontology agent on loopback. Its GetInfo must match Foundry's contract.
     #[arg(long, value_name = "EXECUTABLE")]
     ontology_agent: Option<PathBuf>,
+    /// Draft a reviewable ontology from local documents with this installed Ollama model.
+    #[arg(long, value_name = "MODEL", conflicts_with_all = ["ontology_agent", "ollama_model", "title_agent_port"])]
+    draft_model: Option<String>,
     /// Loopback port of an independently running read title agent.
     #[arg(long, value_name = "PORT")]
     title_agent_port: Option<NonZeroU16>,
@@ -153,7 +156,7 @@ fn workspace_ports(
     mcp_port: u16,
     title_agent_port: Option<NonZeroU16>,
     local_title: bool,
-    full_agent: bool,
+    agent: Option<ontology::Agent<'_>>,
     backend: storage::Backend,
 ) -> Result<Vec<u16>> {
     let mut ports = vec![
@@ -165,14 +168,16 @@ fn workspace_ports(
     if site {
         ports.push(3000);
     }
-    if full_agent {
+    if agent.is_some() {
         ports.push(ontology::PORT);
     }
     if local_title {
         ports.push(LOCAL_TITLE_PORT);
-        if mcp_port == OLLAMA_PORT || title_agent_port.is_some_and(|p| p.get() == OLLAMA_PORT) {
-            return Err(format!("port {OLLAMA_PORT} is required by local Ollama").into());
-        }
+    }
+    if (local_title || matches!(agent, Some(ontology::Agent::Draft(_))))
+        && (mcp_port == OLLAMA_PORT || title_agent_port.is_some_and(|p| p.get() == OLLAMA_PORT))
+    {
+        return Err(format!("port {OLLAMA_PORT} is required by local Ollama").into());
     }
     if ports.contains(&mcp_port) {
         return Err(format!("MCP port {mcp_port} conflicts with another workspace service").into());
@@ -192,7 +197,7 @@ fn check_ports(
     mcp_port: u16,
     title_agent_port: Option<NonZeroU16>,
     local_title: bool,
-    full_agent: bool,
+    agent: Option<ontology::Agent<'_>>,
     backend: storage::Backend,
 ) -> Result<PortGuard> {
     #[cfg(windows)]
@@ -202,7 +207,7 @@ fn check_ports(
         mcp_port,
         title_agent_port,
         local_title,
-        full_agent,
+        agent,
         backend,
     )?;
     #[cfg(target_os = "macos")]
@@ -549,11 +554,12 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         .environment(&program, |key| env::var_os(key))?;
     let install = Installation::current()?;
     let foundry = install.bundled_program("foundry", opts.foundry.as_deref())?;
-    let ontology_agent = opts
+    let agent = opts
         .ontology_agent
         .as_deref()
-        .map(|path| install.path_program("ontology-agent", Some(path)))
-        .transpose()?;
+        .map(ontology::Agent::Upstream)
+        .or_else(|| opts.draft_model.as_deref().map(ontology::Agent::Draft));
+    let agent_program = agent.map(|agent| agent.program(&install)).transpose()?;
     let local_title = opts
         .ollama_model
         .as_ref()
@@ -598,7 +604,7 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         mcp_port,
         opts.title_agent_port,
         local_title.is_some(),
-        ontology_agent.is_some(),
+        agent,
         state.backend,
     )?;
     let client = Client::builder()
@@ -614,8 +620,8 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         #[cfg(windows)]
         job: windows_process::Job::new()?,
     };
-    if let Some(program) = &ontology_agent {
-        ontology::start(program, &mut services)?;
+    if let Some((agent, program)) = agent.zip(agent_program) {
+        ontology::start(agent, &program, &mut services)?;
     }
     if let Some((program, model)) = &local_title {
         let ready_file = state.runtime.join("ollama-title.ready");
@@ -696,11 +702,17 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         .env("HELIX_FOUNDRY__ONTOLOGY__AGENT__WORK_DIR", &work)
         .env("HELIX_FOUNDRY__AI__DEFAULT__PROVIDER", "none")
         .env("HELIX_FOUNDRY__SLACK__ENABLED", "false");
-    if let Some((_, model)) = local_title {
+    let title = if let Some(model) = opts.draft_model.as_deref() {
+        api.env("HELIX_FOUNDRY__AI__PORTABLE_DRAFT_MODEL", model);
+        Some((model, ontology::PORT))
+    } else {
+        local_title.map(|(_, model)| (model.as_str(), LOCAL_TITLE_PORT))
+    };
+    if let Some((model, port)) = title {
         api.env("HELIX_FOUNDRY__READ__LOCAL_TITLE__MODEL", model)
             .env(
                 "HELIX_FOUNDRY__READ__LOCAL_TITLE__ADDR",
-                format!("127.0.0.1:{LOCAL_TITLE_PORT}"),
+                format!("127.0.0.1:{port}"),
             );
     }
     if let Some(port) = opts.title_agent_port {
@@ -718,7 +730,11 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
 
     let token = state.secrets.join("site-token");
     if let Some((node, entry)) = site {
-        services.start(site::command(&node, &entry, &token, mcp_port)?, "site", 30)?;
+        let mut web = site::command(&node, &entry, &token, mcp_port)?;
+        if let Some(model) = opts.draft_model.as_deref() {
+            web.env("STRANDCASE_DRAFT_MODEL", model);
+        }
+        services.start(web, "site", 30)?;
         services.ready("Foundry site", |_| Ok(site_owner_ready(&client)))?;
         println!("Foundry site: http://localhost:3000");
     }
@@ -833,7 +849,7 @@ mod option_tests {
                 "required by local Ollama",
             ),
         ] {
-            let err = workspace_ports(false, mcp, title, true, false, storage::Backend::Versity)
+            let err = workspace_ports(false, mcp, title, true, None, storage::Backend::Versity)
                 .unwrap_err();
             assert!(err.to_string().contains(error), "{err}");
         }

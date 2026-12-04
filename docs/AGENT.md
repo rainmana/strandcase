@@ -1,5 +1,27 @@
 # Ontology and title agents
 
+## Draft an ontology from documents on Windows, macOS or Linux
+
+Choose an installed local Ollama model that supports JSON output. Start Ollama on its loopback address and pass that model’s name to the installed Strandcase executable. For example, replace `MODEL:TAG` with the name shown by `ollama list`.
+
+```sh
+strandcase desktop --draft-model 'MODEL:TAG'
+```
+
+For the browser UI, use `strandcase workspace --site --draft-model 'MODEL:TAG'`. On macOS the executable in the installed app is `/Applications/Strandcase.app/Contents/MacOS/strandcase`. The existing workspace and owner MCP endpoint work with either command. The helper ships in the installer. The owner supplies Ollama and the model weights.
+
+1. Upload one to five UTF-8 plain-text or Markdown documents to one document set. Together the files can contain up to 24 KiB. The request must also fit the selected model’s available context.
+2. Create an ontology, select that set, and describe what you want to model. Strandcase sends the selected documents to the local model. Each proposed type or link must identify a selected document and quote a passage present in it. The helper records the document SHA-256 and the byte range of the first exact occurrence of that quotation in the UTF-8 source. It checks the link endpoints. The owner judges whether the passage supports the proposal.
+3. Open the resulting schema version to review the types, links, and their rationales. Foundry saves the draft in the workspace. It remains readable after restarting with Ollama offline. Exporting the saved definition includes the cited passages. Loading graph data, extracting facts and answering graph questions require additional agent capabilities.
+
+The portable mode uses Foundry’s streaming `Turn` protocol. Its model selection lasts for the process and preserves the workspace’s saved full-agent configuration. [Public protocol](../upstream/foundry/backend/pb/proto/ontology_agent/v1/agent.proto) · [Installed-package acceptance test](../scripts/ci/smoke_document_draft.py)
+
+## Product history and the review workflow
+
+Palantir reports releasing Gotham for intelligence users in 2008 and Foundry for commercial data integration in 2016. In 2017 Airbus announced Skywise, built with Palantir to bring aviation data together. HelixDB describes Helix Foundry as its own open-source implementation of an ontology workflow. Strandcase’s source and licenses come from Helix Foundry, HelixDB and their dependencies. [Palantir SEC filing](https://www.sec.gov/Archives/edgar/data/1321655/000119312521323920/d178745d10q.htm) · [Airbus launch](https://www.airbus.com/en/newsroom/press-releases/2017-06-airbus-launches-skywise-aviations-open-data-platform) · [HelixDB’s account](https://www.helix-db.com/content/foundry/open-source-palantir-foundry-alternative-for-ontologies)
+
+Palantir distinguishes object and link types from the underlying records and provides a review step for proposed schema changes. A peer-reviewed account of the N3C Enclave describes how recording inputs and retaining immutable artifacts supported reproducible analysis. Strandcase applies these ideas by saving a draft version with source quotations and reopening that exact version for review. [Objects, links and their types](https://www.palantir.com/docs/foundry/object-permissioning/overview) · [Ontology proposal review](https://www.palantir.com/docs/foundry/ontologies/review-ontology-proposals) · [N3C Enclave study](https://pmc.ncbi.nlm.nih.gov/articles/PMC7454687/)
+
 ## Use the full ontology agent on Ubuntu
 
 An Ubuntu 24.04 amd64 workspace can supervise an owner-supplied Helix Foundry ontology agent. Use the absolute path to a trusted Linux executable. Strandcase starts it on loopback port 50051, shares the workspace's document staging directory, checks its gRPC contract and stops it with the workspace. The installer leaves procurement of this executable to the owner. [Agent provenance and third-party licenses](LICENSING.md#ontology-agent)
@@ -38,7 +60,7 @@ strandcase desktop --ollama-model 'MODEL:TAG'
 strandcase workspace --site --ollama-model 'MODEL:TAG'
 ```
 
-The launcher starts the packaged helper, probes the model on `127.0.0.1:11434`, pins its digest for the session and stops the helper on workspace shutdown. A workspace without an active AI setting uses this route for title requests. Existing workspace or deployment AI settings take precedence. Foundry’s general **Test and save** flow checks draft, Ask, extract, verify and title together. The local helper can certify the title role. Creating a non-sample ontology generation through Foundry still requires the general AI setting and a compatible full agent. [Workspace setup](MCP.md) · [Foundry’s title routing](../upstream/foundry/backend/services/foundry-read/title.go)
+The launcher starts the packaged helper, probes the model on `127.0.0.1:11434`, pins its digest for the session and stops the helper on workspace shutdown. A workspace without an active AI setting uses this route for title requests. Existing workspace or deployment AI settings take precedence. Foundry’s general **Test and save** flow checks draft, Ask, extract, verify and title together. The local helper can certify the title role. Use the portable document draft mode above, or configure a full agent for generation in this title-only setup. [Workspace setup](MCP.md) · [Foundry’s title routing](../upstream/foundry/backend/services/foundry-read/title.go)
 
 For a workspace with a separate, configured full agent, the existing manual route is also available. Start `strandcase-title-agent -model 'MODEL:TAG'` in one terminal and `strandcase workspace --title-agent-port 50052` in another. The saved setting must select that local Ollama model with free pricing for document extraction, which Foundry also uses for generation titles. Select other local ports for a standalone helper with `-port` and `-ollama-url`. [Foundry’s title model selection](../upstream/foundry/backend/ai/agent.go)
 

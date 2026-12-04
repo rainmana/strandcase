@@ -185,34 +185,38 @@ func (s *Server) probeRole(ctx context.Context, c probeCheck, result *probeResul
 	if m.Name != s.model {
 		return failure("unsupported", "none")
 	}
-	if c.Role != "title" {
+	window := titleContext
+	if c.Role == "draft" && s.files != nil {
+		window = draftContext
+	} else if c.Role != "title" {
 		return failure("unsupported", "none")
 	}
-	revision, show, f := s.inspect(ctx, m.Revision)
+	m, obs, f := s.localModel(ctx, m, window)
+	if obs != nil {
+		result.Ollama = obs
+	}
 	if f != "" {
-		return failure(f, "none")
+		detail := "none"
+		if f == "context_too_long" {
+			detail = "context_too_small"
+		}
+		return failure(f, detail)
 	}
-	obs := observed(revision, show)
-	if obs == nil {
-		return failure("malformed", "none")
+	if c.Role == "draft" {
+		startInput := startInput{Workflow: "Model the relationship in this note.", Goals: []string{}}
+		_, usage, f := s.propose(ctx, startInput, []draftDocument{{ID: "probe-note", Text: "Harbor Lab monitors Beacon Station."}}, "probe-set", m)
+		result.Usage.Input += usage.Input
+		result.Usage.Output += usage.Output
+		if f != "" {
+			return failure(f, "none")
+		}
+		return outcome{Passed: &passed{Seconds: time.Since(start).Seconds(), Reasoning: false}}
 	}
-	result.Ollama = obs
-	if !slices.Contains(show.Capabilities, "completion") {
-		return failure("unsupported", "none")
-	}
-	window := min(obs.Context, titleContext)
-	if m.Context != nil {
-		window = *m.Context
-	}
-	if window > maxContext || window > obs.Context || (s.pinnedContext != 0 && window > s.pinnedContext) {
-		return failure("context_too_long", "context_too_small")
-	}
-	m.Context = &window
-	m.Revision = revision
 	// Exercise exactly the same text inference that serves a Foundry generation title.
 	const goal = "Organize an archive of photographs by collection."
 	text, usage, f := s.titleChat(ctx, goal, m)
-	result.Usage = usage // title is unique in a request; all other checks make no model calls.
+	result.Usage.Input += usage.Input
+	result.Usage.Output += usage.Output
 	if f == "text_missing" {
 		return failure("malformed", "text_missing")
 	}
@@ -223,6 +227,30 @@ func (s *Server) probeRole(ctx context.Context, c probeCheck, result *probeResul
 		return failure("malformed", "none")
 	}
 	return outcome{Passed: &passed{Seconds: time.Since(start).Seconds(), Reasoning: false}}
+}
+
+// localModel pins one validated local model to the requested (or default) context window.
+func (s *Server) localModel(ctx context.Context, m modelSpec, defaultWindow uint32) (modelSpec, *observation, string) {
+	revision, show, f := s.inspect(ctx, m.Revision)
+	if f != "" {
+		return m, nil, f
+	}
+	obs := observed(revision, show)
+	if obs == nil {
+		return m, nil, "malformed"
+	}
+	if !slices.Contains(show.Capabilities, "completion") {
+		return m, obs, "unsupported"
+	}
+	window := min(obs.Context, defaultWindow)
+	if m.Context != nil {
+		window = *m.Context
+	}
+	if window > maxContext || window > obs.Context || (s.pinnedContext != 0 && window > s.pinnedContext) {
+		return m, obs, "context_too_long"
+	}
+	m.Context, m.Revision = &window, revision
+	return m, obs, ""
 }
 
 func observed(revision string, show modelShow) *observation {

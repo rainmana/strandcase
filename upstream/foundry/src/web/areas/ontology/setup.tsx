@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to support portable document drafts.
 import {
   useEffect,
   useId,
@@ -32,6 +33,7 @@ import {
 } from "../../kit";
 import { sentence } from "../../api";
 import { paths } from "../../paths";
+import { usePortableDraftModel } from "../../portable-draft";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorsQuery } from "../data/data-api";
 import { SignInReturn } from "../data/sign-in";
@@ -54,6 +56,7 @@ import {
   DRAFT_STEPS,
   ONTOLOGY_STEPS,
   STEP_COPY,
+  PORTABLE_STEP_COPY,
   draftWizard,
   generationPicks,
   generationTitle,
@@ -128,6 +131,7 @@ export function ReadyToReview({
     { id: o, ontology } = useOntology();
   const version = useQuery(ontologyQueries.version(id, o, versionId)).data
     ?.version;
+  const portable = !!usePortableDraftModel();
   if (!version) return null;
   const currentId = ontology.currentVersionId || "";
   return (
@@ -141,7 +145,7 @@ export function ReadyToReview({
           <ButtonLink size="sm" to={paths.version(o, version.id)}>
             Review
           </ButtonLink>
-          {(current || !currentId) && (
+          {!portable && (current || !currentId) && (
             <MakeCurrent
               version={version}
               currentId={currentId}
@@ -246,7 +250,9 @@ export function SetupFlow({
     [error, setError] = useState<unknown>(null);
   // Locally, drafting waits for an AI provider: the WFE refuses it until an
   // owner chooses one.
-  const aiReady = useAiConfigured();
+  const aiReady = useAiConfigured("draft");
+  const portable = !!usePortableDraftModel();
+  const stepCopy = portable ? PORTABLE_STEP_COPY : STEP_COPY;
   // Why the current version can't be loaded, besides its rules (NotLoaded
   // says that).
   const refusal = useMemo(
@@ -284,6 +290,7 @@ export function SetupFlow({
       goal,
     },
     {
+      portableDraft: portable,
       // Loading until the API sources to start with are known.
       connectors: chosenEvents
         ? connectors.data?.connectors?.filter(
@@ -444,10 +451,14 @@ export function SetupFlow({
     }
   };
 
+  const steps = portable ? (["draft", "current"] as const) : ONTOLOGY_STEPS;
   const done = 2 + (drafting && at === 0 ? 0 : 1) + reached,
     next =
-      STEP_COPY[drafting ? wizard.steps[at]!.id : ONTOLOGY_STEPS[reached]!]
-        .title;
+      stepCopy[
+        drafting
+          ? wizard.steps[at]!.id
+          : steps[Math.min(reached, steps.length - 1)]!
+      ].title;
   return (
     <SignInReturn.Provider
       value={{
@@ -476,13 +487,15 @@ export function SetupFlow({
             Set it up
           </button>
         }
-        subtitle={`${done} of 7 required steps done${minimised ? ` · Next: ${next}` : ""}`}
+        subtitle={`${Math.min(done, portable ? 5 : 7)} of ${portable ? 5 : 7} required steps done${minimised && (!portable || done < 5) ? ` · Next: ${next}` : ""}`}
         actions={
-          <AgentSetup
-            ontology={{ ...ontology, setup }}
-            keepSample={keepSample}
-            compact
-          />
+          !portable && (
+            <AgentSetup
+              ontology={{ ...ontology, setup }}
+              keepSample={keepSample}
+              compact
+            />
+          )
         }
       >
         {!minimised && (
@@ -506,7 +519,7 @@ export function SetupFlow({
               // for answers to the agent's questions.
               const underWay =
                   !drafting && s.id === "draft" && setup.step === "draft",
-                copy = STEP_COPY[s.id],
+                copy = stepCopy[s.id],
                 state = drafting
                   ? i === at
                     ? "current"
@@ -631,9 +644,9 @@ export function SetupFlow({
                 </FlowStep>
               );
             })}
-            {ONTOLOGY_STEPS.map((step, i) => {
+            {steps.map((step, i) => {
               if (step === "draft") return null;
-              const copy = STEP_COPY[step],
+              const copy = stepCopy[step],
                 state =
                   i < reached
                     ? "done"

@@ -35,6 +35,11 @@ type probeFixture struct {
 
 func newProbeFixture(t *testing.T) *probeFixture {
 	t.Helper()
+	return newInferenceFixture(t, nil)
+}
+
+func newInferenceFixture(t *testing.T, draft func(user string) string) *probeFixture {
+	t.Helper()
 	x := &probeFixture{}
 	x.digest.Store(strings.Repeat("b", 64))
 	x.chat.Store(goodReply)
@@ -62,13 +67,26 @@ func newProbeFixture(t *testing.T) *probeFixture {
 			Messages []struct{ Role, Content string }
 		}
 		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Model != testModel || req.Think || req.Stream ||
-			req.Tools != nil || req.Format != nil || req.Options.Context != 4096 || req.Options.Output != 128 || len(req.Messages) != 2 ||
+			req.Tools != nil || len(req.Messages) != 2 ||
 			req.Messages[0].Role != "system" || req.Messages[1].Role != "user" || req.Messages[1].Content == "" {
-			t.Error("unexpected title inference wire shape")
+			t.Error("unexpected local inference wire shape")
+			return
 		}
 		x.calls.Add(1)
 		if x.retag.Load() {
 			x.digest.Store(strings.Repeat("a", 64))
+		}
+		if draft != nil && string(req.Format) == `"json"` {
+			if req.Options.Context != 8192 || req.Options.Output != 2048 {
+				t.Error("unexpected draft inference limits")
+			}
+			json.NewEncoder(w).Encode(map[string]any{"model": testModel, "done": true, "done_reason": "stop",
+				"message":           map[string]string{"role": "assistant", "content": draft(req.Messages[1].Content)},
+				"prompt_eval_count": 31, "eval_count": 21})
+			return
+		}
+		if req.Format != nil || req.Options.Context != 4096 || req.Options.Output != 128 {
+			t.Error("unexpected title inference limits or format")
 		}
 		w.Write([]byte(x.chat.Load().(string)))
 	})

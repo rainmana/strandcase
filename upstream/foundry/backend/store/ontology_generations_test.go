@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package store_test
 
 import (
@@ -46,6 +48,25 @@ func TestOntologyGenerationQueue(t *testing.T) {
 			Status: model.OntologyGenerationSucceeded, Result: draft(suffix), Model: "claude-opus-5-5", InputTokens: 1000, OutputTokens: 100,
 		}
 	}
+
+	t.Run("leases a portable draft only to the chosen local model", func(t *testing.T) {
+		ctx := context.Background()
+		db := newStore(t)
+		ontologyID = sampleOntology(t, db, workspaceID, "GEN-ONT").ID
+		gen := newGeneration("P")
+		gen.Input.PortableDraftModel = "local:tag"
+		require.NoError(t, db.EnqueueOntologyGeneration(ctx, gen, perHour))
+		claimed, err := db.ClaimOntologyGeneration(ctx, "full-agent", time.Minute)
+		require.NoError(t, err)
+		require.Nil(t, claimed)
+		claimed, err = db.ClaimPortableOntologyGeneration(ctx, "other-agent", time.Minute, "LOCAL:tag")
+		require.NoError(t, err)
+		require.Nil(t, claimed)
+		claimed, err = db.ClaimPortableOntologyGeneration(ctx, "draft-agent", time.Minute, "local:tag")
+		require.NoError(t, err)
+		require.NotNil(t, claimed)
+		require.Equal(t, gen.ID, claimed.ID)
+	})
 
 	// Two generations of one ontology would draft from the same base and race;
 	// another ontology of the workspace drafts on its own.

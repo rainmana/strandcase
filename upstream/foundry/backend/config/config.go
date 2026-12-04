@@ -1465,6 +1465,8 @@ type AgentLimits struct {
 // the deployment's default, the provider kinds an owner may choose for a
 // workspace instead, and how a choice is tested before it is used.
 type AIConfig struct {
+	// PortableDraftModel is an explicit local launch setting for the bundled document drafter.
+	PortableDraftModel string `koanf:"portable_draft_model"`
 	// Default is the deployment's provider. Hosted it is Helix's Claude and
 	// required; locally it is the install's own, and none while Provider is
 	// empty, so model work is refused until an owner chooses one.

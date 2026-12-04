@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package store
 
 import (
@@ -564,6 +566,11 @@ func (u Unimplemented) SetOntologyGenerationTitle(context.Context, string, strin
 	u.unimplemented("SetOntologyGenerationTitle")
 	return nil
 }
+func (u Unimplemented) ClaimPortableOntologyGeneration(context.Context, string, time.Duration, string) (*model.OntologyGeneration, error) {
+	u.unimplemented("ClaimPortableOntologyGeneration")
+	return nil, nil
+}
+
 func (u Unimplemented) ClaimOntologyGeneration(context.Context, string, time.Duration) (*model.OntologyGeneration, error) {
 	u.unimplemented("ClaimOntologyGeneration")
 	return nil, nil

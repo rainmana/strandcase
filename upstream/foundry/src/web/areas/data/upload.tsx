@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to support a text-only file chooser.
 // Modified by Strandcase contributors to allow storage-only local text uploads.
 import { useRef, useState, type DragEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,7 +32,10 @@ import { UploadCard, useUploads } from "../documents/uploads";
 export const carriesFiles = (e: DragEvent) =>
   [...(e.dataTransfer?.types || [])].includes("Files");
 
-export function useDataUpload(onUpload?: (setId: string) => void) {
+export function useDataUpload(
+  onUpload?: (setId: string) => void,
+  accept?: string,
+) {
   const { id, role, notify } = useWorkspace(),
     manage = canManage(role),
     qc = useQueryClient(),
@@ -151,7 +155,9 @@ export function useDataUpload(onUpload?: (setId: string) => void) {
         type="file"
         multiple
         hidden
-        accept={DOCUMENT_FORMATS.flatMap((f) => f.extensions).join(",")}
+        accept={
+          accept ?? DOCUMENT_FORMATS.flatMap((f) => f.extensions).join(",")
+        }
         aria-label="Choose documents"
         onChange={(e) => {
           void upload([...(e.target.files || [])], choosing.current);

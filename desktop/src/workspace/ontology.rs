@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Supervise an owner-supplied ontology agent using Foundry's local gRPC contract.
-use super::Services;
+//! Supervise the selected ontology agent using Foundry's local gRPC contract.
+use super::{Installation, OLLAMA_PORT, Services};
 use crate::Result;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use tonic::transport::Endpoint;
@@ -13,6 +13,21 @@ use tonic::transport::Endpoint;
 pub(super) const PORT: u16 = 50051;
 const SCHEMA_VERSION: &str =
     include_str!("../../../upstream/foundry/backend/pb/proto/ontology_agent/v1/schema/VERSION");
+
+#[derive(Clone, Copy)]
+pub(super) enum Agent<'a> {
+    Upstream(&'a Path),
+    Draft(&'a str),
+}
+
+impl Agent<'_> {
+    pub(super) fn program(self, install: &Installation) -> Result<PathBuf> {
+        match self {
+            Self::Upstream(path) => install.path_program("ontology-agent", Some(path)),
+            Self::Draft(_) => install.bundled_program("strandcase-title-agent", None),
+        }
+    }
+}
 
 // GetInfo is the sole RPC used by the launcher. These field numbers are from
 // ontology_agent/v1/agent.proto; prost skips the other response fields.
@@ -22,12 +37,14 @@ struct Info {
     contract_version: String,
     #[prost(string, tag = "3")]
     tools_version: String,
+    #[prost(string, tag = "6")]
+    build: String,
     #[prost(string, tag = "9")]
     extraction_prompt_version: String,
 }
 
 impl Info {
-    fn validate(&self) -> Result<()> {
+    fn validate(&self, agent: Agent<'_>) -> Result<()> {
         let expected = SCHEMA_VERSION.split_whitespace().next().unwrap();
         if self.contract_version != expected {
             return Err(format!(
@@ -35,17 +52,24 @@ impl Info {
             )
             .into());
         }
-        if self.tools_version.is_empty() || self.extraction_prompt_version.is_empty() {
-            return Err(
-                "ontology agent GetInfo did not identify its graph tools and extraction prompt"
-                    .into(),
-            );
+        match agent {
+            Agent::Upstream(_)
+                if self.tools_version.is_empty() || self.extraction_prompt_version.is_empty() =>
+            {
+                Err(
+                    "ontology agent GetInfo did not identify its graph tools and extraction prompt"
+                        .into(),
+                )
+            }
+            Agent::Draft(_) if self.build != "strandcase-draft/1" => {
+                Err("the installed helper does not support portable document drafting".into())
+            }
+            _ => Ok(()),
         }
-        Ok(())
     }
 }
 
-async fn available(endpoint: &Endpoint) -> Result<bool> {
+async fn available(endpoint: &Endpoint, agent: Agent<'_>) -> Result<bool> {
     let Ok(channel) = endpoint.connect().await else {
         return Ok(false);
     };
@@ -61,11 +85,11 @@ async fn available(endpoint: &Endpoint) -> Result<bool> {
         )
         .await
         .map_err(|_| "ontology agent failed the Foundry GetInfo RPC")?;
-    response.get_ref().validate()?;
+    response.get_ref().validate(agent)?;
     Ok(true)
 }
 
-pub(super) fn start(program: &Path, services: &mut Services<'_>) -> Result<()> {
+pub(super) fn start(agent: Agent<'_>, program: &Path, services: &mut Services<'_>) -> Result<()> {
     let private = services.state.runtime.join("ontology-agent");
     #[cfg(unix)]
     fs::DirBuilder::new().mode(0o700).create(&private)?;
@@ -77,35 +101,52 @@ pub(super) fn start(program: &Path, services: &mut Services<'_>) -> Result<()> {
         .current_dir(&private)
         .env("HOME", &private)
         .env("TMPDIR", &private)
-        .stdin(Stdio::null())
-        .args(["serve", "--addr", &addr, "--files-root"])
-        .arg(services.state.root.join("work"))
-        .args([
-            "--allow-private-model-hosts",
-            "--max-concurrent-turns",
-            "2",
-            "--max-concurrent-reads",
-            "8",
-            "--max-concurrent-asks",
-            "4",
-            "--max-concurrent-titles",
-            "4",
-            "--max-concurrent-probes",
-            "1",
-            "--drain-secs",
-            "100",
-        ]);
+        .stdin(Stdio::null());
+    let work = services.state.root.join("work");
+    let grace = match agent {
+        Agent::Upstream(_) => {
+            cmd.args(["serve", "--addr", &addr, "--files-root"])
+                .arg(&work)
+                .args([
+                    "--allow-private-model-hosts",
+                    "--max-concurrent-turns",
+                    "2",
+                    "--max-concurrent-reads",
+                    "8",
+                    "--max-concurrent-asks",
+                    "4",
+                    "--max-concurrent-titles",
+                    "4",
+                    "--max-concurrent-probes",
+                    "1",
+                    "--drain-secs",
+                    "100",
+                ]);
+            120
+        }
+        Agent::Draft(model) => {
+            cmd.arg("-files-root")
+                .arg(&work)
+                .arg("-port")
+                .arg(PORT.to_string())
+                .arg("-ollama-url")
+                .arg(format!("http://127.0.0.1:{OLLAMA_PORT}"))
+                .arg("-model")
+                .arg(model);
+            10
+        }
+    };
     super::set_platform_environment(&mut cmd);
     #[cfg(unix)]
     cmd.env("PATH", "/usr/bin:/bin");
-    services.start(cmd, "ontology-agent", 120)?;
+    services.start(cmd, "ontology-agent", grace)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
     let endpoint = Endpoint::from_shared(format!("http://{addr}"))?;
     services.ready("ontology agent", |_| {
         runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(3), available(&endpoint))
+            tokio::time::timeout(Duration::from_secs(3), available(&endpoint, agent))
                 .await
                 .map_err(|_| "ontology agent GetInfo timed out")?
         })
@@ -124,26 +165,65 @@ mod tests {
         assert!(defaults.ontology_agent.is_none());
         let flags = Options::try_parse_from(["workspace", "--ontology-agent", "./agent"]).unwrap();
         assert_eq!(flags.ontology_agent.as_deref(), Some(Path::new("./agent")));
-        let ports = |mcp, enabled| {
-            workspace_ports(false, mcp, None, false, enabled, storage::Backend::Versity)
-        };
-        assert!(!ports(8081, false).unwrap().contains(&PORT));
-        assert!(ports(8081, true).unwrap().contains(&PORT));
-        assert!(ports(PORT, true).is_err());
+        let full = Agent::Upstream(Path::new("./agent"));
+        let draft = Agent::Draft("archive:local");
+        let ports =
+            |mcp, agent| workspace_ports(false, mcp, None, false, agent, storage::Backend::Versity);
+        assert!(!ports(8081, None).unwrap().contains(&PORT));
+        for agent in [full, draft] {
+            assert!(ports(8081, Some(agent)).unwrap().contains(&PORT));
+            assert!(ports(PORT, Some(agent)).is_err());
+        }
+        assert!(ports(OLLAMA_PORT, Some(draft)).is_err());
     }
 
     #[test]
-    fn rejects_old_contract_and_title_only_services() {
+    fn draft_is_opt_in_and_requires_the_bundled_port_and_model_routes() {
+        assert!(
+            Options::try_parse_from(["workspace"])
+                .unwrap()
+                .draft_model
+                .is_none()
+        );
+        let draft = ["workspace", "--draft-model", "archive:local"];
+        assert_eq!(
+            Options::try_parse_from(draft)
+                .unwrap()
+                .draft_model
+                .as_deref(),
+            Some("archive:local")
+        );
+        for other in [
+            ["--ontology-agent", "./agent"],
+            ["--ollama-model", "other"],
+            ["--title-agent-port", "50052"],
+        ] {
+            assert!(Options::try_parse_from(draft.into_iter().chain(other)).is_err());
+        }
+    }
+
+    #[test]
+    fn checks_the_contract_and_capability_of_the_selected_agent() {
+        let full = Agent::Upstream(Path::new("./agent"));
+        let draft = Agent::Draft("archive:local");
         let mut info = Info {
             contract_version: "4.35.0".into(),
             tools_version: "tools".into(),
             extraction_prompt_version: "prompt".into(),
+            build: "upstream".into(),
         };
-        info.validate().unwrap();
+        info.validate(full).unwrap();
+        assert!(info.validate(draft).is_err());
         info.contract_version = "4.30.0".into();
-        assert!(info.validate().is_err());
+        assert!(info.validate(full).is_err());
         info.contract_version = "4.35.0".into();
         info.tools_version.clear();
-        assert!(info.validate().is_err());
+        info.build = "strandcase-title/1".into();
+        assert!(info.validate(full).is_err());
+        assert!(info.validate(draft).is_err());
+        info.build = "strandcase-draft/1".into();
+        info.validate(draft).unwrap();
+        info.contract_version = "4.30.0".into();
+        assert!(info.validate(draft).is_err());
     }
 }

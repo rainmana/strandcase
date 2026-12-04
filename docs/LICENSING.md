@@ -23,7 +23,7 @@ When distributing source or object code, include the Apache license, mark modifi
 
 ## Ubuntu workspace distribution
 
-The package keeps Apache-2.0 project notices under `/usr/lib/Strandcase/licenses/`, alongside Rust/UI notices and exact source archives for target crates declaring MPL-2.0 alone. Under `/usr/share/doc/strandcase/`, each Go service has its own binary inventory, selected build inputs, license texts and covered sources. The site includes Node’s third-party license text, npm and asset notices, and corresponding Liberation font source. The separate Claude subscription agent SDK and model weights are outside this package. The optional Strandcase title helper ships with its own binary-specific Go notices. [Site packaging](../scripts/packaging/site_stage.py) · [Go evidence collector](../scripts/packaging/foundry_licenses.py) · [Title agent](AGENT.md)
+The package keeps Apache-2.0 project notices under `/usr/lib/Strandcase/licenses/`, alongside Rust/UI notices and exact source archives for target crates declaring MPL-2.0 alone. Under `/usr/share/doc/strandcase/`, each Go service has its own binary inventory, selected build inputs, license texts and covered sources. The site includes Node’s third-party license text, npm and asset notices, and corresponding Liberation font source. The separate Claude subscription agent SDK and model weights are outside this package. The Strandcase title and document draft helper ships with its own binary-specific Go notices. Its portable draft implementation is Apache-2.0. An owner who chooses local inference supplies Ollama and the model under their respective terms. [Site packaging](../scripts/packaging/site_stage.py) · [Go evidence collector](../scripts/packaging/foundry_licenses.py) · [Title agent](AGENT.md)
 
 ## Apple Silicon workspace distribution
 
@@ -88,6 +88,8 @@ done
 ```
 
 ### Ontology agent
+
+In November 2026 a HelixDB maintainer said they intend to publish the agent’s Rust source. The issue gives no release date or source location. Strandcase implements its portable drafting role from the published protocol. [Upstream source request and response](https://github.com/HelixDB/helix-foundry/issues/381#issuecomment-7084780241)
 
 Foundry distributes its Rust ontology agent separately. The Strandcase import pins 0.1.4 at image index `sha256:9ca5906bc02d0a14ac7caa8c5297bb236bc7f15638df703a4b40c3049e208b63`. That Linux amd64 executable reported contract 4.30.0. On December 2, 2026, upstream pinned 0.1.5 at `sha256:7b0bb198f23244fe6c094006b2e051a668539e675c6b0075d5af217f9d64df23`. Its verified amd64 executable (SHA-256 `edcf0024b927064fe126db2ad744449c1e4cba08b2d3b6d0a71f71f32b4af3b7`) reported build `0.1.0+edd11ed` and contract 4.35.0 via gRPC, matching Strandcase’s Go client. Both image indexes list Linux amd64 and arm64. Only amd64 was executed in this assessment. [Strandcase import](../upstream/foundry/local/compose.yaml) · [Upstream 0.1.5 pin](https://github.com/HelixDB/helix-foundry/blob/9568682bc44b4c73e29ad097cd0b4462c25af1d7/local/compose.yaml#L34) · [Go client](../upstream/foundry/backend/ontologyagent/client.go)
 

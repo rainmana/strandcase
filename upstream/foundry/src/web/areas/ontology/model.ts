@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to support portable document drafts.
 import { parse } from "smol-toml";
 import type {
   AgentBundleDefinition,
@@ -3209,6 +3210,7 @@ export function companyFlow(
  * connectors, its document sets and its documents.
  */
 export type WizardFacts = {
+  portableDraft?: boolean;
   databases?: readonly DatabaseChoice[];
   projects?: readonly Project[];
   connectors?: readonly Connector[];
@@ -3250,6 +3252,7 @@ export type WizardStep<Id extends string = WizardStepId> = {
  * out when there are none), and the chosen document sets.
  */
 export type GenerateSources = {
+  loadWhenReady?: false;
   eventSources?: [FoundryEventSourcePick, ...FoundryEventSourcePick[]];
   documentSetIds: string[];
 } & (
@@ -3333,6 +3336,26 @@ export const STEP_COPY: Record<
   },
 };
 
+export const PORTABLE_STEP_COPY = {
+  ...STEP_COPY,
+  sources: {
+    title: "Choose a document folder",
+    text: "Select one folder of uploaded plain-text or Markdown files for your draft.",
+  },
+  review: {
+    title: "Review and create",
+    text: "Your local model will save a draft version for you to review.",
+  },
+  draft: {
+    title: "Generate a draft",
+    text: "Draft an ontology from the text in the selected folder.",
+  },
+  current: {
+    title: "Review the draft",
+    text: "Open the saved version to inspect the proposed types and links.",
+  },
+};
+
 // "Stripe", "Stripe and Shop", "a, b, c and 2 more".
 const listText = (names: string[]) =>
   new Intl.ListFormat("en", { style: "long", type: "conjunction" }).format(
@@ -3343,6 +3366,32 @@ const listText = (names: string[]) =>
 const countText = (n: number, one: string) =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : one + "s"}`;
 const hasTables = (c: Connector) => (c.tables || []).length > 0;
+
+/** Limits on an uploaded folder passed to the bundled document agent. */
+export function portableFolderProblem(
+  docs: readonly FoundryDocument[],
+): string | undefined {
+  const uploaded = docs.filter((d) => d.status === "uploaded");
+  if (!uploaded.length)
+    return "Upload a plain-text or Markdown document to this folder.";
+  if (uploaded.length > DOCUMENTS_PER_SET)
+    return `Choose a folder with at most ${DOCUMENTS_PER_SET} documents.`;
+  if (
+    uploaded.some(
+      (d) => d.mediaType !== "text/plain" && d.mediaType !== "text/markdown",
+    )
+  ) {
+    return "Choose a folder containing only plain-text or Markdown documents.";
+  }
+  if (uploaded.some((d) => d.sizeBytes === "0"))
+    return "Each document in the folder must contain text.";
+  if (
+    uploaded.reduce((total, d) => total + Number(d.sizeBytes || 0), 0) >
+    24 * 1024
+  ) {
+    return "Choose a folder with at most 24 KiB of text in total.";
+  }
+}
 
 /**
  * Whether a generation can read an API source in `mode`, or why not: through
@@ -3465,9 +3514,40 @@ export function setSourcesText(documents: readonly FoundryDocument[]) {
  */
 export function generationSources(
   draft: Pick<DraftChoices, "connectorIds" | "eventSources" | "setIds">,
-  facts: Pick<WizardFacts, "connectors" | "sets" | "documents">,
+  facts: Pick<
+    WizardFacts,
+    "connectors" | "sets" | "documents" | "portableDraft"
+  >,
 ): { state: StepState; request: GenerateSources; tables: number } {
   const blocked = (reason: string): StepState => ({ kind: "blocked", reason });
+  if (facts.portableDraft) {
+    const sets =
+      facts.sets?.filter((s) => !s.connector && draft.setIds.has(s.id)) || [];
+    const request = {
+      noConnectors: true,
+      documentSetIds: sets.map((s) => s.id),
+      loadWhenReady: false,
+    } as const;
+    const set = sets[0];
+    const docs =
+      facts.documents?.filter(
+        (d) => d.setId === set?.id && d.status === "uploaded",
+      ) || [];
+    let state: StepState;
+    if (!facts.sets || !facts.documents) state = { kind: "loading" };
+    else if (sets.length !== 1 || !set)
+      state = blocked("Choose one folder of uploaded text files.");
+    else {
+      const reason = portableFolderProblem(docs);
+      state = reason
+        ? blocked(reason)
+        : {
+            kind: "ready",
+            summary: `${setLabel(set)}: ${countText(docs.length, "document")}`,
+          };
+    }
+    return { state, request, tables: 0 };
+  }
   const all = facts.connectors || [],
     connectors = all.filter((c) => !isEventSource(c.kind)),
     sources = all.filter((c) => isEventSource(c.kind)),
@@ -3728,7 +3808,10 @@ export function startingEventSources(
 // from them sends.
 function choiceSteps(
   draft: DraftChoices,
-  facts: Pick<WizardFacts, "connectors" | "sets" | "documents">,
+  facts: Pick<
+    WizardFacts,
+    "connectors" | "sets" | "documents" | "portableDraft"
+  >,
 ): {
   steps: WizardStep<WizardStepId & DraftStepId>[];
   generate: GenerateChoices;
@@ -3844,14 +3927,14 @@ export function newOntologyWizard(
   const ready = (summary: string): StepState => ({ kind: "ready", summary }),
     blocked = (reason: string): StepState => ({ kind: "blocked", reason }),
     loading: StepState = { kind: "loading" };
-  const company = draft.company,
+  const company = facts.portableDraft ? null : draft.company,
     answered = company
       ? [...company.answers.values()].filter((a) => a.trim()).length
       : 0;
   const choices = choiceSteps(draft, facts);
   const derivedName =
     [
-      draft.draftedName,
+      facts.portableDraft ? undefined : draft.draftedName,
       company?.research.suggestedName,
       titleFromGoal(draft.goal),
     ]
@@ -3887,22 +3970,26 @@ export function newOntologyWizard(
     }
     return ready("");
   })(pick);
-  const { done, ...at } = walk(
-    WIZARD_STEPS,
-    [
-      {
-        id: "company",
-        optional: true,
-        state: company
-          ? ready(
-              `${company.research.companyName || company.research.domain || "Your company"}: ${countText(answered, "answer")}`,
-            )
-          : { kind: "skipped" },
-      },
-      ...choices.steps,
-    ],
-    requested,
-  );
+  const companyStep: WizardStep = {
+    id: "company",
+    optional: true,
+    state: company
+      ? ready(
+          `${company.research.companyName || company.research.domain || "Your company"}: ${countText(answered, "answer")}`,
+        )
+      : { kind: "skipped" },
+  };
+  const { done, ...at } = facts.portableDraft
+    ? walk<WizardStepId>(
+        ["sources", "goal", "review"],
+        choices.steps,
+        requested,
+      )
+    : walk<WizardStepId>(
+        WIZARD_STEPS,
+        [companyStep, ...choices.steps],
+        requested,
+      );
   const holds = done && database.kind === "ready" && !!pick;
   return {
     ...at,
@@ -3990,7 +4077,10 @@ export function firstOntologyName(
  */
 export function draftWizard(
   draft: DraftChoices,
-  facts: Pick<WizardFacts, "connectors" | "sets" | "documents">,
+  facts: Pick<
+    WizardFacts,
+    "connectors" | "sets" | "documents" | "portableDraft"
+  >,
   requested: string | null,
 ): DraftWizard {
   const choices = choiceSteps(draft, facts);

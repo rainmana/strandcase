@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to support portable document drafts.
 import { useEffect, useState } from "react";
 import {
   Link,
@@ -17,6 +18,7 @@ import {
   Section,
 } from "../../kit";
 import { paths } from "../../paths";
+import { usePortableDraftModel } from "../../portable-draft";
 import { canManage, useWorkspace } from "../../ui";
 import { connectorsQuery } from "../data/data-api";
 import { SignInReturn } from "../data/sign-in";
@@ -34,6 +36,7 @@ import { GoalPanel, SourcesPicker, type EventChoices } from "./generate-parts";
 import {
   MAX_GOAL,
   STEP_COPY,
+  PORTABLE_STEP_COPY,
   generationSources,
   startingEventSources,
   startingGoal,
@@ -178,7 +181,9 @@ export function GeneratePage() {
     [pending, setPending] = useState(false);
   // Locally, drafting waits for an AI provider: the WFE refuses it until an
   // owner chooses one.
-  const aiReady = useAiConfigured();
+  const aiReady = useAiConfigured("draft");
+  const portable = !!usePortableDraftModel();
+  const stepCopy = portable ? PORTABLE_STEP_COPY : STEP_COPY;
   const sources = generationSources(
     {
       connectorIds: chosen,
@@ -189,6 +194,7 @@ export function GeneratePage() {
       connectors: connectors.data?.connectors?.filter(
         (c) => keepSample || !isSampleConnector(c),
       ),
+      portableDraft: portable,
       sets: setChoices,
       documents: documents.data,
     },
@@ -255,7 +261,11 @@ export function GeneratePage() {
         <PageHeader
           breadcrumbs={crumbs}
           title="Generate an ontology"
-          subtitle="Foundry’s agent reads your synced tables and documents and drafts the types, links and mappings between them. The draft becomes a new version; your current one stays until you choose otherwise."
+          subtitle={
+            portable
+              ? "Draft types and links from a folder of local documents and save the version for review."
+              : "Foundry’s agent reads your synced tables and documents and drafts the types, links and mappings between them. The draft becomes a new version; your current one stays until you choose otherwise."
+          }
         />
         <div className="on-stack">
           <GoalPanel
@@ -269,8 +279,8 @@ export function GeneratePage() {
           />
           <Section
             id="on-sources"
-            title={STEP_COPY.sources.title}
-            description={STEP_COPY.sources.text}
+            title={stepCopy.sources.title}
+            description={stepCopy.sources.text}
           >
             <SourcesPicker
               chosen={chosen}
@@ -337,7 +347,7 @@ export function GeneratePage() {
                   goalChars > MAX_GOAL ||
                   goalText === null ||
                   chosenSets === null ||
-                  chosenEvents === null ||
+                  (!portable && chosenEvents === null) ||
                   aiReady === false
                 }
                 onClick={() => void submit()}

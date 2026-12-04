@@ -181,8 +181,13 @@ func (s *Service) completeFoundryDocumentUpload(ctx context.Context, ontologyID 
 		return nil, status.Error(codes.Unavailable, "documents are not available here")
 	}
 	aiErr := s.requireAI(ctx, doc.WorkspaceID)
-	if aiErr != nil && (s.deps.AI == nil || !s.deps.AI.Local || doc.MediaType != foundrymodel.FoundryMediaPlainText || errorReason(aiErr) != "FOUNDRY_AI_NOT_CONFIGURED") {
-		return nil, aiErr
+	if aiErr != nil {
+		text := doc.MediaType == foundrymodel.FoundryMediaPlainText
+		storageOnly := s.portableDraft() && (text || doc.MediaType == foundrymodel.FoundryMediaMarkdown) ||
+			s.deps.AI != nil && s.deps.AI.Local && text && errorReason(aiErr) == "FOUNDRY_AI_NOT_CONFIGURED"
+		if !storageOnly {
+			return nil, aiErr
+		}
 	}
 	err = s.deps.Documents.Verify(ctx, doc.S3Key, document.Declared{Size: doc.SizeBytes, MediaType: doc.MediaType, SHA256: doc.SHA256})
 	switch {

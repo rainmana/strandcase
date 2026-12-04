@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support portable document drafting.
+
 package main
 
 import (
@@ -147,6 +149,14 @@ func defaults() Config {
 // the links its Slack bot posts open on this machine's site.
 func (c *Config) foundry() *foundryconfig.Config {
 	f := c.Foundry
+	if f.AI.PortableDraftModel != "" {
+		// These workers require a general model or a full graph agent. Keep pending
+		// jobs and settings intact until the owner restarts in their original mode.
+		f.Agent.Enabled = false
+		f.Heal.Enabled = false
+		f.Automations.Enabled = false
+		f.Enrichment.Enabled = false
+	}
 	f.Slack.SiteURL = c.Local.SiteOrigin
 	return &foundryconfig.Config{
 		Foundry: f, Billing: c.Billing.Autumn.Foundry, Read: c.Backend.FoundryRead,

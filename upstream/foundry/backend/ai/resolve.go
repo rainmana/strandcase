@@ -178,6 +178,11 @@ type Resolver struct {
 // Hosted, the owner's config runs only while the workspace is on a plan that
 // allows it (ErrProRequired), as saving it did.
 func (r *Resolver) Resolve(ctx context.Context, workspaceID string) (Resolved, error) {
+	if r.Deployment.PortableDraftModel != "" {
+		// A draft session grants access to one local model, exclusively through Draft.
+		// Other workers must not open an earlier workspace provider's saved key.
+		return Resolved{}, ErrNotConfigured
+	}
 	c, err := r.DB.GetActiveFoundryAIConfig(ctx, workspaceID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -253,6 +258,9 @@ func (r Resolved) CheckServed(providers []string) error {
 //
 //	err := r.Usable(ctx, "ws_1") // nil on Helix's Claude
 func (r *Resolver) Usable(ctx context.Context, workspaceID string) error {
+	if r.Deployment.PortableDraftModel != "" {
+		return ErrNotConfigured
+	}
 	_, err := r.DB.GetActiveFoundryAIConfig(ctx, workspaceID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):

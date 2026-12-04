@@ -2,7 +2,9 @@
 
 Strandcase is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). The goal is one local installation for people investigating relationships between sources, people, systems, and documents. HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
 
-**Engineering preview.** The Ubuntu amd64, Apple Silicon and Windows x64 packages include HelixDB, Foundry’s API and owner MCP service, its local website and Node runtime, a filesystem-backed S3 gateway, and a local title helper. MySQL comes from APT on Ubuntu, Homebrew on Mac, and a separate Oracle MySQL Community Server 8.4 installation on Windows. The full ontology agent used for extraction and cited Ask is available separately for Linux. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md)
+**Engineering preview.** The Ubuntu amd64, Apple Silicon and Windows x64 packages include HelixDB, Foundry’s API and owner MCP service, its local website and Node runtime, a filesystem-backed S3 gateway, and a local agent for titles and document-based ontology drafts. MySQL comes from APT on Ubuntu, Homebrew on Mac, and a separate Oracle MySQL Community Server 8.4 installation on Windows. The full ontology agent used for extraction and cited Ask is available separately for Linux. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md)
+
+To draft a schema from your own notes, start the installed app with `strandcase desktop --draft-model MODEL:TAG` using an installed Ollama model. Each proposed type and link carries a quotation from a selected document. You can reopen the saved version with inference offline. [Portable draft walkthrough](docs/AGENT.md#draft-an-ontology-from-documents-on-windows-macos-or-linux)
 
 ## Install on Windows x64
 
