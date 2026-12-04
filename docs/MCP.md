@@ -4,10 +4,16 @@ The local Foundry owner interface is the compatibility target for Strandcase. Fo
 
 | Interface | Upstream behavior | Integration work |
 | --- | --- | --- |
-| Local Foundry MCP | Workspace discovery, connectors, documents, ontology generation and revision, graph reads, Ask, review, dashboards, use cases and workflows. Long operations support MCP Tasks. Ask exposes an HTML answer view. | The Ubuntu and Apple Silicon workspaces start the upstream Go service and its directory. Installer work must retain owner authentication, confirmations, host and origin checks, tool schemas, elicitation and resource handling. [Tool registration](../upstream/foundry/backend/integration/foundry.go) |
+| Local Foundry MCP | Workspace discovery, connectors, documents, ontology generation and revision, graph reads, Ask, review, dashboards, use cases and workflows. Long operations support MCP Tasks. Ask exposes an HTML answer view. | The Ubuntu, Apple Silicon and Windows x64 workspaces start the upstream Go service and its directory. Installer work must retain owner authentication, confirmations, host and origin checks, tool schemas, elicitation and resource handling. [Tool registration](../upstream/foundry/backend/integration/foundry.go) |
 | Unified Helix Cloud MCP | A single hosted endpoint provides permission-scoped database queries, administration, observability and Foundry tools. The former separate query and admin endpoints are retired. API event sources and cloud administration belong to the hosted offering. | A compatible local query adapter would need real reads and one-use write confirmations. Cloud tenant administration, OAuth and cloud metrics depend on the hosted control plane. [Upstream contract](../upstream/helix-db/docs/database/helix-cloud/connect/mcp.mdx) |
 | Helix documentation MCP | The upstream CLI registers `https://docs.helix-db.com/mcp` in coding agents. | Remote docs access requires an explicit client connection. Offline documentation search would need an index over appropriately licensed material. [CLI registration](../upstream/helix-db/crates/cli/src/setup.rs) |
 | Earlier Python MCP | `helix-py[mcp]` exposed individual graph traversal and search tools for the earlier Helix API. | Existing clients that use names such as `out_step` or `search_keyword` need their own compatibility tests and translation to the current engine. [Versioned Python package](https://pypi.org/project/helix-py/0.2.31/) |
+
+## Start a persistent workspace on Windows
+
+Install the x64 Strandcase installer and Oracle MySQL Community Server 8.4. Open **Strandcase** from Start, or run the installed `strandcase.exe workspace` in PowerShell for MCP alone. Add `--site` to serve Foundry at `http://localhost:3000`. [Windows installation](../README.md#install-on-windows-x64)
+
+Configure the client for Streamable HTTP at `http://localhost:8081/mcp`. Use the owner bearer from `%LOCALAPPDATA%\Strandcase\workspace\secrets\site-token`. The app protects the workspace with Windows access controls. Its private MySQL listener uses `127.0.0.1:13306`. Close the desktop window or press Ctrl-C in the foreground CLI before backing up the whole workspace, including its secret files. Restore to the same Windows account on a filesystem supporting NTFS access controls. Use a logical migration to move data between OSes.
 
 ## Start a persistent workspace on Apple Silicon
 

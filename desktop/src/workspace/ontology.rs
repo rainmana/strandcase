@@ -3,6 +3,7 @@
 use super::Services;
 use crate::Result;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -66,14 +67,16 @@ async fn available(endpoint: &Endpoint) -> Result<bool> {
 
 pub(super) fn start(program: &Path, services: &mut Services<'_>) -> Result<()> {
     let private = services.state.runtime.join("ontology-agent");
-    fs::DirBuilder::new().mode(0o700).create(&private)?;
+    let mut dir = fs::DirBuilder::new();
+    #[cfg(unix)]
+    dir.mode(0o700);
+    dir.create(&private)?;
     let addr = format!("127.0.0.1:{PORT}");
     let mut cmd = Command::new(program);
     cmd.env_clear()
         .current_dir(&private)
         .env("HOME", &private)
         .env("TMPDIR", &private)
-        .env("PATH", "/usr/bin:/bin")
         .stdin(Stdio::null())
         .args(["serve", "--addr", &addr, "--files-root"])
         .arg(services.state.root.join("work"))
@@ -92,6 +95,9 @@ pub(super) fn start(program: &Path, services: &mut Services<'_>) -> Result<()> {
             "--drain-secs",
             "100",
         ]);
+    super::set_platform_environment(&mut cmd);
+    #[cfg(unix)]
+    cmd.env("PATH", "/usr/bin:/bin");
     services.start(cmd, "ontology-agent", 120)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

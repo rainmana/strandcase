@@ -3,7 +3,9 @@
 use crate::Result;
 use std::env;
 use std::ffi::OsStr;
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -47,11 +49,18 @@ impl Installation {
     }
 
     fn from_executable(executable: &Path, search: &OsStr) -> Result<Self> {
+        #[cfg(unix)]
         let prefix = executable
             .parent()
             .and_then(Path::parent)
             .ok_or("cannot locate the Strandcase installation prefix")?;
+        #[cfg(unix)]
         let resources = prefix.join("lib/strandcase/workspace");
+        #[cfg(windows)]
+        let resources = executable
+            .parent()
+            .ok_or("missing installation directory")?
+            .join("workspace");
         let helpers = resources.clone();
         #[cfg(target_os = "macos")]
         let (helpers, resources) = if executable.parent() == Some(prefix.join("MacOS").as_path())
@@ -64,12 +73,18 @@ impl Installation {
         Ok(Self {
             helpers,
             resources,
-            search: env::split_paths(search).collect(),
+            search: env::split_paths(search)
+                .filter(|p| !cfg!(windows) || p.is_absolute())
+                .collect(),
         })
     }
 
     pub(super) fn bundled_program(&self, name: &str, explicit: Option<&Path>) -> Result<PathBuf> {
-        self.program(name, explicit, Some(self.helpers.join(name)))
+        self.program(
+            name,
+            explicit,
+            Some(self.helpers.join(executable_name(Path::new(name)))),
+        )
     }
 
     pub(super) fn path_program(&self, name: &str, explicit: Option<&Path>) -> Result<PathBuf> {
@@ -77,7 +92,9 @@ impl Installation {
     }
 
     pub(super) fn has_package(&self) -> bool {
-        self.helpers.join("foundry").is_file()
+        self.helpers
+            .join(executable_name(Path::new("foundry")))
+            .is_file()
     }
 
     #[cfg(all(target_os = "macos", feature = "desktop"))]
@@ -85,7 +102,27 @@ impl Installation {
         self.helpers.file_name() == Some(OsStr::new("Helpers")) && self.has_package()
     }
 
-    pub(super) fn mysql(&self, name: &str, explicit: Option<&Path>) -> Result<PathBuf> {
+    #[cfg(all(windows, feature = "desktop"))]
+    pub(super) fn is_foundry_app(&self) -> bool {
+        self.has_package()
+    }
+
+    pub(super) fn mysql(
+        &self,
+        name: &str,
+        explicit: Option<&Path>,
+        _basedir: Option<&Path>,
+    ) -> Result<PathBuf> {
+        #[cfg(windows)]
+        {
+            if let Some(path) = explicit {
+                return self.path_program(name, Some(path));
+            }
+            if let Some(dir) = _basedir {
+                return self.path_program(name, Some(&dir.join("bin").join(format!("{name}.exe"))));
+            }
+            super::windows_mysql::installed(name)
+        }
         #[cfg(target_os = "macos")]
         {
             if explicit.is_some() {
@@ -106,7 +143,7 @@ impl Installation {
         }
     }
 
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", all(unix, test)))]
     pub(super) fn system_program(
         &self,
         system_path: &str,
@@ -126,7 +163,7 @@ impl Installation {
         explicit: Option<&Path>,
         preferred: Option<PathBuf>,
     ) -> Result<PathBuf> {
-        let input = explicit.unwrap_or_else(|| Path::new(name));
+        let input = executable_name(explicit.unwrap_or_else(|| Path::new(name)));
         let mut candidates = Vec::new();
         if explicit.is_none() {
             candidates.extend(preferred);
@@ -134,13 +171,12 @@ impl Installation {
         // A bare explicit name uses PATH. An explicit path (including ./name)
         // is authoritative, even when it is missing.
         if input.file_name() == Some(input.as_os_str()) {
-            candidates.extend(self.search.iter().map(|dir| dir.join(input)));
+            candidates.extend(self.search.iter().map(|dir| dir.join(&input)));
         } else {
             candidates.push(input.to_owned());
         }
         for path in candidates {
-            if fs::metadata(&path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-            {
+            if is_program(&path) {
                 return Ok(path.canonicalize()?);
             }
         }
@@ -157,6 +193,24 @@ impl Installation {
     }
 }
 
+fn executable_name(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    if path.extension().is_none() {
+        return path.with_extension("exe");
+    }
+    path.to_owned()
+}
+
+fn is_program(path: &Path) -> bool {
+    #[cfg(windows)]
+    return path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        && path.is_file();
+    #[cfg(unix)]
+    return fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
+}
+
 pub(super) fn default_data_dir() -> Result<PathBuf> {
     if let Some(root) = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -164,6 +218,13 @@ pub(super) fn default_data_dir() -> Result<PathBuf> {
     {
         return Ok(root.join("strandcase/workspace"));
     }
+    #[cfg(windows)]
+    return env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .map(|p| p.join("Strandcase").join("workspace"))
+        .ok_or_else(|| "cannot locate local application data; pass --data-dir DIR".into());
+    #[cfg(unix)]
     let home = env::home_dir()
         .filter(|p| p.is_absolute())
         .ok_or("cannot locate your local data directory; pass --data-dir DIR")?;
@@ -173,7 +234,7 @@ pub(super) fn default_data_dir() -> Result<PathBuf> {
     return Ok(home.join(".local/share/strandcase/workspace"));
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

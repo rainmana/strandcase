@@ -2,7 +2,15 @@
 
 Strandcase is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). The goal is one local installation for people investigating relationships between sources, people, systems, and documents. HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
 
-**Engineering preview.** The Ubuntu amd64 and Apple Silicon packages include HelixDB, Foundry’s API and owner MCP service, its local website and Node runtime, a filesystem-backed S3 gateway, and a local title helper. MySQL comes from APT on Ubuntu and Homebrew on Mac. Windows includes the schema viewer, database and model CLI. The full ontology agent used for extraction and cited Ask is available separately for Linux. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md)
+**Engineering preview.** The Ubuntu amd64, Apple Silicon and Windows x64 packages include HelixDB, Foundry’s API and owner MCP service, its local website and Node runtime, a filesystem-backed S3 gateway, and a local title helper. MySQL comes from APT on Ubuntu, Homebrew on Mac, and a separate Oracle MySQL Community Server 8.4 installation on Windows. The full ontology agent used for extraction and cited Ask is available separately for Linux. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md)
+
+## Install on Windows x64
+
+Install Oracle MySQL Community Server **8.4 LTS (x64)**. The MSI’s default installation directory works with Strandcase. You can also extract Oracle’s ZIP and set the user environment variable `STRANDCASE_MYSQL_HOME` to its installation directory (the parent of `bin`). Strandcase starts a private database for your Windows account. Its data is separate from any MySQL service you already run. [Oracle downloads](https://dev.mysql.com/downloads/mysql/8.4.html?os=3)
+
+Run the Strandcase `-setup.exe`, then open **Strandcase** from Start. The installer includes the Foundry website, its Node runtime, and the graph and object-storage executables. It uses the Windows WebView2 Runtime. Closing the Foundry window stops the workspace.
+
+For browser access, run the installed `strandcase.exe workspace --site` and open `http://localhost:3000`. For MCP alone, run `strandcase.exe workspace`. The default workspace is `%LOCALAPPDATA%\Strandcase\workspace`. [Owner token and backup](docs/MCP.md#start-a-persistent-workspace-on-windows)
 
 ## Install on Apple Silicon
 
@@ -43,7 +51,7 @@ To review a held relationship against its source quotation, start `strandcase de
 | Command | What opens |
 | --- | --- |
 | `strandcase viewer` | Tauri desktop schema viewer. Select **Open ontology** to read a local export. The initial view uses Foundry’s Acme billing fixture. |
-| `strandcase workspace --data-dir ./case-workspace` | Ubuntu or Apple Silicon owner workspace. Starts the graph, SQL, object store and Foundry MCP. Add `--site` for the full site at `http://localhost:3000`. [Prerequisites and MCP access](docs/MCP.md#start-a-persistent-workspace-on-linux) |
+| `strandcase workspace --data-dir ./case-workspace` | Local owner workspace on all three platforms. Starts the graph, SQL, object store and Foundry MCP. Add `--site` for the full site at `http://localhost:3000`. [Prerequisites and MCP access](docs/MCP.md#start-a-persistent-workspace-on-linux) |
 | `strandcase model decide\|chat\|info` | Classify evidence, send a text prompt or read the selected model’s advertised limits. [Usage and provider setup](docs/MODELS.md) |
 | `strandcase foundry --port 3000` | A Tauri window on the full Foundry site at `http://localhost:3000`. Start the local site and backend first. |
 | `strandcase web --port 8787` | The same viewer at `http://127.0.0.1:8787`. Files stay in the browser. Port `0` chooses a free port and prints the address. |
@@ -61,7 +69,7 @@ node desktop/build-ui.mjs
 cargo build --locked --release --manifest-path desktop/Cargo.toml
 ```
 
-The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. The schema viewer and graph engine embed everything they need beyond OS libraries. The Ubuntu and Apple Silicon workspace installers supply the local site and Node. A source build can use separately installed services and a standalone site. All modes run without Docker or a cloud account. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web`, `serve` and, on Linux and macOS, `workspace`.
+The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Windows. The schema viewer and graph engine embed everything they need beyond OS libraries. The native workspace installers supply the local site and Node. A source build can use separately installed services and a standalone site. All modes run without Docker or a cloud account. The builder needs access to package registries on its first build. To build for a server without GUI libraries, append `--no-default-features --features database` to the Cargo command. That build supports `web`, `serve` and `workspace`.
 
 ### Native packages
 
@@ -69,7 +77,7 @@ The build matrix assembles a Debian package on Linux, an Apple Silicon disk imag
 
 Pull requests and pushes to `main` retain the dependency reports. After approving distribution of a particular revision, a maintainer can run **Strandcase build** manually on that revision and select **Retain tested native packages after license approval**. That decision includes the component-level redistribution checks listed in [Licensing](docs/LICENSING.md). The run provides a Debian package, an Apple Silicon disk image and a Windows installer as Actions artifacts. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
 
-To package a locally compiled release, generate the reports from the repository root, then run the same bundler used by CI. Replace `deb` with `app` or `nsis` on the matching OS.
+To package a locally compiled release, generate the reports from the repository root, then run the same bundler used by CI. Use `app` for a base Mac bundle. The Windows installer needs the workspace resources prepared below.
 
 ```sh
 python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt --covered-sources desktop/target/covered-sources > license-inventory.json
@@ -77,6 +85,19 @@ cd desktop
 npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
   --ci --no-binary-patching --bundles deb \
   --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt","target/covered-sources/":"licenses/covered-sources/"}}}'
+```
+
+### Build the Windows workspace installer
+
+On x64 Windows, build the release executable and generate the license inventory above. From the repository root, use PowerShell, Python 3.11+, Go 1.26.3, Node 24, pnpm 10.17.0 and Git. Choose a short build directory on a local NTFS drive.
+
+```powershell
+$work = Join-Path $env:TEMP "scw"
+$config = Join-Path $work "bundle.json"
+python scripts/packaging/prepare_windows_runtime.py --work-dir $work --cache-dir "$work/inputs" --config $config
+Push-Location desktop
+npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle --ci --no-binary-patching --bundles nsis --config $config
+Pop-Location
 ```
 
 ### Build the Apple Silicon disk image

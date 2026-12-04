@@ -25,9 +25,13 @@ jobs:
             bundle: deb
             package_path: desktop/target/release/bundle/deb/*.deb
           - os: macos-15
+            cache_prefix: macos15
+            rust_target: aarch64-apple-darwin
             bundle: app
             package_path: desktop/target/release/bundle/dmg/*.dmg
           - os: windows-2025
+            cache_prefix: windows2025
+            rust_target: x86_64-pc-windows-msvc
             bundle: nsis
             package_path: desktop/target/release/bundle/nsis/*-setup.exe
     runs-on: ${{ matrix.os }}
@@ -36,8 +40,16 @@ jobs:
         shell: bash
     env:
       CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
 
     steps:
+      - name: Preserve pinned source and license bytes on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
       - uses: actions/checkout@v6
 
       - uses: actions/setup-python@v6
@@ -89,32 +101,32 @@ jobs:
       - name: Verify the patched Foundry framework keeps telemetry off
         run: pnpm --dir upstream/foundry exec vitest run tests/unit/framework-privacy.test.ts
 
-      - name: Identify the Apple Silicon build inputs
-        if: runner.os == 'macOS'
-        id: mac-source
+      - name: Identify the native build inputs
+        if: runner.os != 'Linux'
+        id: native-source
         run: echo "trees=$(git ls-tree HEAD desktop native upstream/helix-db | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
 
-      - name: Restore compiled Apple Silicon dependencies
-        if: runner.os == 'macOS'
-        id: mac-rust
+      - name: Restore compiled native dependencies
+        if: runner.os != 'Linux'
+        id: native-rust
         uses: actions/cache/restore@v4
         with:
           path: |
             desktop/target/release/.fingerprint
             desktop/target/release/build
             desktop/target/release/deps
-          key: macos15-${{ runner.arch }}-rust-${{ steps.mac-source.outputs.trees }}-${{ hashFiles('desktop/dist/**') }}
-          restore-keys: macos15-${{ runner.arch }}-rust-
+          key: ${{ matrix.cache_prefix }}-${{ runner.arch }}-rust-${{ steps.native-source.outputs.trees }}-${{ hashFiles('desktop/dist/**') }}
+          restore-keys: ${{ matrix.cache_prefix }}-${{ runner.arch }}-rust-
 
       - name: Rebuild local crates when reusing dependencies from another revision
-        if: runner.os == 'macOS' && steps.mac-rust.outputs.cache-matched-key != '' && steps.mac-rust.outputs.cache-hit != 'true'
+        if: runner.os != 'Linux' && steps.native-rust.outputs.cache-matched-key != '' && steps.native-rust.outputs.cache-hit != 'true'
         shell: python
         run: |
           import json
           import subprocess
           manifest = ["--locked", "--manifest-path", "desktop/Cargo.toml"]
           metadata = json.loads(subprocess.check_output(["cargo", "metadata", "--format-version", "1",
-                                                        "--filter-platform", "aarch64-apple-darwin", *manifest]))
+                                                        "--filter-platform", "${{ matrix.rust_target }}", *manifest]))
           packages = [p["id"] for p in metadata["packages"] if p["source"] is None]
           subprocess.run(["cargo", "clean", "--release", *manifest,
                           *(arg for package in packages for arg in ("--package", package))], check=True)
@@ -122,22 +134,21 @@ jobs:
       - name: Compile the desktop and CLI executable
         run: cargo build --locked --release --manifest-path desktop/Cargo.toml
 
-      - name: Save compiled Apple Silicon dependencies
-        if: runner.os == 'macOS' && steps.mac-rust.outputs.cache-hit != 'true'
+      - name: Save compiled native dependencies
+        if: runner.os != 'Linux' && steps.native-rust.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             desktop/target/release/.fingerprint
             desktop/target/release/build
             desktop/target/release/deps
-          key: ${{ steps.mac-rust.outputs.cache-primary-key }}
+          key: ${{ steps.native-rust.outputs.cache-primary-key }}
 
       - name: Test the local review proxy and evidence card
         if: runner.os == 'Linux'
         run: pnpm --dir upstream/foundry exec vitest run tests/unit/local.test.ts tests/unit/papi-handler.test.ts tests/unit/papi-allowlist.test.ts tests/unit/review-evidence.test.ts
 
       - name: Test model adapters, workspace state and process supervision
-        if: runner.os != 'Windows'
         run: |
           cargo test --locked --release --manifest-path desktop/Cargo.toml --bin strandcase
 
@@ -153,26 +164,36 @@ jobs:
             THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
 
+      - name: Set up Foundry's pinned Go toolchain
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: upstream/foundry/backend/go.mod
+          cache: false
+
+      - name: Prepare the Windows Foundry and Node runtime and redistribution materials
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Remove-Item desktop/target/release/deps,desktop/target/release/build,desktop/target/release/incremental -Recurse -Force -ErrorAction SilentlyContinue
+          python scripts/packaging/prepare_windows_runtime.py --work-dir "$env:RUNNER_TEMP/w" --cache-dir "$env:RUNNER_TEMP/i" --config "$env:RUNNER_TEMP/strandcase-bundle.json"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Package the native executable
         working-directory: desktop
         env:
           BUNDLE_FORMAT: ${{ matrix.bundle }}
         run: |
           # 2.12.6 packages the viewer without adding the optional GStreamer asset plugin.
+          config='{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt","target/covered-sources/":"licenses/covered-sources/"}}}'
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            config="$RUNNER_TEMP/strandcase-bundle.json"
+          fi
           npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
-            --ci --no-binary-patching --bundles "$BUNDLE_FORMAT" \
-            --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt","target/covered-sources/":"licenses/covered-sources/"}}}'
+            --ci --no-binary-patching --bundles "$BUNDLE_FORMAT" --config "$config"
 
       - name: Free compiled Rust intermediates before building the workspace
         if: runner.os != 'Windows'
         run: rm -rf desktop/target/release/{deps,build,incremental}
-
-      - name: Set up Foundry's pinned Go toolchain
-        if: runner.os != 'Windows'
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: upstream/foundry/backend/go.mod
-          cache: false
 
       - name: Test the Foundry Assistant adapters and native title integration
         if: runner.os == 'Linux'
@@ -223,6 +244,11 @@ jobs:
           brew install mysql@8.4
           "$(brew --prefix mysql@8.4)/bin/mysqld" --version
 
+      - name: Install the Windows private database prerequisite
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/ci/prepare_windows_mysql.ps1
+
       - name: Extract or install the package and verify its notices
         run: python scripts/ci/unpack_package.py desktop/target/release/bundle "$GITHUB_ENV"
 
@@ -239,11 +265,19 @@ jobs:
           contents="$(dirname "$(dirname "$STRANDCASE_BINARY")")"
           python scripts/check_telemetry.py "$contents/Helpers" "$contents/Resources/workspace/site"
 
+      - name: Verify the installed Windows runtime and scan it for upstream trackers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $install = Split-Path -Parent $env:STRANDCASE_BINARY
+          python scripts/packaging/prepare_windows_runtime.py --verify $install
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/check_telemetry.py "$install/workspace"
+
       - name: Check the packaged command line entry point
         run: '"$STRANDCASE_BINARY" --help'
 
       - name: Check the packaged workspace entry point
-        if: runner.os != 'Windows'
         run: '"$STRANDCASE_BINARY" workspace --help'
 
       - name: Verify packaged graph persistence across restarts
@@ -310,10 +344,22 @@ jobs:
         timeout-minutes: 7
         run: xcrun swift scripts/ci/smoke_macos_window.swift "$STRANDCASE_BINARY"
 
-      - name: Check the installed Windows window
+      - name: Exercise the Windows decision subprocess and prepare the S3 upload check
+        if: runner.os == 'Windows'
+        working-directory: upstream/foundry/backend
+        shell: pwsh
+        run: |
+          go test -mod=readonly -run 'TestRunInitSecretsFlags|TestSecretsDir' ./cmd/foundry
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -mod=readonly ./local/strandcasejev
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go build -mod=readonly -trimpath -buildvcs=false -o "$env:RUNNER_TEMP/check-foundry-s3.exe" "$env:GITHUB_WORKSPACE/scripts/ci/check_foundry_s3.go"
+
+      - name: Check the installed Windows Start menu app, owner MCP and crash recovery
+        timeout-minutes: 12
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/ci/smoke_windows_window.ps1 -Binary $env:STRANDCASE_BINARY
+        run: ./scripts/ci/smoke_windows_window.ps1 -Binary $env:STRANDCASE_BINARY -S3Check "$env:RUNNER_TEMP/check-foundry-s3.exe"
 
       - name: Retain the tested native package
         if: github.event_name == 'workflow_dispatch' && inputs.retain_installers
