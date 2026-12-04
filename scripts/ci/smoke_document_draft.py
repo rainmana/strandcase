@@ -96,6 +96,11 @@ def listener_alive(port):
 
 def verify_version(api, client, ws, ontology, generation, version_id, docset, doc):
     base = f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}"
+    workflows = workspace.tool(client, "helix_foundry_list_workflows", {"workspace_id": ws})
+    workspace.require(workflows.get("workflows") == [], "Owner MCP did not return an empty workflow list")
+    history = api.call("GET", f"/v1/workspaces/{ws}/foundry/automations")
+    workspace.require(history.get("canCreate", False) is False and history.get("automations", []) == [],
+                      "The portable owner must see empty workflow history with creation disabled")
     text = api.call("GET", f"/v1/workspaces/{ws}/foundry/documents/{doc}:content")["text"]
     source_bytes = text.encode("utf-8")
     workspace.require(source_bytes == workspace.CONTENT, "The cited document differs from the uploaded bytes")

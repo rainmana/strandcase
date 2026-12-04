@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support read-only local workflows.
+
 package local
 
 import (
@@ -50,7 +52,7 @@ func onlyWorkspace(dir *directory.Store) func(context.Context) string {
 // helpers' (agent_host.go): their routes under /agent-host/, and /mcp with a turn's hxr_ token,
 // each with tokens of their own, which nothing else takes. turns is nil while the Assistant is
 // off, and the helpers are then refused.
-func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.ClientConn, documents config.DocumentsConfig, automations bool, siteOrigin string,
+func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.ClientConn, documents config.DocumentsConfig, automations config.AutomationsConfig, siteOrigin string,
 	turns *agent.Hosts, logger *slog.Logger) http.Handler {
 	service := LocalService(dir, conn, documents, automations, siteOrigin, logger)
 	directoryClient := directoryv1.NewDirectoryServiceClient(conn)
@@ -133,7 +135,7 @@ func IntegrationHandler(auth *Authenticator, dir *directory.Store, conn *grpc.Cl
 // LocalService is the install's Foundry tools over conn, the install's own
 // gRPC, which every call reaches with the site token as the owner; its
 // workflow tools only with automations (foundry.automations.enabled).
-func LocalService(dir *directory.Store, conn *grpc.ClientConn, documents config.DocumentsConfig, automations bool, siteOrigin string,
+func LocalService(dir *directory.Store, conn *grpc.ClientConn, documents config.DocumentsConfig, automations config.AutomationsConfig, siteOrigin string,
 	logger *slog.Logger) *integration.Service {
 	client := foundryv1.NewFoundryServiceClient(conn)
 	return &integration.Service{
@@ -142,7 +144,7 @@ func LocalService(dir *directory.Store, conn *grpc.ClientConn, documents config.
 		Workflows: client,
 		Directory: localIntegrationDirectory{dir, directoryv1.NewDirectoryServiceClient(conn)}, Confirmations: directory.Confirmations{Store: dir},
 		Documents: documents, FoundryURL: strings.TrimRight(siteOrigin, "/"), ResourceURI: mcpAudience, Logger: logger, AgentHosts: true,
-		AutomationsOff: !automations,
+		AutomationsOff: !automations.Enabled, ReadOnlyAutomations: automations.ReadOnly,
 		// The sample company's tables, in the install's acme-db (local/compose.yaml), which serves no TLS.
 		SampleDatabase: &integration.SampleDatabase{Host: "acme-db", DisableTLS: true},
 	}

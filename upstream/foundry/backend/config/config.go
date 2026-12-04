@@ -158,7 +158,9 @@ func (r CompanyResearchConfig) validate() error {
 // people out of it. Off unless enabled: the API refuses automations and the
 // worker idles; a standalone install turns it on.
 type AutomationsConfig struct {
-	Enabled bool `koanf:"enabled"`
+	// ReadOnly retains workflow and run history in a portable drafting session while execution is paused.
+	ReadOnly bool `koanf:"-"`
+	Enabled  bool `koanf:"enabled"`
 	// HTTP is the worker's health listener.
 	HTTP ServiceHTTPConfig `koanf:"http"`
 	// PollInterval is how often the worker fires schedules due, looks for

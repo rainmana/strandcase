@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support read-only local workflows.
+
 package main
 
 import (
@@ -332,5 +334,17 @@ func TestAIDefaultDetection(t *testing.T) {
 	}
 	if cfg, err = load("foundry.yaml"); err != nil || cfg.detectedAI != nil || cfg.Foundry.AI.Default.Provider != "openai" {
 		t.Fatalf("configured: %+v, %v", cfg, err)
+	}
+}
+
+func TestStrandcaseDraftKeepsEnabledWorkflowHistory(t *testing.T) {
+	c := defaults()
+	c.Foundry.AI.PortableDraftModel = "draft"
+	for _, enabled := range []bool{true, false} {
+		c.Foundry.Automations.Enabled = enabled
+		effective := c.foundry().Foundry.Automations
+		if effective.Enabled || effective.ReadOnly != enabled {
+			t.Fatalf("with workflows enabled=%t: execution=%t, history=%t", enabled, effective.Enabled, effective.ReadOnly)
+		}
 	}
 }

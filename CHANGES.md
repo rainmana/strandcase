@@ -9,6 +9,8 @@ Strandcase contributors modified Helix Foundry and HelixDB for local installatio
 
 Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. The managed macOS site also skips the framework’s process-title change to keep the Node helper from registering with Launch Services. HelixDB also merged the dependency-only Next.js and Vite security update. [Upstream contribution](https://github.com/HelixDB/helix-foundry/pull/441) The reference Compose configuration disables upstream image reporting and SeaweedFS master usage reporting. The local onboarding prompt describes Strandcase workspace startup and private owner authentication. The local Foundry review page can evaluate one held relationship and its verified source quotation through a user-selected System One model. The owner service checks the current load and exact quotation before sending them. Foundry’s existing settlement path records the analyst’s decision. The local file upload path can store verified plain text before a model is configured when no live or current ontology load reads the target set. The read service supports an explicitly selected local title model when a workspace has no general AI setting. Foundry Assistant negotiates an output-limit parameter with compatible providers while preserving its per-turn budget. The fork adds an optional native Ollama title server, a title-role capability check and tests against the public gRPC contract. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
 
+The portable agent drafts reviewable ontology versions from local text documents and preserves exact quotations for the proposed types and links. The desktop and owner API support draft review and read-only workflow history in the local workspace.
+
 HelixDB changes remove the metrics crate, the CLI exporter and query reporting. The server’s loopback HTTP interface checks request authorities and browser origins. CLI documentation and tests describe these changes.
 
 ## Generated files and dependency metadata
@@ -31,7 +33,7 @@ The paths below are relative to each imported tree. They describe the changes si
 ### Helix Foundry
 
 <details>
-<summary>Modified · 132 files</summary>
+<summary>Modified · 171 files</summary>
 
 ```text
 AGENTS.md
@@ -41,18 +43,47 @@ backend/agent/agent_test.go
 backend/agent/llm/chat.go
 backend/agent/llm/responses.go
 backend/agent/loop.go
+backend/ai/agent.go
+backend/ai/deployment.go
 backend/ai/resolve.go
+backend/api/ai.go
+backend/api/automations.go
+backend/api/automations_test.go
+backend/api/documents.go
+backend/api/loads.go
+backend/api/ontologies_test.go
+backend/api/ontology.go
+backend/api/ontology_generations.go
+backend/cmd/foundry/config.go
+backend/cmd/foundry/config_test.go
 backend/cmd/foundry/run.go
+backend/cmd/foundry/secrets.go
+backend/cmd/foundry/secrets_test.go
 backend/config/config.go
 backend/config/config_test.go
 backend/integration/apps/answer.html
+backend/integration/foundry.go
+backend/integration/foundry_automations_test.go
+backend/integration/service.go
+backend/local/integration.go
+backend/local/integration_test.go
+backend/ontologyagent/generator.go
 backend/services/foundry-read/read.go
 backend/services/foundry-read/read_test.go
 backend/services/foundry-read/service.go
 backend/services/foundry-read/title.go
+backend/store/foundry_documents.go
+backend/store/model/foundry.go
+backend/store/model/ontology_generation.go
+backend/store/ontology_generations.go
+backend/store/ontology_generations_test.go
+backend/store/store.go
+backend/store/unimplemented.go
+backend/workers/foundry-ontology-worker/task.go
 local/.env.example
 local/README.md
 local/compose.yaml
+mock/routes/documents.ts
 next.config.ts
 package.json
 playwright.config.ts
@@ -95,6 +126,7 @@ src/web/areas/data/sign-in.tsx
 src/web/areas/data/sign-ins.ts
 src/web/areas/data/slack-status.tsx
 src/web/areas/data/tree.tsx
+src/web/areas/data/upload.tsx
 src/web/areas/documents/documents-api.ts
 src/web/areas/documents/sets.tsx
 src/web/areas/documents/uploads.tsx
@@ -104,7 +136,10 @@ src/web/areas/ontology/ask-start.tsx
 src/web/areas/ontology/ask.tsx
 src/web/areas/ontology/founder-suggestions.tsx
 src/web/areas/ontology/generate-parts.tsx
+src/web/areas/ontology/generate.tsx
+src/web/areas/ontology/generations.tsx
 src/web/areas/ontology/local-onboarding-prompt.ts
+src/web/areas/ontology/model.ts
 src/web/areas/ontology/new-ontology.tsx
 src/web/areas/ontology/onboarding-prompt.ts
 src/web/areas/ontology/production.tsx
@@ -112,6 +147,10 @@ src/web/areas/ontology/queries.ts
 src/web/areas/ontology/sample-ask.tsx
 src/web/areas/ontology/sample-tour.tsx
 src/web/areas/ontology/sample.ts
+src/web/areas/ontology/setup.tsx
+src/web/areas/ontology/version-agent.tsx
+src/web/areas/ontology/version.tsx
+src/web/areas/ontology/versions.tsx
 src/web/areas/reviews/api.ts
 src/web/areas/reviews/nudge.tsx
 src/web/areas/reviews/review-card.tsx
@@ -119,6 +158,7 @@ src/web/areas/reviews/reviews.css
 src/web/areas/reviews/settle.tsx
 src/web/areas/reviews/walkthrough.tsx
 src/web/areas/workflows/index.tsx
+src/web/areas/workspace/ai-gate.tsx
 src/web/areas/workspace/ai.tsx
 src/web/areas/workspace/billing.tsx
 src/web/areas/workspace/enrichment.tsx
@@ -159,6 +199,7 @@ tests/unit/local-compose.test.ts
 tests/unit/local.test.ts
 tests/unit/next-config.test.ts
 tests/unit/ontology-onboarding-prompt.test.ts
+tests/unit/ontology-wizard.test.ts
 tests/unit/partner-apps-api.test.ts
 tests/unit/partner-apps-model.test.ts
 tests/unit/relay-api.test.ts
@@ -171,16 +212,23 @@ tests/unit/workspaces.test.ts
 </details>
 
 <details>
-<summary>Added · 20 files</summary>
+<summary>Added · 31 files</summary>
 
 ```text
 backend/agent/llm/output_limit.go
 backend/agent/llm/output_limit_test.go
+backend/api/strandcase_document_upload_test.go
+backend/api/strandcase_draft.go
+backend/api/strandcase_draft_test.go
 backend/api/strandcase_review_evidence.go
 backend/api/strandcase_review_evidence_test.go
 backend/cmd/strandcase-agent/main.go
 backend/cmd/strandcase-agent/titleagent/agent.go
 backend/cmd/strandcase-agent/titleagent/agent_test.go
+backend/cmd/strandcase-agent/titleagent/draft.go
+backend/cmd/strandcase-agent/titleagent/draft_render.go
+backend/cmd/strandcase-agent/titleagent/draft_render_test.go
+backend/cmd/strandcase-agent/titleagent/draft_test.go
 backend/cmd/strandcase-agent/titleagent/probe.go
 backend/cmd/strandcase-agent/titleagent/probe_test.go
 backend/local/strandcase_review_evidence.go
@@ -188,11 +236,15 @@ backend/local/strandcase_review_evidence_test.go
 backend/local/strandcasejev/runner.go
 backend/local/strandcasejev/runner_test.go
 backend/services/foundry-read/strandcase_title_test.go
+backend/store/strandcase_document_upload_test.go
 patches/next@16.4.6.patch
 src/web/areas/reviews/evidence-check.tsx
 src/web/mcp-url.ts
+src/web/portable-draft.ts
 tests/e2e/local/review-evidence.spec.ts
 tests/unit/framework-privacy.test.ts
+tests/unit/portable-draft-ui.test.ts
+tests/unit/portable-version-render.test.ts
 tests/unit/review-evidence.test.ts
 ```
 

@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support read-only local workflows.
+
 package api
 
 import (
@@ -757,4 +759,49 @@ func TestRunningAnAutomationCardApprovesIt(t *testing.T) {
 	store.refuse = foundrymodel.FoundryAutomationRefusal{Reason: foundrymodel.FoundryAutomationChanged, Detail: "it changed"}
 	end = s.approveOnClick(context.Background(), "ws-1", "user-ada", shown, ran)
 	require.Contains(t, end.Error, "not approved (it changed)")
+}
+
+func TestStrandcasePortableWorkflowHistory(t *testing.T) {
+	s, store := automationService(t)
+	owner := site("user-ada")
+	workflow := createAutomation(t, s, owner, weeklyAutomation)
+	run, err := s.RunFoundryAutomation(owner, &foundryv1.RunFoundryAutomationRequest{
+		WorkspaceId: "ws-1", Id: workflow.Id, ClientToken: "before-switch",
+	})
+	require.NoError(t, err)
+
+	s.deps.Cfg.Foundry.Automations.Enabled = false
+	s.deps.Cfg.Foundry.Automations.ReadOnly = true
+	ctx := throughMCP("user-ada")
+	list, err := s.ListFoundryAutomations(ctx, &foundryv1.ListFoundryAutomationsRequest{WorkspaceId: "ws-1"})
+	require.NoError(t, err)
+	require.False(t, list.CanCreate)
+	require.Len(t, list.Automations, 1)
+	detail, err := s.GetFoundryAutomation(ctx, &foundryv1.GetFoundryAutomationRequest{WorkspaceId: "ws-1", Id: workflow.Id})
+	require.NoError(t, err)
+	require.JSONEq(t, workflow.SpecJson, detail.Automation.SpecJson)
+	for _, a := range []*foundryv1.FoundryAutomation{list.Automations[0], detail.Automation} {
+		require.False(t, a.CanEdit || a.CanApprove || a.CanPause || a.CanResume || a.CanRun || a.CanDelete)
+	}
+	runs, err := s.ListFoundryAutomationRuns(ctx, &foundryv1.ListFoundryAutomationRunsRequest{WorkspaceId: "ws-1", AutomationId: workflow.Id})
+	require.NoError(t, err)
+	require.Len(t, runs.Runs, 1)
+	got, err := s.GetFoundryAutomationRun(ctx, &foundryv1.GetFoundryAutomationRunRequest{
+		WorkspaceId: "ws-1", AutomationId: workflow.Id, Id: run.Run.Id,
+	})
+	require.NoError(t, err)
+	for _, r := range []*foundryv1.FoundryAutomationRun{runs.Runs[0], got.Run} {
+		require.Equal(t, run.Run.Id, r.Id)
+		require.Equal(t, "queued", r.Status)
+		require.False(t, r.CanCancel)
+	}
+	_, err = s.RunFoundryAutomation(owner, &foundryv1.RunFoundryAutomationRequest{WorkspaceId: "ws-1", Id: workflow.Id, ClientToken: "after-switch"})
+	require.Equal(t, "FOUNDRY_WORKFLOWS_READ_ONLY", reasonOf(err))
+	_, err = s.CancelFoundryAutomationRun(owner, &foundryv1.CancelFoundryAutomationRunRequest{WorkspaceId: "ws-1", AutomationId: workflow.Id, Id: run.Run.Id})
+	require.Equal(t, "FOUNDRY_WORKFLOWS_READ_ONLY", reasonOf(err))
+	require.Len(t, store.runs, 1)
+	require.Equal(t, foundrymodel.FoundryAutomationRunQueued, store.runs[run.Run.Id].Status)
+
+	_, err = s.ListFoundryAutomations(context.Background(), &foundryv1.ListFoundryAutomationsRequest{WorkspaceId: "ws-1"})
+	require.Equal(t, codes.PermissionDenied, status.Code(err))
 }

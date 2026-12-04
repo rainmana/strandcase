@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to support read-only local workflows.
+
 package api
 
 import (
@@ -48,7 +50,8 @@ type automationCaller struct {
 	manager bool
 	// site is a person signed in to the site, not an agent through the MCP:
 	// only they approve.
-	site bool
+	site     bool
+	readOnly bool
 }
 
 func (c automationCaller) actor() foundrymodel.FoundryAutomationActor {
@@ -59,10 +62,26 @@ func (c automationCaller) actor() foundrymodel.FoundryAutomationActor {
 // while automations are on: FAILED_PRECONDITION, reason
 // FOUNDRY_AUTOMATIONS_DISABLED, when off.
 func (s *Service) automationCallerOf(ctx context.Context, workspaceID string) (automationCaller, error) {
+	if s.deps.Cfg.Foundry.Automations.ReadOnly {
+		return automationCaller{}, workflowReadOnly(workspaceID)
+	}
 	if workspaceID != "" && !s.deps.Cfg.Foundry.Automations.Enabled {
 		return automationCaller{}, foundryPrecondition(workspaceID, "FOUNDRY_AUTOMATIONS_DISABLED", "workflows aren't available here")
 	}
 	return s.personCallerOf(ctx, workspaceID)
+}
+
+func workflowReadOnly(workspaceID string) error {
+	return foundryPrecondition(workspaceID, "FOUNDRY_WORKFLOWS_READ_ONLY", "workflows are read-only during portable document drafting")
+}
+
+func (s *Service) automationReaderOf(ctx context.Context, workspaceID string) (automationCaller, error) {
+	if s.deps.Cfg.Foundry.Automations.ReadOnly {
+		c, err := s.personCallerOf(ctx, workspaceID)
+		c.readOnly = true
+		return c, err
+	}
+	return s.automationCallerOf(ctx, workspaceID)
 }
 
 // personCallerOf is the person calling for workspaceID, signed in to the
@@ -214,7 +233,7 @@ func firstFire(spec automation.Spec, now time.Time) *time.Time {
 }
 
 func (s *Service) ListFoundryAutomations(ctx context.Context, req *foundryv1.ListFoundryAutomationsRequest) (*foundryv1.ListFoundryAutomationsResponse, error) {
-	c, err := s.automationCallerOf(ctx, req.GetWorkspaceId())
+	c, err := s.automationReaderOf(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, err
 	}
@@ -233,7 +252,7 @@ func (s *Service) ListFoundryAutomations(ctx context.Context, req *foundryv1.Lis
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "list workflows: %v", err)
 	}
-	out := &foundryv1.ListFoundryAutomationsResponse{CanCreate: true, Email: !s.deps.Cfg.Host.Local,
+	out := &foundryv1.ListFoundryAutomationsResponse{CanCreate: !c.readOnly, Email: !s.deps.Cfg.Host.Local,
 		Automations: make([]*foundryv1.FoundryAutomation, 0, len(list))}
 	ids := make([]string, len(list))
 	for i, a := range list {
@@ -334,7 +353,7 @@ func (s *Service) automationOf(ctx context.Context, workspaceID, id string) (*fo
 }
 
 func (s *Service) GetFoundryAutomation(ctx context.Context, req *foundryv1.GetFoundryAutomationRequest) (*foundryv1.FoundryAutomationResponse, error) {
-	c, err := s.automationCallerOf(ctx, req.GetWorkspaceId())
+	c, err := s.automationReaderOf(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, err
 	}
@@ -540,6 +559,9 @@ func (s *Service) ApproveFoundryAutomation(ctx context.Context, req *foundryv1.A
 // the automation, at revision, runs exactly those steps.
 func (s *Service) approveAutomation(ctx context.Context, workspaceID, userID, id string, revision int64, shown *automation.Spec) (
 	*foundrymodel.FoundryAutomation, error) {
+	if s.deps.Cfg.Foundry.Automations.ReadOnly {
+		return nil, workflowReadOnly(workspaceID)
+	}
 	current, err := s.automationOf(ctx, workspaceID, id)
 	if err != nil {
 		return nil, err
@@ -650,7 +672,7 @@ func (s *Service) RunFoundryAutomation(ctx context.Context, req *foundryv1.RunFo
 }
 
 func (s *Service) ListFoundryAutomationRuns(ctx context.Context, req *foundryv1.ListFoundryAutomationRunsRequest) (*foundryv1.ListFoundryAutomationRunsResponse, error) {
-	c, err := s.automationCallerOf(ctx, req.GetWorkspaceId())
+	c, err := s.automationReaderOf(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, err
 	}
@@ -689,7 +711,7 @@ func (s *Service) automationRunOf(ctx context.Context, workspaceID, automationID
 }
 
 func (s *Service) GetFoundryAutomationRun(ctx context.Context, req *foundryv1.GetFoundryAutomationRunRequest) (*foundryv1.FoundryAutomationRunResponse, error) {
-	c, err := s.automationCallerOf(ctx, req.GetWorkspaceId())
+	c, err := s.automationReaderOf(ctx, req.GetWorkspaceId())
 	if err != nil {
 		return nil, err
 	}
@@ -742,16 +764,17 @@ func (s *Service) CancelFoundryAutomationRun(ctx context.Context, req *foundryv1
 
 // automationToProto is a as c sees it, its spec only withSpec.
 func automationToProto(a *foundrymodel.FoundryAutomation, c automationCaller, withSpec bool) *foundryv1.FoundryAutomation {
-	owner := a.OwnerUserID == c.userID
+	owner := !c.readOnly && a.OwnerUserID == c.userID
+	manager := !c.readOnly && c.manager
 	out := &foundryv1.FoundryAutomation{
 		Id: a.ID, Name: a.Name, Description: a.Description, Revision: a.Revision, SpecRevision: a.SpecRevision, OwnerUserId: a.OwnerUserID,
 		Status: string(a.Status), TriggerKind: a.TriggerKind, Failures: int32(a.Failures), CreatedAt: timestamppb.New(a.CreatedAt),
 		UpdatedAt: timestamppb.New(a.UpdatedAt),
 		CanEdit:   owner, CanApprove: owner && c.site && a.Status == foundrymodel.FoundryAutomationNeedsApproval,
-		CanPause:  (owner || c.manager) && a.Status == foundrymodel.FoundryAutomationActive,
+		CanPause:  (owner || manager) && a.Status == foundrymodel.FoundryAutomationActive,
 		CanResume: owner && a.Status == foundrymodel.FoundryAutomationPaused,
 		CanRun:    owner && a.Status != foundrymodel.FoundryAutomationNeedsApproval && (a.LastRun == nil || !a.LastRun.Status.Live()),
-		CanDelete: owner || c.manager,
+		CanDelete: owner || manager,
 	}
 	if withSpec {
 		out.SpecJson = string(a.Spec)
@@ -793,7 +816,7 @@ func automationRunToProto(r *foundrymodel.FoundryAutomationRun, a *foundrymodel.
 	out := &foundryv1.FoundryAutomationRun{
 		Id: r.ID, AutomationId: r.AutomationID, Status: string(r.Status), TriggerEventJson: string(r.TriggerEvent), SpecRevision: r.SpecRevision,
 		SpecJson: string(r.Spec), UsdMicros: r.USDMicros, Attempts: int32(r.Attempts), CreatedAt: timestamppb.New(r.CreatedAt),
-		CanCancel: r.Status.Live() && detail,
+		CanCancel: !c.readOnly && r.Status.Live() && detail,
 	}
 	if r.Error != nil && detail {
 		out.Error = *r.Error

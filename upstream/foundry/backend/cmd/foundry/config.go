@@ -154,6 +154,7 @@ func (c *Config) foundry() *foundryconfig.Config {
 		// jobs and settings intact until the owner restarts in their original mode.
 		f.Agent.Enabled = false
 		f.Heal.Enabled = false
+		f.Automations.ReadOnly = f.Automations.Enabled
 		f.Automations.Enabled = false
 		f.Enrichment.Enabled = false
 	}
