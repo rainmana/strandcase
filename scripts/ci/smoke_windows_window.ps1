@@ -138,7 +138,13 @@ $oldWebViewData = $env:WEBVIEW2_USER_DATA_FOLDER
 $workspace = Join-Path $temp "strandcase\workspace"
 $record = Join-Path $temp "fixture.json"
 $finished = $false
+$firewallGroup = $null
 try {
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        . "$PSScriptRoot/windows_workspace_network.ps1"
+        $firewallGroup = 'Strandcase-CI-' + [guid]::NewGuid().ToString('N')
+        Add-WorkspaceFirewallRules $Binary $firewallGroup
+    }
     $env:XDG_DATA_HOME = $temp
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $temp 'webview'
     foreach ($step in 'create', 'before-crash', 'after-crash') {
@@ -157,6 +163,7 @@ try {
                 if ($LASTEXITCODE -ne 0) { throw "The multipart and range S3 check failed." }
             }
             $tracked = @(Get-OwnedProcesses $app.Id)
+            if ($firewallGroup) { Test-WebViewConnections $tracked }
             $names = @($tracked | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.Name) })
             foreach ($name in 'foundry', 'mysqld', 'versitygw', 'node') {
                 if ($name -notin $names) { throw "The installed window does not supervise $name." }
@@ -186,9 +193,13 @@ try {
 } finally {
     $env:XDG_DATA_HOME = $oldData
     $env:WEBVIEW2_USER_DATA_FOLDER = $oldWebViewData
-    try { Remove-Item -LiteralPath $temp -Recurse -Force }
-    catch {
-        if ($finished) { throw "The disposable workspace remained locked after shutdown." }
-        Write-Warning "The failed run could not remove its disposable workspace."
+    try {
+        if ($firewallGroup) { Remove-WorkspaceFirewallRules $firewallGroup }
+    } finally {
+        try { Remove-Item -LiteralPath $temp -Recurse -Force }
+        catch {
+            if ($finished) { throw "The disposable workspace remained locked after shutdown." }
+            Write-Warning "The failed run could not remove its disposable workspace."
+        }
     }
 }
