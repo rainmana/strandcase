@@ -26,6 +26,7 @@ mod acl;
 type OwnerId = &'static str;
 const MYSQL_ACCOUNT_HOST: &str = "127.0.0.1";
 const LOCK_NAME: &str = ".strandcase-lock";
+const RUNTIME_PREFIX: &str = ".strandcase-runtime-";
 const SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE;
 const INSPECT: u32 = FILE_READ_ATTRIBUTES | READ_CONTROL;
 
@@ -102,6 +103,18 @@ fn inspect(file: &File, path: &Path, directory: bool) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+fn delete_on_close(file: &File) -> io::Result<()> {
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    unsafe {
+        acl::check(SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            (&raw const disposition).cast(),
+            size_of::<FILE_DISPOSITION_INFO>() as u32,
+        ))
+    }
 }
 
 fn directory_handle(path: &Path, access: u32, share: u32) -> io::Result<File> {
@@ -204,22 +217,22 @@ fn open_root(input: &Path) -> io::Result<(PathBuf, OwnerId, WorkspaceLock)> {
         parents.push(file);
     }
     let lock_path = root.join(LOCK_NAME);
-    let lock = acl::with_security(|attrs| {
-        file_at(
-            &lock_path,
-            DELETE | INSPECT,
-            0,
-            CREATE_NEW,
-            FILE_FLAG_DELETE_ON_CLOSE,
-            attrs,
-        )
-    })
-    .map_err(|e| {
-        io::Error::new(
-            e.kind(),
-            format!("cannot lock workspace {}: {e}", root.display()),
-        )
-    })?;
+    // A filesystem snapshot can retain a previous instance’s sentinel. The
+    // exclusive handle provides the lock; a leftover filename doesn't own it.
+    let lock =
+        acl::with_security(|attrs| file_at(&lock_path, DELETE | INSPECT, 0, OPEN_ALWAYS, 0, attrs))
+            .map_err(|e| {
+                io::Error::new(
+                    e.kind(),
+                    format!("cannot lock workspace {}: {e}", root.display()),
+                )
+            })?;
+    inspect(&lock, &lock_path, false)?;
+    acl::private(&lock, &lock_path, uid, false)?;
+    if lock.metadata()?.len() != 0 {
+        return Err(invalid(&lock_path, "unexpected workspace lock contents"));
+    }
+    delete_on_close(&lock)?;
     if metadata(&root.join("secrets"))?.is_some() {
         verify_entries(&root)?;
     }
@@ -279,7 +292,55 @@ fn check_platform(secrets: &Path, uid: OwnerId) -> io::Result<()> {
 }
 
 fn runtime_dir(root: &Path, _: OwnerId) -> io::Result<PathBuf> {
-    fresh_dir(root, ".strandcase-runtime-")
+    fresh_dir(root, RUNTIME_PREFIX)
+}
+
+// A forced process exit bypasses Drop. Remove matching configuration (including
+// an interrupted write) from our previous runs without adopting unrelated files.
+fn clean_stale_credentials(state: &WorkspaceState) -> io::Result<()> {
+    let mut expected = Vec::new();
+    for name in ["bootstrap.sql", "mysql-client.cnf", "s3.json"] {
+        if metadata(&state.runtime.join(name))?.is_some() {
+            expected.push((name, fs::read(state.runtime.join(name))?));
+        }
+    }
+    for entry in fs::read_dir(&state.root)? {
+        let dir = entry?.path();
+        if dir == state.runtime || !stage_name(&dir, RUNTIME_PREFIX) {
+            continue;
+        }
+        // Keep the verified directory in place through every file operation.
+        let handle = directory_handle(&dir, DELETE | INSPECT | FILE_TRAVERSE, SHARE)?;
+        acl::private(&handle, &dir, state.uid, true)?;
+        for (name, expected) in &expected {
+            let path = dir.join(name);
+            let file = match file_at(
+                &path,
+                GENERIC_READ | DELETE | INSPECT,
+                0,
+                OPEN_EXISTING,
+                0,
+                null(),
+            ) {
+                Ok(file) => file,
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(e),
+            };
+            inspect(&file, &path, false)?;
+            acl::private(&file, &path, state.uid, false)?;
+            let mut contents = Vec::new();
+            (&file)
+                .take(expected.len() as u64 + 1)
+                .read_to_end(&mut contents)?;
+            if expected.starts_with(&contents) {
+                delete_on_close(&file)?;
+            }
+        }
+        if fs::read_dir(&dir)?.next().transpose()?.is_none() {
+            delete_on_close(&handle)?;
+        }
+    }
+    Ok(())
 }
 
 fn publish_dir(staged: &Path, target: &Path) -> io::Result<()> {
@@ -423,6 +484,52 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn reopens_a_restored_private_lock_but_preserves_unexpected_files() {
+        let sandbox = Sandbox::new();
+        let state = sandbox.open().unwrap();
+        let lock = state.root.join(LOCK_NAME);
+        let token = state.secrets.join("site-token");
+        drop(state);
+        write_new(&lock, "").unwrap();
+        let restored = sandbox.open().unwrap();
+        assert!(sandbox.open().is_err());
+        drop(restored);
+        assert!(!lock.exists());
+
+        write_new(&lock, "saved data").unwrap();
+        assert!(sandbox.open().is_err());
+        assert_eq!(fs::read(&lock).unwrap(), b"saved data");
+        fs::remove_file(&lock).unwrap();
+        fs::hard_link(&token, &lock).unwrap();
+        assert!(sandbox.open().is_err());
+        assert_eq!(fs::read(&lock).unwrap(), fs::read(&token).unwrap());
+    }
+
+    #[test]
+    fn cleans_crashed_runtime_credentials_without_removing_unrecognized_data() {
+        let sandbox = Sandbox::new();
+        let state = sandbox.open().unwrap();
+        let empty = fresh_dir(&state.root, RUNTIME_PREFIX).unwrap();
+        let interrupted = fresh_dir(&state.root, RUNTIME_PREFIX).unwrap();
+        let sql = fs::read_to_string(state.runtime.join("bootstrap.sql")).unwrap();
+        write_new(&empty.join("bootstrap.sql"), &sql).unwrap();
+        write_new(&interrupted.join("bootstrap.sql"), &sql[..80]).unwrap();
+        write_new(&interrupted.join("mysql-client.cnf"), "saved data").unwrap();
+        write_new(&interrupted.join("notes"), "keep").unwrap();
+        drop(state);
+
+        let reopened = sandbox.open().unwrap();
+        assert!(reopened.runtime.join("bootstrap.sql").is_file());
+        assert!(!empty.exists());
+        assert!(!interrupted.join("bootstrap.sql").exists());
+        assert_eq!(
+            fs::read(interrupted.join("mysql-client.cnf")).unwrap(),
+            b"saved data"
+        );
+        assert_eq!(fs::read(interrupted.join("notes")).unwrap(), b"keep");
     }
 
     #[test]

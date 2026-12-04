@@ -252,6 +252,8 @@ impl WorkspaceState {
              GRANT ALL PRIVILEGES ON foundry.* TO 'foundry'@'{account_host}';\n"
         );
         write_new(&state.runtime.join("bootstrap.sql"), &sql)?;
+        #[cfg(windows)]
+        clean_stale_credentials(&state)?;
         Ok(state)
     }
 

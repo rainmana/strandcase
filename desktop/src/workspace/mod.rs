@@ -872,7 +872,7 @@ pub(crate) fn installed_desktop(args: impl Iterator<Item = OsString>) -> Result<
     let result = finder::run(opts);
     #[cfg(windows)]
     if from_explorer && let Err(error) = &result {
-        windows_ui::startup_error(error);
+        windows_ui::startup_error(error.as_ref());
     }
     #[cfg(target_os = "macos")]
     if let Err(error) = &result
