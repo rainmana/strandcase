@@ -16,6 +16,8 @@ For the browser UI, use `strandcase workspace --site --draft-model 'MODEL:TAG'`.
 
 The portable mode uses Foundry’s streaming `Turn` protocol. Its model selection lasts for the process and preserves the workspace’s saved full-agent configuration. [Public protocol](../upstream/foundry/backend/pb/proto/ontology_agent/v1/agent.proto) · [Installed-package acceptance test](../scripts/ci/smoke_document_draft.py)
 
+A separate CPU-only trial used Ollama 0.40.19 and SmolLM2-360M-Instruct Q4_K_M to draft from Article I, section 1 of the US Constitution. The runner accepted the 241-token prompt. On two CPUs, including cold startup, the request reached the 160-second model deadline and produced no draft. The helper reported the timeout without saving a proposal. The helper, Ollama and their children contacted only loopback during this trial. The deterministic installed-package tests exercise the success path with exact citations. [Public source text](https://www.archives.gov/founding-docs/constitution-transcript) · [Model card](https://huggingface.co/HuggingFaceTB/SmolLM2-360M-Instruct)
+
 ## Product history and the review workflow
 
 Palantir reports releasing Gotham for intelligence users in 2008 and Foundry for commercial data integration in 2016. In 2017 Airbus announced Skywise, built with Palantir to bring aviation data together. HelixDB describes Helix Foundry as its own open-source implementation of an ontology workflow. Strandcase’s source and licenses come from Helix Foundry, HelixDB and their dependencies. [Palantir SEC filing](https://www.sec.gov/Archives/edgar/data/1321655/000119312521323920/d178745d10q.htm) · [Airbus launch](https://www.airbus.com/en/newsroom/press-releases/2017-06-airbus-launches-skywise-aviations-open-data-platform) · [HelixDB’s account](https://www.helix-db.com/content/foundry/open-source-palantir-foundry-alternative-for-ontologies)
@@ -24,17 +26,15 @@ Palantir distinguishes object and link types from the underlying records and pro
 
 ## Use the full ontology agent on Ubuntu
 
-An Ubuntu 24.04 amd64 workspace can supervise an owner-supplied Helix Foundry ontology agent. Use the absolute path to a trusted Linux executable. Strandcase starts it on loopback port 50051, shares the workspace's document staging directory, checks its gRPC contract and stops it with the workspace. The installer leaves procurement of this executable to the owner. [Agent provenance and third-party licenses](LICENSING.md#ontology-agent)
+On Ubuntu 24.04 amd64, close the workspace and run `strandcase-install-ontology-agent` as the account that uses Strandcase. This command needs Python 3 and a connection to HelixDB’s public container registry. It installs the verified upstream programs in `${XDG_DATA_HOME:-$HOME/.local/share}/strandcase/agents/ontology-agent/0.1.5-linux-amd64/`. The launcher checks the ownership and permissions of the executable and each parent directory. For a shared or symlinked home directory, choose an absolute, private `XDG_DATA_HOME` under trusted directories for both installation and launch, or use the package-managed copy. The add-on requires no Docker daemon or container runtime. Alternatively, build the full workspace and agent into one Debian package. That package supplies the programs under `/usr/lib/strandcase/agents/ontology-agent/0.1.5-linux-amd64/`. [Combined installer recipe](../README.md#build-the-full-ubuntu-installer) · [Agent provenance and license findings](LICENSING.md#ontology-agent)
 
-```sh
-strandcase desktop --ontology-agent /absolute/path/to/ontology-agent
-# To use a browser and MCP with the same workspace:
-strandcase workspace --site --ontology-agent /absolute/path/to/ontology-agent
-```
+Reopen Strandcase from the applications menu or run `strandcase workspace --site`. Both discover the installed agent. Strandcase launches `ontology-agent` on loopback port 50051, shares the document staging directory, checks the gRPC contract and stops the process with the workspace. The other upstream executables, `extract` and `ingest-mapped`, are available in the same versioned directory.
+
+For one session, pass `--no-ontology-agent` to skip the installed add-on, `--draft-model 'MODEL:TAG'` to use the portable document-draft helper, or `--ontology-agent /absolute/path/to/ontology-agent` to use a specific trusted executable. These options apply to both `desktop` and `workspace`. The launcher prefers the installed per-user copy over the system copy. To remove a per-user copy, close the workspace and delete the named version directory above. To remove the package-managed copy, reinstall the standard workspace package with `sudo apt install --reinstall ./Strandcase_0.1.0-dev_amd64.deb`.
 
 In Foundry’s workspace AI settings, choose your model endpoint and use **Test and save**. Foundry probes the roles used for drafting, answering, extraction, verification and titles. A configured endpoint can receive the documents and prompts required for those operations. An Ollama endpoint on loopback keeps inference local. The separate Jev evidence check has its own provider setting. [Model settings](MODELS.md)
 
-HelixDB's 0.1.5 Linux amd64 executable reports contract `4.35.0` and build `0.1.0+edd11ed`. Its SHA-256 is `edcf0024b927064fe126db2ad744449c1e4cba08b2d3b6d0a71f71f32b4af3b7`. The agent runs as your OS user. Its loopback gRPC interface trusts local callers. Other programs running under that account can access the workspace. [Upstream image pin](https://github.com/HelixDB/helix-foundry/commit/2ab348517c87b995899ed9bf4e28d970af9fd801)
+HelixDB's 0.1.5 Linux amd64 executable reports contract `4.35.0` and build `0.1.0+edd11ed`. Its SHA-256 is `edcf0024b927064fe126db2ad744449c1e4cba08b2d3b6d0a71f71f32b4af3b7`. The agent runs as your OS user. Its loopback gRPC interface trusts local callers. Other programs running under that account can access the workspace. The local-endpoint acceptance test traces IP connections during a complete extraction and review. The source for this binary revision is unavailable for a complete telemetry audit. Installing the add-on is an explicit choice. [Upstream image pin](https://github.com/HelixDB/helix-foundry/commit/2ab348517c87b995899ed9bf4e28d970af9fd801)
 
 ## Local generation titles
 

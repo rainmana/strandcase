@@ -2,7 +2,7 @@
 
 Strandcase is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). The goal is one local installation for people investigating relationships between sources, people, systems, and documents. HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
 
-**Engineering preview.** The Ubuntu amd64, Apple Silicon and Windows x64 packages include HelixDB, Foundry’s API and owner MCP service, its local website and Node runtime, a filesystem-backed S3 gateway, and a local agent for titles and document-based ontology drafts. MySQL comes from APT on Ubuntu, Homebrew on Mac, and a separate Oracle MySQL Community Server 8.4 installation on Windows. The full ontology agent used for extraction and cited Ask is available separately for Linux. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md)
+**Engineering preview.** The Ubuntu amd64, Apple Silicon and Windows x64 packages include HelixDB, Foundry’s API and owner MCP service, its local website and Node runtime, a filesystem-backed S3 gateway, and a local agent for titles and document-based ontology drafts. MySQL comes from APT on Ubuntu, Homebrew on Mac, and a separate Oracle MySQL Community Server 8.4 installation on Windows. Ubuntu 24.04 amd64 users can also install HelixDB’s full ontology agent for extraction and cited Ask. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md)
 
 To draft a schema from your own notes, start the installed app with `strandcase desktop --draft-model MODEL:TAG` using an installed Ollama model. Each proposed type and link carries a quotation from a selected document. You can reopen the saved version with inference offline. [Portable draft walkthrough](docs/AGENT.md#draft-an-ontology-from-documents-on-windows-macos-or-linux)
 
@@ -42,7 +42,11 @@ sudo apt install ./Strandcase_0.1.0-dev_amd64.deb
 
 Open **Strandcase** from the applications menu to start Foundry and its private workspace. The menu entry runs `strandcase desktop`. Close the window to stop its services. For a browser, run `strandcase workspace --site` and open `http://localhost:3000`. For MCP alone, run `strandcase workspace` and connect to `http://localhost:8081/mcp`. Each mode uses the same data directory. [Owner authentication, backup and existing workspaces](docs/MCP.md#start-a-persistent-workspace-on-linux)
 
-To process documents with a separately obtained ontology agent on Ubuntu, run `strandcase desktop --ontology-agent /absolute/path/to/ontology-agent` and configure a model in Foundry’s AI settings. Browser and MCP users can pass the same option to `strandcase workspace`. [Compatible build and setup](docs/AGENT.md#use-the-full-ontology-agent-on-ubuntu)
+For extraction and cited Ask on **Ubuntu 24.04 amd64**, close Strandcase and run this once as your normal user. It downloads HelixDB’s three pinned Linux programs directly from its registry and verifies their hashes. Reopen Strandcase and choose **Test and save** in Foundry’s AI settings. Desktop, browser and MCP sessions then use the same agent. [Agent setup, install locations and overrides](docs/AGENT.md#use-the-full-ontology-agent-on-ubuntu)
+
+```sh
+strandcase-install-ontology-agent
+```
 
 To check an installed Ollama model before using it, run `strandcase-title-agent -model 'MODEL:TAG' -probe-title`. For evidence classification with Jev or text generation with Venice and other OpenAI-compatible providers, use the installed model CLI on any of the three platforms. [Model commands and token limits](docs/MODELS.md) · [Local titles and the six-case evaluation](docs/AGENT.md)
 
@@ -125,6 +129,17 @@ python3 scripts/packaging/prepare_linux_runtime.py \
   --output desktop/target/workspace/Strandcase_0.1.0-dev_amd64.deb \
   --work-dir desktop/target/workspace-build --cache-dir desktop/target/workspace-inputs
 ```
+
+To carry the official Linux agent to a second Ubuntu 24.04 amd64 machine, build a single personal-use package from the **full workspace** package. Only the packaging machine needs access to HelixDB’s registry. The resulting package also needs the usual Ubuntu dependencies, including MySQL, available from APT or a local mirror.
+
+```sh
+python3 scripts/packaging/build_linux_installer.py \
+  --base-deb desktop/target/workspace/Strandcase_0.1.0-dev_amd64.deb \
+  --with-ontology-agent --output ./strandcase-with-agent.deb
+sudo apt install --reinstall ./strandcase-with-agent.deb
+```
+
+This optional package contains third-party code under additional licenses. The available upstream materials do not establish a complete dependency or notice inventory for redistribution. [Agent license findings](docs/LICENSING.md#ontology-agent)
 
 The original license texts, source archives and inventories for the Go services and full website are under `/usr/share/doc/strandcase/`. The desktop executable’s materials are under `/usr/lib/Strandcase/licenses/`. Check the remaining redistribution questions before sending binaries to others. [Licensing](docs/LICENSING.md)
 

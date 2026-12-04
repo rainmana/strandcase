@@ -109,21 +109,39 @@ def verify_graph(client, case, source):
     verify_quote(quotes[0], source, case)
 
 
-def smoke(binary, agent, extra_workspace_args=()):
+def check_supervised_agent(processes, expected):
+    # Compare the kernel's executable identity to the installation we intended
+    # to qualify, without reading process command lines or their credentials.
+    for pid in processes:
+        try:
+            if (Path("/proc") / str(pid) / "exe").samefile(expected):
+                return
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    raise RuntimeError("The installed workspace did not supervise the expected ontology agent")
+
+
+def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None):
+    if agent is None and expected_agent is None:
+        raise ValueError("Specify the upstream executable or the installed path to verify")
     with tempfile.TemporaryDirectory(prefix="strandcase-ontology-") as temp, OntologyModelFixture() as model:
         directory = Path(temp) / "workspace"
         port = 18982
-        command = [str(binary), "workspace", "--data-dir", str(directory), "--mcp-port", str(port),
-                   "--ontology-agent", str(agent), *extra_workspace_args]
-        env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH") if key in os.environ}
+        command = [str(binary), "workspace", "--data-dir", str(directory), "--mcp-port", str(port)]
+        if agent is not None:
+            command.extend(("--ontology-agent", str(agent)))
+        command.extend(extra_workspace_args)
+        env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH", "XDG_DATA_HOME") if key in os.environ}
         env["HOME"] = temp
-        with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, _):
+        with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, tracked):
+            check_supervised_agent(tracked, expected_agent or agent)
             case = ontology_ingestion.prepare(client, port, token, model.origin, model.model)
             source = original_text(ontology_ingestion.OwnerAPI(port, token), case)
             decision = approve(client, case, source)
             wait_written(client, case, decision)
             verify_graph(client, case, source)
-        with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, _):
+        with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, tracked):
+            check_supervised_agent(tracked, expected_agent or agent)
             wait_written(client, case, decision)
             verify_graph(client, case, original_text(ontology_ingestion.OwnerAPI(port, token), case))
         model.verify_role_calls()
@@ -134,6 +152,8 @@ def smoke(binary, agent, extra_workspace_args=()):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("strandcase", type=Path)
-    parser.add_argument("agent", type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("agent", nargs="?", type=Path, help="Pass this executable explicitly to Strandcase")
+    mode.add_argument("--expect-installed", type=Path, help="Check automatic discovery of this installed executable")
     args = parser.parse_args()
-    smoke(args.strandcase.resolve(strict=True), args.agent.resolve(strict=True))
+    smoke(args.strandcase.resolve(strict=True), args.agent, expected_agent=args.expect_installed)

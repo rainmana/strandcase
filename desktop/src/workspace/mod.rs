@@ -3,6 +3,8 @@ mod decision;
 #[cfg(all(any(target_os = "macos", windows), feature = "desktop"))]
 mod finder;
 mod installation;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod linux_addon;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
@@ -100,6 +102,10 @@ struct Options {
     /// Supervise this full ontology agent on loopback. Its GetInfo must match Foundry's contract.
     #[arg(long, value_name = "EXECUTABLE")]
     ontology_agent: Option<PathBuf>,
+    /// Skip the optional installed HelixDB ontology agent and leave its service externally managed.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[arg(long, conflicts_with_all = ["ontology_agent", "draft_model"])]
+    no_ontology_agent: bool,
     /// Draft a reviewable ontology from local documents with this installed Ollama model.
     #[arg(long, value_name = "MODEL", conflicts_with_all = ["ontology_agent", "ollama_model", "title_agent_port"])]
     draft_model: Option<String>,
@@ -554,9 +560,14 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         .environment(&program, |key| env::var_os(key))?;
     let install = Installation::current()?;
     let foundry = install.bundled_program("foundry", opts.foundry.as_deref())?;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let installed_agent = linux_addon::installed(&opts)?;
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let installed_agent: Option<PathBuf> = None;
     let agent = opts
         .ontology_agent
         .as_deref()
+        .or(installed_agent.as_deref())
         .map(ontology::Agent::Upstream)
         .or_else(|| opts.draft_model.as_deref().map(ontology::Agent::Draft));
     let agent_program = agent.map(|agent| agent.program(&install)).transpose()?;

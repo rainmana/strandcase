@@ -220,6 +220,10 @@ jobs:
           go test -mod=readonly ./local/strandcasejev
           go test -mod=readonly ./api ./local -run 'Strandcase|ReviewEvidence'
 
+      - name: Test the Ubuntu optional-agent installer
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s scripts/packaging -p test_install_ontology_agent.py
+
       - name: Build the Linux local workspace installer
         if: runner.os == 'Linux'
         run: |
@@ -317,14 +321,18 @@ jobs:
           env PATH=/usr/sbin:/usr/bin:/bin /usr/bin/python3 scripts/ci/smoke_foundry_workspace.py /usr/bin/strandcase \
             --installed-site --review-evidence --title-client "$RUNNER_TEMP/read-foundry-title"
 
-      - name: Exercise the installed Ubuntu workspace with the upstream ontology agent
+      - name: Install the optional ontology agent as the workspace owner and verify discovery
         if: runner.os == 'Linux'
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: |
-          python scripts/ci/fetch_ontology_agent.py "$RUNNER_TEMP/ontology-agent"
-          python scripts/check_telemetry.py "$RUNNER_TEMP/ontology-agent"
+          XDG_DATA_HOME=$(mktemp -d /tmp/strandcase-addon-user.XXXXXXXX)
+          export XDG_DATA_HOME
+          trap 'rm -rf -- "$XDG_DATA_HOME"' EXIT
+          python scripts/ci/check_ontology_addon.py user
+          agent="$XDG_DATA_HOME/strandcase/agents/ontology-agent/0.1.5-linux-amd64"
+          python scripts/check_telemetry.py "$agent/ontology-agent" "$agent/extract" "$agent/ingest-mapped"
           env PATH=/usr/sbin:/usr/bin:/bin strace -f -qq -e trace=connect -o "$RUNNER_TEMP/ontology-connect.trace" \
-            /usr/bin/python3 scripts/ci/smoke_ontology_agent.py /usr/bin/strandcase "$RUNNER_TEMP/ontology-agent"
+            /usr/bin/python3 scripts/ci/smoke_ontology_agent.py /usr/bin/strandcase --expect-installed "$agent/ontology-agent"
           python scripts/ci/check_loopback_trace.py "$RUNNER_TEMP/ontology-connect.trace"
 
       - name: Open and close the installed Foundry workspace through Tauri
@@ -344,6 +352,28 @@ jobs:
           python scripts/ci/smoke_foundry_workspace.py "$STRANDCASE_BINARY" --weed "$stage/weed" \
             --mysqld "$stage/mysql/usr/sbin/mysqld" --mysql "$stage/mysql/usr/bin/mysql" \
             --mysql-basedir "$stage/mysql/usr" --mysql-messages "$stage/mysql/usr/share/mysql"
+
+      - name: Install the combined Ubuntu package offline and exercise its included ontology agent
+        if: runner.os == 'Linux'
+        timeout-minutes: 20
+        run: |
+          base=(desktop/target/release/bundle/deb/*.deb)
+          # Keep this verification-only variant outside the retained installer directory.
+          install -d -m 0770 "$RUNNER_TEMP/strandcase-test-packages"
+          combined="$RUNNER_TEMP/strandcase-test-packages/strandcase-with-ontology-agent.deb"
+          python scripts/packaging/build_linux_installer.py --base-deb "${base[0]}" --with-ontology-agent --output "$combined"
+          # All declared OS prerequisites were already installed by APT. Exercise a networkless dpkg install.
+          sudo unshare --net -- dpkg --install "$combined"
+          changed=$(dpkg --verify strandcase)
+          test -z "$changed"
+          python scripts/ci/check_ontology_addon.py system
+          XDG_DATA_HOME=$(mktemp -d /tmp/strandcase-clean-user.XXXXXXXX)
+          export XDG_DATA_HOME
+          trap 'rm -rf -- "$XDG_DATA_HOME"' EXIT
+          agent=/usr/lib/strandcase/agents/ontology-agent/0.1.5-linux-amd64/ontology-agent
+          env PATH=/usr/sbin:/usr/bin:/bin strace -f -qq -e trace=connect -o "$RUNNER_TEMP/bundled-agent-connect.trace" \
+            /usr/bin/python3 scripts/ci/smoke_ontology_agent.py /usr/bin/strandcase --expect-installed "$agent"
+          python scripts/ci/check_loopback_trace.py "$RUNNER_TEMP/bundled-agent-connect.trace"
 
       - name: Persist a completed upload through the installed Mac workspace
         if: runner.os == 'macOS'
