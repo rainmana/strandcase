@@ -139,7 +139,7 @@ def flat_copy(directory, names):
     return []
 
 
-def flatten_windows_packages(standalone, site):
+def flatten_windows_packages(standalone, site, source_modules):
     # NSIS installs ordinary files. The pinned trace has a single resolved copy
     # per package, so Node can use its standard flat node_modules lookup. Refuse
     # an ambiguous future dependency graph instead of silently picking a peer.
@@ -147,15 +147,22 @@ def flatten_windows_packages(standalone, site):
     store = modules / ".pnpm"
     packages = {}
     aliases = []
+    source_targets = {}
     traces = []
 
     def entries(parent):
+        if linked(parent):
+            raise ValueError(f"Unexpected link for package container: {parent}")
         for path in parent.iterdir():
             if path.name.startswith("@") and path.is_dir():
+                if linked(path):
+                    raise ValueError(f"Unexpected link for package scope: {path}")
                 yield from path.iterdir()
             else:
                 yield path
 
+    if linked(store) or linked(modules):
+        raise ValueError(f"Expected a regular standalone pnpm tree: {store}")
     for group in sorted(store.iterdir()):
         if group.name.startswith(OPTIMIZER_PACKAGES):
             continue
@@ -177,12 +184,31 @@ def flatten_windows_packages(standalone, site):
         if alias != store:
             aliases.append((alias, alias.relative_to(modules)))
     for alias, name in aliases:
-        if name not in packages or alias.resolve(strict=True) != packages[name].resolve(strict=True):
-            raise ValueError(f"Unexpected standalone package alias: {alias}")
+        target = alias.resolve(strict=True)
+        if name not in packages:
+            raise ValueError(f"No traced package for {alias} pointing to {target}")
+        traced = packages[name]
+        if target.samefile(traced):
+            continue
+        # Webpack NFT traces can preserve pnpm's absolute Windows junction to
+        # the build checkout. Accept only the corresponding locked store entry.
+        # Its full package can contain untraced files; ship the traced subset.
+        source_store = (source_modules / ".pnpm").resolve(strict=True)
+        expected = source_store / traced.relative_to(store)
+        if expected.resolve(strict=True) != expected or not target.samefile(expected):
+            raise ValueError(f"Unexpected package target {alias} -> {target}; expected {traced} or {expected}")
+        source_targets[name] = expected
     for name, package in packages.items():
         dest = site / "node_modules" / name
         dest.parent.mkdir(exist_ok=True, parents=True)
         shutil.copytree(package, dest, ignore=flat_copy)
+        if name in source_targets:
+            source = source_targets[name]
+            for file in dest.rglob("*"):
+                if file.is_file():
+                    original = (source / file.relative_to(dest)).resolve(strict=True)
+                    if not original.is_relative_to(source) or digest(original) != digest(file):
+                        raise ValueError(f"Traced file differs from its locked package: {file}")
     return traces
 
 
@@ -199,7 +225,7 @@ def stage_site(dist, site, windows=False):
                 return ["public", "node_modules"]
             return flat_copy(directory, names)
         shutil.copytree(standalone, site, symlinks=True, ignore=skip_modules)
-        traces = flatten_windows_packages(standalone, site)
+        traces = flatten_windows_packages(standalone, site, FOUNDRY / "node_modules")
     else:
         shutil.copytree(standalone, site, symlinks=True, ignore=omitted)
         traces = []
