@@ -216,7 +216,7 @@ def collect(binary, output, cwd, entry):
             root = Path(module["Dir"])
             if module.get("Main"):
                 prefix = "application"
-                if foundry:
+                if foundry or cwd == ROOT / "guest":
                     root = cwd.parent
             else:
                 prefix = "modules/" + path_key(f"{name}@{version}")

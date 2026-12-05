@@ -1,4 +1,6 @@
 //! Supervise a single owner's native Foundry services.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod apple_vm;
 mod decision;
 #[cfg(all(any(target_os = "macos", windows), feature = "desktop"))]
 mod finder;
@@ -102,8 +104,15 @@ struct Options {
     /// Supervise this full ontology agent on loopback. Its GetInfo must match Foundry's contract.
     #[arg(long, value_name = "EXECUTABLE")]
     ontology_agent: Option<PathBuf>,
+    /// Run the official ARM64 agent in an Apple Linux VM using the Image and initramfs.cpio.gz in DIR.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["ontology_agent", "draft_model", "no_ontology_agent"])]
+    ontology_agent_vm: Option<PathBuf>,
     /// Skip the optional installed HelixDB ontology agent and leave its service externally managed.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64")
+    ))]
     #[arg(long, conflicts_with_all = ["ontology_agent", "draft_model"])]
     no_ontology_agent: bool,
     /// Draft a reviewable ontology from local documents with this installed Ollama model.
@@ -180,7 +189,7 @@ fn workspace_ports(
     if local_title {
         ports.push(LOCAL_TITLE_PORT);
     }
-    if (local_title || matches!(agent, Some(ontology::Agent::Draft(_))))
+    if (local_title || agent.is_some_and(ontology::Agent::uses_local_model_port))
         && (mcp_port == OLLAMA_PORT || title_agent_port.is_some_and(|p| p.get() == OLLAMA_PORT))
     {
         return Err(format!("port {OLLAMA_PORT} is required by local Ollama").into());
@@ -277,6 +286,8 @@ impl Drop for Process {
 struct Services<'a> {
     state: &'a WorkspaceState,
     running: Vec<Process>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    vm: Option<apple_vm::Session>,
     #[cfg(target_os = "macos")]
     group: macos::ProcessGroup,
     #[cfg(windows)]
@@ -358,6 +369,10 @@ impl Services<'_> {
         check_stop()?;
         #[cfg(target_os = "macos")]
         self.group.check()?;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if let Some(vm) = &self.vm {
+            vm.check()?;
+        }
         for proc in &mut self.running {
             if let Some(status) = proc.child.try_wait()? {
                 return Err(format!(
@@ -570,7 +585,10 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
         .or(installed_agent.as_deref())
         .map(ontology::Agent::Upstream)
         .or_else(|| opts.draft_model.as_deref().map(ontology::Agent::Draft));
-    let agent_program = agent.map(|agent| agent.program(&install)).transpose()?;
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let vm_assets = apple_vm::discover(&opts, &install)?;
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let agent = agent.or_else(|| vm_assets.as_deref().map(ontology::Agent::AppleVm));
     let local_title = opts
         .ollama_model
         .as_ref()
@@ -626,13 +644,15 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
     let mut services = Services {
         state: &state,
         running: Vec::new(),
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        vm: None,
         #[cfg(target_os = "macos")]
         group: macos::ProcessGroup::start()?,
         #[cfg(windows)]
         job: windows_process::Job::new()?,
     };
-    if let Some((agent, program)) = agent.zip(agent_program) {
-        ontology::start(agent, &program, &mut services)?;
+    if let Some(agent) = agent {
+        ontology::start(agent, &install, &mut services)?;
     }
     if let Some((program, model)) = &local_title {
         let ready_file = state.runtime.join("ollama-title.ready");
@@ -697,6 +717,10 @@ fn start_workspace(opts: Options, on_ready: impl FnOnce() -> Result<()>) -> Resu
     fs::write(&config, CONFIG)?;
     let work = state.root.join("work");
     let mut api = command(&foundry, &state);
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if let Some(vm) = &services.vm {
+        api.env("STRANDCASE_VM_GRAPH_SOCKET", vm.graph_socket());
+    }
     api.envs(decision_env)
         .arg("-config")
         .arg(&config)

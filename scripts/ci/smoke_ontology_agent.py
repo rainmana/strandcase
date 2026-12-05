@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Exercise a fresh document, human approval and cited graph read on Ubuntu."""
+"""Exercise extraction, owner approval and cited graph replay with the installed full agent."""
 
 import argparse
 import json
 import os
 from pathlib import Path
+import platform
+import plistlib
+import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -13,7 +17,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.ci import ontology_ingestion, review_evidence
 from scripts.ci.ontology_model_fixture import OntologyModelFixture
-from scripts.ci.smoke_foundry_workspace import action, require, running, tool
+from scripts.ci.smoke_foundry_workspace import action, require, require_ports_free, running, tool
 
 
 SUBJECT = {"type": "Lab", "name": "Alder Lab"}
@@ -121,29 +125,69 @@ def check_supervised_agent(processes, expected):
     raise RuntimeError("The installed workspace did not supervise the expected ontology agent")
 
 
-def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None):
-    if agent is None and expected_agent is None:
+def macos_vm_preflight(binary):
+    require(sys.platform == "darwin" and platform.machine() == "arm64",
+            "The VM qualification requires an Apple Silicon Mac and native arm64 Python")
+    require(shutil.which("grpcurl") is not None, "Install grpcurl to run the hardware qualification")
+    signature = subprocess.run(["/usr/bin/codesign", "--display", "--entitlements", "-", "--xml", str(binary)],
+                               capture_output=True, check=True, timeout=10)
+    require(plistlib.loads(signature.stdout).get("com.apple.security.virtualization") is True,
+            "The installed Strandcase executable lacks the virtualization entitlement")
+
+
+def check_vm_agent():
+    proto = Path(__file__).resolve().parents[2] / "upstream/foundry/backend/pb/proto/ontology_agent/v1"
+    result = subprocess.run(["grpcurl", "-plaintext", "-max-time", "5", "-import-path", str(proto),
+                             "-proto", "agent.proto", "127.0.0.1:50051", "ontology_agent.v1.Agent/GetInfo"],
+                            capture_output=True, check=True, timeout=10)
+    info = json.loads(result.stdout)
+    require(info.get("contractVersion") == "4.35.0" and info.get("build") == "0.1.0+edd11ed"
+            and info.get("toolsVersion") and info.get("extractionPromptVersion"),
+            "The workspace did not reach the pinned full Linux ontology agent through the VM")
+
+
+def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, macos_vm=None):
+    use_vm = macos_vm is not None
+    if use_vm:
+        macos_vm_preflight(binary)
+        require_ports_free((50051, 11434))
+    elif agent is None and expected_agent is None:
         raise ValueError("Specify the upstream executable or the installed path to verify")
-    with tempfile.TemporaryDirectory(prefix="strandcase-ontology-") as temp, OntologyModelFixture() as model:
+    with tempfile.TemporaryDirectory(prefix="strandcase-ontology-") as temp, OntologyModelFixture(
+            port=11434 if use_vm else 0) as model:
         directory = Path(temp) / "workspace"
         port = 18982
         command = [str(binary), "workspace", "--data-dir", str(directory), "--mcp-port", str(port)]
         if agent is not None:
             command.extend(("--ontology-agent", str(agent)))
+        elif macos_vm:
+            command.extend(("--ontology-agent-vm", str(Path(macos_vm).resolve(strict=True))))
         command.extend(extra_workspace_args)
         env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH", "XDG_DATA_HOME") if key in os.environ}
-        env["HOME"] = temp
+        # Default VM discovery may use the owner's installed image. The workspace
+        # and owner token are always created under the test's temporary --data-dir.
+        env["HOME"] = str(Path.home()) if use_vm else temp
         with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, tracked):
-            check_supervised_agent(tracked, expected_agent or agent)
+            if use_vm:
+                check_vm_agent()
+            else:
+                check_supervised_agent(tracked, expected_agent or agent)
             case = ontology_ingestion.prepare(client, port, token, model.origin, model.model)
             source = original_text(ontology_ingestion.OwnerAPI(port, token), case)
             decision = approve(client, case, source)
             wait_written(client, case, decision)
             verify_graph(client, case, source)
+        if use_vm:
+            require_ports_free((50051,))
         with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, tracked):
-            check_supervised_agent(tracked, expected_agent or agent)
+            if use_vm:
+                check_vm_agent()
+            else:
+                check_supervised_agent(tracked, expected_agent or agent)
             wait_written(client, case, decision)
             verify_graph(client, case, original_text(ontology_ingestion.OwnerAPI(port, token), case))
+        if use_vm:
+            require_ports_free((50051,))
         model.verify_role_calls()
         print("Verified document generation, extraction, owner approval, a written sponsorship and its "
               "original UTF-8 citation after a full workspace restart.")
@@ -155,5 +199,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("agent", nargs="?", type=Path, help="Pass this executable explicitly to Strandcase")
     mode.add_argument("--expect-installed", type=Path, help="Check automatic discovery of this installed executable")
+    mode.add_argument("--macos-vm", nargs="?", const="", metavar="DIR",
+                      help="Qualify a Mac's installed VM assets, or pass the explicit guest directory")
     args = parser.parse_args()
-    smoke(args.strandcase.resolve(strict=True), args.agent, expected_agent=args.expect_installed)
+    smoke(args.strandcase.resolve(strict=True), args.agent, expected_agent=args.expect_installed, macos_vm=args.macos_vm)

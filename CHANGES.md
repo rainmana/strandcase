@@ -11,6 +11,8 @@ Foundry changes remove application analytics, session replay, signup attribution
 
 The portable agent drafts reviewable ontology versions from local text documents and preserves exact quotations for the proposed types and links. The desktop and owner API support draft review and read-only workflow history in the local workspace.
 
+In the Apple guest configuration, Foundry routes per-operation graph callbacks and four local Ollama API operations through private workspace sockets. The standard native workspace keeps its original callback transport.
+
 HelixDB changes remove the metrics crate, the CLI exporter and query reporting. The server’s loopback HTTP interface checks request authorities and browser origins. CLI documentation and tests describe these changes.
 
 ## Generated files and dependency metadata
@@ -33,7 +35,7 @@ The paths below are relative to each imported tree. They describe the changes si
 ### Helix Foundry
 
 <details>
-<summary>Modified · 172 files</summary>
+<summary>Modified · 174 files</summary>
 
 ```text
 AGENTS.md
@@ -61,6 +63,8 @@ backend/cmd/foundry/secrets.go
 backend/cmd/foundry/secrets_test.go
 backend/config/config.go
 backend/config/config_test.go
+backend/graphproxy/graphproxy.go
+backend/graphproxy/readonly.go
 backend/integration/apps/answer.html
 backend/integration/foundry.go
 backend/integration/foundry_automations_test.go
@@ -213,7 +217,7 @@ tests/unit/workspaces.test.ts
 </details>
 
 <details>
-<summary>Added · 32 files</summary>
+<summary>Added · 37 files</summary>
 
 ```text
 backend/agent/llm/output_limit.go
@@ -232,6 +236,11 @@ backend/cmd/strandcase-agent/titleagent/draft_render_test.go
 backend/cmd/strandcase-agent/titleagent/draft_test.go
 backend/cmd/strandcase-agent/titleagent/probe.go
 backend/cmd/strandcase-agent/titleagent/probe_test.go
+backend/graphproxy/strandcase_ollama.go
+backend/graphproxy/strandcase_socket_other.go
+backend/graphproxy/strandcase_socket_unix.go
+backend/graphproxy/strandcase_vm.go
+backend/graphproxy/strandcase_vm_test.go
 backend/local/strandcase_review_evidence.go
 backend/local/strandcase_review_evidence_test.go
 backend/local/strandcasejev/runner.go

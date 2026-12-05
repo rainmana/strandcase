@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to route scoped VM callbacks.
+//
 // Package graphproxy lets the ontology agent sidecar write one Foundry
 // ontology's Helix database without holding a credential. For each attempt of
 // a graph job the foundry-graph-worker binds the ontology's tenant and serves
@@ -39,7 +41,6 @@ import (
 	"fmt"
 	"io"
 	mathrand "math/rand/v2"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -156,8 +157,7 @@ type Proxy struct {
 	binding  Binding
 	gateway  Querier
 	token    string
-	listener net.Listener
-	server   *http.Server
+	endpoint *callbackEndpoint
 	// bound checks the binding again while the proxy serves.
 	bound *rechecker
 	// admissionWait is how long a query the gateway turned away is sent again.
@@ -191,28 +191,30 @@ func Serve(ctx context.Context, binding Binding, gateway Querier, recheck func(c
 	if _, err := rand.Read(secret); err != nil {
 		return nil, fmt.Errorf("graphproxy: token: %w", err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, fmt.Errorf("graphproxy: listen: %w", err)
-	}
 	p := &Proxy{
-		ctx: ctx, binding: binding, gateway: gateway, token: base64.RawURLEncoding.EncodeToString(secret), listener: ln,
+		ctx: ctx, binding: binding, gateway: gateway, token: base64.RawURLEncoding.EncodeToString(secret),
 		bound: newRechecker(recheck, time.Now()), admissionWait: admissionWait, now: time.Now,
 	}
-	// Every request's context derives from ctx, so ending it cancels the gateway calls in flight.
-	p.server = &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
-	go func() { _ = p.server.Serve(ln) }() // ends with Close
+	endpoint, err := serveCallback(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	p.endpoint = endpoint
+	if err := endpoint.register(ctx, p.token, p); err != nil {
+		_ = endpoint.Close()
+		return nil, err
+	}
 	return p, nil
 }
 
 // URL is the proxy's base URL, for the agent's HelixTarget.url.
-func (p *Proxy) URL() string { return "http://" + p.listener.Addr().String() }
+func (p *Proxy) URL() string { return p.endpoint.url }
 
 // Token is the bearer token the agent must send.
 func (p *Proxy) Token() string { return p.token }
 
 // Close stops serving; queries in flight are cut off.
-func (p *Proxy) Close() error { return p.server.Close() }
+func (p *Proxy) Close() error { return p.endpoint.Close() }
 
 // ServeHTTP checks and forwards one query.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {

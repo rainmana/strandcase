@@ -37,7 +37,7 @@ The Windows x64 CI job installs the per-user NSIS package, checks the bundled ex
 
 ## Apple Silicon workspace checks
 
-The macOS 15 arm64 job mounts the disk image, copies the app, verifies its signature, architecture and bundled notices, and exercises its CLI and Launch Services entry points. The workspace test uses the original owner MCP endpoint to upload and complete a text document in a new set. It authenticates to Foundry to read the original bytes after a full restart. Ontology extraction on Mac still needs a compatible native agent. [Workspace test](../scripts/ci/smoke_macos_workspace.py) · [GUI test](../scripts/ci/smoke_macos_window.swift)
+The macOS 15 arm64 job mounts the disk image, copies the app, verifies its signature, architecture and bundled notices, and exercises its CLI and Launch Services entry points. The workspace test uses the original owner MCP endpoint to upload and complete a text document in a new set. It authenticates to Foundry to read the original bytes after a full restart. The optional ARM64 Linux agent now has an in-process Virtualization.framework host. In a Linux full-system ARM64 emulation, the packaged kernel and initramfs mounted the read-only staging share and the upstream agent returned contract 4.35.0, build `0.1.0+edd11ed`, over its virtual socket. Qualifying extraction, approval, and citation replay on a physical Mac is tracked by the [hardware acceptance test](AGENT.md#qualify-the-full-agent-on-apple-silicon). [Workspace test](../scripts/ci/smoke_macos_workspace.py) · [GUI test](../scripts/ci/smoke_macos_window.swift)
 
 ## Verified on Linux
 

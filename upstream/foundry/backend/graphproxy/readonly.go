@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to route scoped VM callbacks.
 package graphproxy
 
 import (
@@ -7,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -34,8 +34,7 @@ var readPassThrough = []string{"X-Helix-Require-Writer"}
 // again, so the gateway reads the same one request_type the proxy checked.
 type ReadProxy struct {
 	forwarder
-	listener net.Listener
-	server   *http.Server
+	endpoint *callbackEndpoint
 
 	mu    sync.Mutex
 	calls map[string]readCall
@@ -53,24 +52,23 @@ type readCall struct {
 // the gateway turned away before running it is sent again for up to
 // admissionWait.
 func ServeReadOnly(gateway Querier, admissionWait time.Duration) (*ReadProxy, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return nil, fmt.Errorf("graphproxy: listen: %w", err)
-	}
 	p := &ReadProxy{
 		forwarder: forwarder{gateway: gateway, admissionWait: admissionWait, now: time.Now},
-		listener:  ln, calls: map[string]readCall{},
+		calls:     map[string]readCall{},
 	}
-	p.server = &http.Server{Handler: p, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = p.server.Serve(ln) }() // ends with Close
+	endpoint, err := serveCallback(context.Background(), p)
+	if err != nil {
+		return nil, err
+	}
+	p.endpoint = endpoint
 	return p, nil
 }
 
 // URL is the proxy's base URL, for the agent's HelixTarget.url.
-func (p *ReadProxy) URL() string { return "http://" + p.listener.Addr().String() }
+func (p *ReadProxy) URL() string { return p.endpoint.url }
 
 // Close stops serving; queries in flight are cut off.
-func (p *ReadProxy) Close() error { return p.server.Close() }
+func (p *ReadProxy) Close() error { return p.endpoint.Close() }
 
 // Register lets one call's queries reach binding until ctx ends, and returns
 // the bearer token they must carry. Once ctx ends the token is refused and
@@ -87,6 +85,10 @@ func (p *ReadProxy) Register(ctx context.Context, binding Binding, recheck func(
 	}
 	token := base64.RawURLEncoding.EncodeToString(secret)
 	p.mu.Lock()
+	if err := p.endpoint.register(ctx, token, p); err != nil {
+		p.mu.Unlock()
+		return "", err
+	}
 	p.calls[token] = readCall{ctx: ctx, binding: binding, bound: newRechecker(recheck, p.now())}
 	p.mu.Unlock()
 	context.AfterFunc(ctx, func() {

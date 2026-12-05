@@ -48,6 +48,8 @@ For extraction and cited Ask on **Ubuntu 24.04 amd64**, close Strandcase and run
 strandcase-install-ontology-agent
 ```
 
+On **Apple Silicon**, the app can host the ARM64 Linux agent using Apple’s Virtualization framework. The standard Mac package includes an opt-in installer for the guest. You can also assemble a personal disk image that carries it. This path uses local Ollama and is awaiting physical Mac qualification. [Install the Mac agent](docs/AGENT.md#run-the-linux-agent-on-apple-silicon)
+
 To check an installed Ollama model before using it, run `strandcase-title-agent -model 'MODEL:TAG' -probe-title`. For evidence classification with Jev or text generation with Venice and other OpenAI-compatible providers, use the installed model CLI on any of the three platforms. [Model commands and token limits](docs/MODELS.md) · [Local titles and the six-case evaluation](docs/AGENT.md)
 
 To review a held relationship against its source quotation, start `strandcase desktop --decision-provider typesafe` or use `--decision-provider venice`. Open the loaded ontology’s **Review** page and select **Check evidence**. The result links to the cited passage. The analyst controls approval. [Reviewing relationships with Jev](docs/MODELS.md#check-a-relationship-in-foundry)
@@ -118,6 +120,14 @@ python3 scripts/packaging/build_macos_dmg.py "$app" desktop/target/release/bundl
 ```
 
 The app contains third-party notices and applicable source archives in `Contents/Resources/licenses`. The build checks the signatures and exact file hashes inside the assembled app. CI repeats those checks on the app installed from the disk image. [Build workflow](.github/workflows/build.yml)
+
+For a personal DMG with the Linux agent already inside, run the following on a Mac with a prepared workspace app. The packager verifies the assets, re-signs the personal app ad hoc with the virtualization entitlement, and leaves the standard distribution guest-free. Use a local copy of the app you want to package. The resulting DMG still requires the Mac workspace’s MySQL 8.4 prerequisite. [Guest licensing](docs/LICENSING.md#apple-silicon-agent-guest)
+
+```sh
+python3 scripts/packaging/build_apple_vm_guest.py --output desktop/target/apple-guest
+python3 scripts/packaging/prepare_macos_runtime.py --app "$app" --vm-assets desktop/target/apple-guest
+python3 scripts/packaging/build_macos_dmg.py "$app" desktop/target/personal-dmg
+```
 
 ### Build the full Ubuntu installer
 
