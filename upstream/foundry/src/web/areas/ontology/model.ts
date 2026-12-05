@@ -40,6 +40,7 @@ import {
 import {
   andList,
   fileRead,
+  isPortableDraftFormat,
   readKindOf,
   readsAsText,
   setLabel,
@@ -724,6 +725,8 @@ export const setRoom = (
 
 /** The documents of a set the agent reads (the WFE stages the newest). */
 export const DOCUMENTS_PER_SET = 5;
+/** Maximum combined UTF-8 source bytes for a portable draft. */
+export const portableDraftTextLimit = 24 * 1024;
 
 /**
  * Whether a set is an API source's own (its Pieces, kind events): a
@@ -3340,7 +3343,7 @@ export const PORTABLE_STEP_COPY = {
   ...STEP_COPY,
   sources: {
     title: "Choose a document folder",
-    text: "Select one folder of uploaded plain-text or Markdown files for your draft.",
+    text: "Select one folder of text files, Markdown files, or PDFs with selectable text.",
   },
   review: {
     title: "Review and create",
@@ -3371,26 +3374,34 @@ const hasTables = (c: Connector) => (c.tables || []).length > 0;
 export function portableFolderProblem(
   docs: readonly FoundryDocument[],
 ): string | undefined {
-  const uploaded = docs.filter((d) => d.status === "uploaded");
-  if (!uploaded.length)
-    return "Upload a plain-text or Markdown document to this folder.";
-  if (uploaded.length > DOCUMENTS_PER_SET)
+  if (!docs.length)
+    return "Upload a text file, Markdown file, or PDF with selectable text to this folder.";
+  if (docs.length > DOCUMENTS_PER_SET)
     return `Choose a folder with at most ${DOCUMENTS_PER_SET} documents.`;
-  if (
-    uploaded.some(
-      (d) => d.mediaType !== "text/plain" && d.mediaType !== "text/markdown",
-    )
-  ) {
-    return "Choose a folder containing only plain-text or Markdown documents.";
+
+  let textBytes = 0;
+  for (const d of docs) {
+    if (d.status !== "uploaded")
+      return `Wait for ${d.name || "the document"} to finish uploading, or remove it from the folder.`;
+    if (d.source || !isPortableDraftFormat(d.mediaType))
+      return "Choose a folder containing only uploaded text files, Markdown files, or PDFs.";
+    if (d.mediaType === "application/pdf") {
+      const read = fileRead(d);
+      const name = d.name || "PDF";
+      if (read.state === "failed") return `${name}: ${read.message}`;
+      if (read.state === "reading") return `Wait for Foundry to read ${name}.`;
+      if (read.state !== "ready")
+        return `No extracted text is available for ${name}.`;
+      // sizeBytes counts the uploaded PDF. The API adds its extracted text
+      // to the folder's byte total when validating the generation request.
+    } else {
+      if (d.sizeBytes === "0")
+        return "Each document in the folder must contain text.";
+      textBytes += Number(d.sizeBytes || 0);
+    }
   }
-  if (uploaded.some((d) => d.sizeBytes === "0"))
-    return "Each document in the folder must contain text.";
-  if (
-    uploaded.reduce((total, d) => total + Number(d.sizeBytes || 0), 0) >
-    24 * 1024
-  ) {
+  if (textBytes > portableDraftTextLimit)
     return "Choose a folder with at most 24 KiB of text in total.";
-  }
 }
 
 /**
@@ -3531,12 +3542,12 @@ export function generationSources(
     const set = sets[0];
     const docs =
       facts.documents?.filter(
-        (d) => d.setId === set?.id && d.status === "uploaded",
+        (d) => d.setId === set?.id && d.status !== "deleted",
       ) || [];
     let state: StepState;
     if (!facts.sets || !facts.documents) state = { kind: "loading" };
     else if (sets.length !== 1 || !set)
-      state = blocked("Choose one folder of uploaded text files.");
+      state = blocked("Choose one folder of uploaded documents.");
     else {
       const reason = portableFolderProblem(docs);
       state = reason

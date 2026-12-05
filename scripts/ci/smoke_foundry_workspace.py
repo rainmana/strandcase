@@ -278,9 +278,9 @@ def action(client, operation, target, payload):
     return tool(client, "helix_foundry_execute_operation", {**arguments, **receipt})["result"]
 
 
-def upload_document(client, target, set_id, content=CONTENT):
+def upload_document(client, target, set_id, content=CONTENT, *, name="source.txt"):
     result = action(client, "upload_document", target, {
-        "name": "source.txt", "set_id": set_id, "size_bytes": len(content),
+        "name": name, "set_id": set_id, "size_bytes": len(content),
         "sha256": hashlib.sha256(content).hexdigest(),
     })
     upload = result["upload"]

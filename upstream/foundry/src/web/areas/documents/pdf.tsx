@@ -1,11 +1,14 @@
+// Modified by Strandcase contributors for page targeting. PDF worker lifecycle
+// backported from HelixDB/helix-foundry, xav-db (f985771d and 8baca92d).
 import "./viewers.css";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   getDocument,
-  GlobalWorkerOptions,
   PasswordException,
+  PDFWorker,
   RenderingCancelledException,
   version,
+  type PDFDocumentLoadingTask,
   type PDFDocumentProxy,
   type PDFPageProxy,
 } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -24,12 +27,62 @@ import { isPdf } from "./model";
 
 const assets = `/pdfjs/${version}`;
 
+// One worker, started by the first PDF shown, opens every one for the life
+// of the tab. It is given to each document, so a document's destroy ends
+// that document only. A worker pdf.js makes itself (from
+// GlobalWorkerOptions.workerPort) is the document's: its destroy marks the
+// worker as being destroyed, and pdf.js throws on the next open until that
+// is done, which a new render opening the PDF again at once always hit.
+// A worker that fails to load or errors is dropped and ended, so the next
+// PDF starts another instead of waiting on it for the life of the tab.
+let worker: PDFWorker | undefined;
+
+/**
+ * Opens a PDF's bytes on the tab's one pdf.js worker. The task's destroy
+ * ends this document and never the worker, so another open may follow it at
+ * once. pdf.js moves what it is given to its worker, so it gets a copy:
+ * bytes stay the caller's (the query cache's). A worker that errors (its
+ * script failed to load, say) is ended, and the next open starts another.
+ *
+ * @example
+ * const task = openPdf(bytes);
+ * void task.promise.then((doc) => doc.numPages);
+ * void task.destroy().catch(() => {}); // openPdf(bytes) works again at once
+ */
+export function openPdf(bytes: Uint8Array): PDFDocumentLoadingTask {
+  if (!worker) {
+    const port = new Worker(
+        new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url),
+        { type: "module" },
+      ),
+      opened = PDFWorker.create({ port });
+    port.addEventListener("error", () => {
+      if (worker === opened) worker = undefined;
+      opened.destroy();
+      port.terminate();
+    });
+    worker = opened;
+  }
+  return getDocument({
+    data: bytes.slice(),
+    worker,
+    cMapUrl: `${assets}/cmaps/`,
+    standardFontDataUrl: `${assets}/standard_fonts/`,
+    wasmUrl: `${assets}/wasm/`,
+  });
+}
+
+const UNREADABLE =
+  "Its pages couldn’t be read, so they aren’t shown. It may be damaged.";
+
 export function Pdf({
   bytes,
   name,
+  targetPage,
 }: {
   bytes: Uint8Array<ArrayBuffer>;
   name: string;
+  targetPage?: number;
 }) {
   const pdf = isPdf(bytes),
     [opened, setOpened] = useState<{
@@ -39,19 +92,15 @@ export function Pdf({
     }>();
   useEffect(() => {
     if (!pdf) return;
-    // One worker, started by the first PDF shown, opens every one.
-    GlobalWorkerOptions.workerPort ??= new Worker(
-      new URL("pdfjs-dist/legacy/build/pdf.worker.min.mjs", import.meta.url),
-      { type: "module" },
-    );
-    // pdf.js moves what it is given to its worker, so it gets a copy: these
-    // bytes are the query cache's.
-    const task = getDocument({
-      data: bytes.slice(),
-      cMapUrl: `${assets}/cmaps/`,
-      standardFontDataUrl: `${assets}/standard_fonts/`,
-      wasmUrl: `${assets}/wasm/`,
-    });
+    let task: PDFDocumentLoadingTask;
+    try {
+      task = openPdf(bytes);
+    } catch {
+      // No worker (a browser that can't start one), or pdf.js refusing to
+      // open: the page says so instead of failing.
+      setOpened({ bytes, failure: UNREADABLE });
+      return;
+    }
     let live = true;
     task.promise.then(
       (doc) => live && setOpened({ bytes, doc }),
@@ -62,12 +111,13 @@ export function Pdf({
           failure:
             error instanceof PasswordException
               ? "It needs a password, so its pages aren’t shown."
-              : "Its pages couldn’t be read, so they aren’t shown. It may be damaged.",
+              : UNREADABLE,
         }),
     );
     return () => {
       live = false;
-      void task.destroy();
+      // A teardown that fails leaves nothing to do: the document is gone.
+      task.destroy().catch(() => {});
     };
   }, [bytes, pdf]);
   if (!pdf)
@@ -84,11 +134,21 @@ export function Pdf({
         {current.failure}
       </p>
     );
-  return current?.doc ? <PdfPages doc={current.doc} name={name} /> : null;
+  return current?.doc ? (
+    <PdfPages doc={current.doc} name={name} targetPage={targetPage} />
+  ) : null;
 }
 
 /** Every page of doc, as wide as the view, in a scrolling column. */
-function PdfPages({ doc, name }: { doc: PDFDocumentProxy; name: string }) {
+function PdfPages({
+  doc,
+  name,
+  targetPage,
+}: {
+  doc: PDFDocumentProxy;
+  name: string;
+  targetPage?: number;
+}) {
   const scroller = useRef<HTMLDivElement>(null),
     [width, setWidth] = useState(0),
     [pages, setPages] = useState<
@@ -122,6 +182,21 @@ function PdfPages({ doc, name }: { doc: PDFDocumentProxy; name: string }) {
     return () => observer.disconnect();
   }, []);
   const shown = pages?.doc === doc ? pages.pages : [];
+  const ready = width > 0 && shown.length > 0;
+  useEffect(() => {
+    if (
+      ready &&
+      targetPage !== undefined &&
+      Number.isSafeInteger(targetPage) &&
+      targetPage >= 1 &&
+      targetPage <= doc.numPages
+    ) {
+      // The canvas wrappers have their final aspect ratios before lazy paint.
+      scroller.current?.children
+        .item(targetPage - 1)
+        ?.scrollIntoView({ block: "start" });
+    }
+  }, [doc, ready, targetPage]);
   return (
     <div ref={scroller} className="dc-pdf" role="document" aria-label={name}>
       {width > 0 &&

@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to identify portable draft input formats.
 import type {
   DocumentExtraction,
   DocumentMediaType,
@@ -187,6 +188,18 @@ export const DOCUMENT_FORMATS: readonly DocumentFormat[] = [
     maxBytes: MAX_TEXT_BYTES,
   },
 ];
+
+/** The uploaded source formats supported by Strandcase's portable draft agent. */
+export const isPortableDraftFormat = (mediaType?: string) =>
+  mediaType === "text/plain" ||
+  mediaType === "text/markdown" ||
+  mediaType === "application/pdf";
+
+export const PORTABLE_DRAFT_ACCEPT = DOCUMENT_FORMATS.filter((format) =>
+  isPortableDraftFormat(format.mediaType),
+)
+  .flatMap((format) => format.extensions)
+  .join(",");
 
 /** The formats by name, as copy lists them: "Markdown, text, …, Parquet, or PDF". */
 export const FORMAT_NAMES = new Intl.ListFormat("en", {

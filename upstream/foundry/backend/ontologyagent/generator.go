@@ -3,6 +3,7 @@
 package ontologyagent
 
 import (
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -268,7 +270,7 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 	}
 	defer func() { _ = os.RemoveAll(filepath.Join(g.WorkDir, "generations", gen.ID)) }() // best-effort: the next attempt starts afresh
 	documents, err := g.stageDocumentSets(ctx, gen)
-	if errors.Is(err, errPortableSourcesChanged) {
+	if errors.Is(err, errPortableSourcesChanged) || errors.Is(err, errPortableTextTooLarge) {
 		return result, &ontologygen.Failure{Permanent: true, Message: err.Error(), Err: err}
 	}
 	if err != nil {
@@ -474,13 +476,51 @@ func (g *Generator) draftedFrom(ctx context.Context, gen *model.OntologyGenerati
 }
 
 var errPortableSourcesChanged = errors.New("the selected documents changed after drafting was requested; review the set and generate again")
+var errPortableTextTooLarge = errors.New("portable drafts accept at most 24 KiB of source text per generation")
+
+// PortableDraftPDFTextKey identifies the verified standard read that can supply
+// a PDF's evidence. Check its scope and digest before opening a storage object.
+func PortableDraftPDFTextKey(d *model.FoundryDocument) (string, bool) {
+	if d.MediaType != model.FoundryMediaPDF {
+		return "", false
+	}
+	key, ok := d.TextKey()
+	if !ok || key == d.S3Key || d.Read.Mode != model.FoundryFileReadStandard || d.Read.TextSHA256 == nil {
+		return "", false
+	}
+	hash := *d.Read.TextSHA256
+	if !document.ValidSHA256(hash) || key != document.TextKey(d.WorkspaceID, d.ID, model.FoundryFileReadStandard, hash) {
+		return "", false
+	}
+	return key, true
+}
+
+// PortableDraftTextMatches checks the bytes used as evidence by a portable draft.
+// A PDF's upload size and SHA-256 describe its original binary. Its successful
+// standard read identifies a separate immutable object containing UTF-8 text.
+func PortableDraftTextMatches(d *model.FoundryDocument, text []byte) bool {
+	if !utf8.Valid(text) || len(bytes.TrimSpace(text)) == 0 {
+		return false
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256(text))
+	switch d.MediaType {
+	case model.FoundryMediaPlainText, model.FoundryMediaMarkdown:
+		return int64(len(text)) == d.SizeBytes && hash == d.SHA256
+	case model.FoundryMediaPDF:
+		_, ok := PortableDraftPDFTextKey(d)
+		return ok && *d.Read.TextSHA256 == hash
+	default:
+		return false
+	}
+}
 
 // stageDocumentSets writes the newest MaxSetDocuments uploaded documents
 // that read as text (model.FoundryDocument.TextKey: text documents, and PDFs
 // whose read succeeded) of each of the generation's document sets, as
 // StageText writes them, under WorkDir/generations/<generation>, the
 // generation's alone, and returns a source per live set. Deleted sets and
-// documents whose text is gone are left out. Empty live sets stay available
+// documents whose text is gone are left out. Portable drafts require the
+// requested document IDs and verified source text. Empty live sets stay available
 // for routing future uploads. A set's fingerprint hashes its staged
 // documents' ids and the SHA-256 of the text staged, so a change to how a
 // document is staged (an MDX blanked otherwise) measures it afresh.
@@ -493,19 +533,29 @@ func (g *Generator) stageDocumentSets(ctx context.Context, gen *model.OntologyGe
 		return nil, err
 	}
 	var out []Source
+	portable := gen.Input.PortableDraftModel != ""
+	limit := MaxSetDocuments
+	if portable {
+		// Detect another readable document even if the five pinned ones still sort first.
+		limit++
+	}
+	var bytesLeft int64 = PortableDraftBytes
 	for _, setID := range gen.Input.DocumentSetIDs {
 		set, err := g.DB.GetFoundryDocumentSet(ctx, gen.WorkspaceID, setID)
 		if errors.Is(err, foundrystore.ErrNotFound) {
+			if portable {
+				return nil, errPortableSourcesChanged
+			}
 			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("get document set %s: %w", setID, err)
 		}
-		docs, err := g.DB.ListUploadedFoundryDocuments(ctx, gen.WorkspaceID, set.ID, MaxSetDocuments)
+		docs, err := g.DB.ListUploadedFoundryDocuments(ctx, gen.WorkspaceID, set.ID, limit)
 		if err != nil {
 			return nil, fmt.Errorf("list document set %s: %w", set.ID, err)
 		}
-		if gen.Input.PortableDraftModel != "" {
+		if portable {
 			ids := make([]string, 0, len(docs))
 			for _, d := range docs {
 				ids = append(ids, d.ID)
@@ -515,18 +565,23 @@ func (g *Generator) stageDocumentSets(ctx context.Context, gen *model.OntologyGe
 				return nil, errPortableSourcesChanged
 			}
 		}
-		var bytesLeft int64 = PortableDraftBytes
 		files := []DocumentFile{}
 		fingerprint := sha256.New()
 		for _, d := range docs {
 			key, ok := d.TextKey()
+			if portable && d.MediaType == model.FoundryMediaPDF {
+				key, ok = PortableDraftPDFTextKey(d)
+			}
 			if !ok {
+				if portable {
+					return nil, errPortableSourcesChanged
+				}
 				// The listing returns only documents with text; one that slips through is still not staged.
 				continue
 			}
 			body, err := g.Documents.Open(ctx, key)
 			if errors.Is(err, document.ErrMissing) {
-				if gen.Input.PortableDraftModel != "" {
+				if portable {
 					return nil, errPortableSourcesChanged
 				}
 				continue
@@ -535,7 +590,7 @@ func (g *Generator) stageDocumentSets(ctx context.Context, gen *model.OntologyGe
 				return nil, err
 			}
 			var input io.Reader = body
-			if gen.Input.PortableDraftModel != "" {
+			if portable {
 				input = io.LimitReader(body, bytesLeft+1)
 			}
 			stored, err := io.ReadAll(input)
@@ -543,9 +598,12 @@ func (g *Generator) stageDocumentSets(ctx context.Context, gen *model.OntologyGe
 			if err != nil {
 				return nil, fmt.Errorf("read document %s: %w", d.ID, err)
 			}
-			if gen.Input.PortableDraftModel != "" {
+			if portable {
 				bytesLeft -= int64(len(stored))
-				if bytesLeft < 0 || int64(len(stored)) != d.SizeBytes || fmt.Sprintf("%x", sha256.Sum256(stored)) != d.SHA256 {
+				if bytesLeft < 0 {
+					return nil, errPortableTextTooLarge
+				}
+				if !PortableDraftTextMatches(d, stored) {
 					return nil, errPortableSourcesChanged
 				}
 			}

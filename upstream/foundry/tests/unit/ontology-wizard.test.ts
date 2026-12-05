@@ -19,6 +19,7 @@ import {
   generationSources,
   newDatabase,
   newOntologyWizard,
+  portableFolderProblem,
   setSourcesText,
   type CompanyChoice,
   correctedSummary,
@@ -1461,9 +1462,82 @@ describe("portable document draft", () => {
     });
   });
 
-  it("blocks mixed formats, excessive document counts and byte totals before creating anything", () => {
+  const readyPDF = {
+    ...doc("report", "notes", "application/pdf", "READY"),
+    name: "report.pdf",
+    sizeBytes: "3145728",
+  };
+
+  it("accepts extracted PDFs alongside text and Markdown regardless of PDF upload size", () => {
+    const documents = [
+      { ...doc("a", "notes", "text/plain"), sizeBytes: "32" },
+      { ...doc("b", "notes", "text/markdown"), sizeBytes: "64" },
+      readyPDF,
+    ];
+    const w = newOntologyWizard(
+      choices,
+      { ...facts, documents },
+      "Team",
+      "review",
+    );
+    expect(w.current).toBe("review");
+    expect(w.request?.generate.documentSetIds).toEqual(["notes"]);
+  });
+
+  it("waits for every upload in the selected folder even when its PDF is ready", () => {
+    const pending: FoundryDocument = {
+      ...doc("incoming", "notes", "text/markdown"),
+      name: "interview.md",
+      status: "pending_upload",
+    };
+    const w = newOntologyWizard(
+      choices,
+      { ...facts, documents: [readyPDF, pending] },
+      "Team",
+      "review",
+    );
+    expect(w.current).toBe("sources");
+    expect(w.steps.find((s) => s.id === "sources")?.state).toEqual({
+      kind: "blocked",
+      reason:
+        "Wait for interview.md to finish uploading, or remove it from the folder.",
+    });
+    expect(w.request).toBeNull();
+  });
+
+  it("explains which PDF is pending or failed before generation", () => {
+    expect(
+      portableFolderProblem([
+        {
+          ...readyPDF,
+          read: { state: "FOUNDRY_FILE_READ_STATE_READING" },
+        },
+      ]),
+    ).toBe("Wait for Foundry to read report.pdf.");
+    expect(
+      portableFolderProblem([
+        {
+          ...readyPDF,
+          read: {
+            state: "FOUNDRY_FILE_READ_STATE_FAILED",
+            error: { message: "the PDF has no selectable text" },
+          },
+        },
+      ]),
+    ).toBe("report.pdf: The PDF has no selectable text.");
+    expect(portableFolderProblem([{ ...readyPDF, read: undefined }])).toContain(
+      "No extracted text is available for report.pdf",
+    );
+  });
+
+  it("blocks unread PDFs, unsupported sources, excessive counts and known byte totals before creating anything", () => {
     for (const documents of [
       [doc("a", "notes", "application/pdf")],
+      [doc("a", "notes", "text/mdx"), readyPDF],
+      [{ ...readyPDF, source: { externalId: "connector-file" } }],
+      [doc("a", "notes", "application/pdf", "READING")],
+      [doc("a", "notes", "application/pdf", "FAILED")],
+      [{ ...doc("a", "notes", "text/markdown"), sizeBytes: "24577" }, readyPDF],
       Array.from({ length: 6 }, (_, i) =>
         doc(String(i), "notes", "text/plain"),
       ),

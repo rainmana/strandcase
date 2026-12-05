@@ -9,7 +9,7 @@ Strandcase contributors modified Helix Foundry and HelixDB for local installatio
 
 Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. The managed macOS site also skips the framework’s process-title change to keep the Node helper from registering with Launch Services. HelixDB also merged the dependency-only Next.js and Vite security update. [Upstream contribution](https://github.com/HelixDB/helix-foundry/pull/441) The reference Compose configuration disables upstream image reporting and SeaweedFS master usage reporting. The local onboarding prompt describes Strandcase workspace startup and private owner authentication. The local Foundry review page can evaluate one held relationship and its verified source quotation through a user-selected System One model. The owner service checks the current load and exact quotation before sending them. Foundry’s existing settlement path records the analyst’s decision. The local file upload path can store verified plain text before a model is configured when no live or current ontology load reads the target set. The read service supports an explicitly selected local title model when a workspace has no general AI setting. Foundry Assistant negotiates an output-limit parameter with compatible providers while preserving its per-turn budget. The fork adds an optional native Ollama title server, a title-role capability check and tests against the public gRPC contract. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
 
-The portable agent drafts reviewable ontology versions from local text documents and preserves exact quotations for the proposed types and links. The desktop and owner API support draft review and read-only workflow history in the local workspace.
+The portable agent drafts reviewable ontology versions from local text documents and text-based PDFs using Foundry’s standard PDF reader. Owners can follow a verified quotation to its physical page in the original PDF. The version API withholds the portable agent’s source passages from ontology grantees. The desktop and owner API support draft review and read-only workflow history in the local workspace. The PDF viewer incorporates Helix Foundry’s fixes for reopening a document while the previous one closes and for restarting a failed worker. [Upstream worker lifetime fix](https://github.com/HelixDB/helix-foundry/commit/f985771d429d) · [Upstream worker recovery fix](https://github.com/HelixDB/helix-foundry/commit/8baca92da341)
 
 In the Apple guest configuration, Foundry routes per-operation graph callbacks and four local Ollama API operations through private workspace sockets. The standard native workspace keeps its original callback transport.
 
@@ -35,7 +35,7 @@ The paths below are relative to each imported tree. They describe the changes si
 ### Helix Foundry
 
 <details>
-<summary>Modified · 174 files</summary>
+<summary>Modified · 180 files</summary>
 
 ```text
 AGENTS.md
@@ -122,6 +122,7 @@ src/web/areas/data/connect-callback.tsx
 src/web/areas/data/connection-form.tsx
 src/web/areas/data/connection.tsx
 src/web/areas/data/data-api.ts
+src/web/areas/data/document.tsx
 src/web/areas/data/event-source-form.tsx
 src/web/areas/data/event-source-page.tsx
 src/web/areas/data/event-source-send.tsx
@@ -132,7 +133,10 @@ src/web/areas/data/sign-ins.ts
 src/web/areas/data/slack-status.tsx
 src/web/areas/data/tree.tsx
 src/web/areas/data/upload.tsx
+src/web/areas/documents/document-view.tsx
 src/web/areas/documents/documents-api.ts
+src/web/areas/documents/model.ts
+src/web/areas/documents/pdf.tsx
 src/web/areas/documents/sets.tsx
 src/web/areas/documents/uploads.tsx
 src/web/areas/explore/explorer/DatabaseExplorer.tsx
@@ -193,6 +197,7 @@ src/web/sign-in.tsx
 src/web/workspaces.ts
 tests/e2e/analytics.spec.ts
 tests/e2e/auth.spec.ts
+tests/e2e/documents.spec.ts
 tests/e2e/local/local.spec.ts
 tests/e2e/root.spec.ts
 tests/stack/compose.yaml
@@ -200,6 +205,7 @@ tests/unit/agent-context.test.ts
 tests/unit/api.test.ts
 tests/unit/config.test.ts
 tests/unit/data-api.test.ts
+tests/unit/document-viewers.test.ts
 tests/unit/local-compose.test.ts
 tests/unit/local.test.ts
 tests/unit/next-config.test.ts
@@ -217,7 +223,7 @@ tests/unit/workspaces.test.ts
 </details>
 
 <details>
-<summary>Added · 37 files</summary>
+<summary>Added · 38 files</summary>
 
 ```text
 backend/agent/llm/output_limit.go
@@ -245,6 +251,7 @@ backend/local/strandcase_review_evidence.go
 backend/local/strandcase_review_evidence_test.go
 backend/local/strandcasejev/runner.go
 backend/local/strandcasejev/runner_test.go
+backend/ontologyagent/strandcase_pdf_draft_test.go
 backend/pkg/id/id_test.go
 backend/services/foundry-read/strandcase_title_test.go
 backend/store/strandcase_document_upload_test.go

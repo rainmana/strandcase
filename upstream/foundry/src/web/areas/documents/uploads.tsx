@@ -15,6 +15,7 @@ import { documentsChanged, uploadDocument } from "./documents-api";
 import {
   formatBytes,
   formatOfName,
+  isPortableDraftFormat,
   kindText,
   readsText,
   uploadText,
@@ -25,7 +26,7 @@ import {
 // to storage with a progress bar, then completed. A file the workspace has
 // already says which set it is in; a finished upload says what the
 // ontologies that read its set do with it, or that they don't read its
-// format yet. Without a local AI provider only plain text may be stored.
+// format yet. A portable model also accepts Markdown and PDFs for drafts.
 // Completion checks whether a current or running load would read the set.
 
 export type Upload = {
@@ -74,10 +75,9 @@ export function useUploads() {
         LOCAL && aiReady === false
           ? files.filter((f) => {
               const media = formatOfName(f.name.trim())?.mediaType;
-              return (
-                media === "text/plain" ||
-                (!!draftModel && media === "text/markdown")
-              );
+              return draftModel
+                ? isPortableDraftFormat(media)
+                : media === "text/plain";
             })
           : files;
       setRefused(accepted.length < files.length);
@@ -88,8 +88,8 @@ export function useUploads() {
       aiReady === false &&
       (draftModel ? (
         <p role="alert">
-          Choose plain text (.txt) or Markdown (.md, .markdown) for a portable
-          draft.
+          Choose plain text (.txt), Markdown (.md, .markdown), or a PDF with
+          selectable text (.pdf).
         </p>
       ) : (
         <AiGate action="Uploading files other than plain text (.txt)" />
