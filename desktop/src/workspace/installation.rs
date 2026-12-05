@@ -183,6 +183,12 @@ impl Installation {
         Err(format!("missing executable: {}", input.display()).into())
     }
 
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) fn bundled_vm_assets(&self) -> Option<PathBuf> {
+        let resources = self.resources.parent()?;
+        (self.helpers.file_name()? == "Helpers").then(|| resources.join("strandcase-vm"))
+    }
+
     pub(super) fn site(&self, explicit: Option<&Path>) -> Result<PathBuf> {
         let bundled = self.resources.join("site/server.js");
         let entry = explicit.unwrap_or(&bundled);

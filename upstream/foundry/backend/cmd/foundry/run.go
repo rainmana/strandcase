@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors to register owner-authenticated relationship evidence checks.
+// Modified by Strandcase contributors to support owner-authenticated evidence checks and scoped local VM callbacks.
 package main
 
 import (
@@ -32,6 +32,7 @@ import (
 	foundryconfig "github.com/helixdb/helix-foundry/backend/config"
 	"github.com/helixdb/helix-foundry/backend/connector"
 	"github.com/helixdb/helix-foundry/backend/document"
+	"github.com/helixdb/helix-foundry/backend/graphproxy"
 	"github.com/helixdb/helix-foundry/backend/integration"
 	"github.com/helixdb/helix-foundry/backend/local"
 	"github.com/helixdb/helix-foundry/backend/local/directory"
@@ -121,6 +122,13 @@ func run(parent context.Context, cfg *Config) error {
 	// grpc.unary line, logs in the same format and level.
 	slog.SetDefault(logger)
 	ctx = log.Into(ctx, logger)
+	if path := os.Getenv("STRANDCASE_VM_GRAPH_SOCKET"); path != "" {
+		router, err := graphproxy.ListenVMCallbacks(path)
+		if err != nil {
+			return fmt.Errorf("start VM callbacks: %w", err)
+		}
+		defer router.Close()
+	}
 	fcfg := cfg.foundry()
 
 	db, err := openDB(ctx, cfg.DB.DSN)

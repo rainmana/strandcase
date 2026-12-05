@@ -5,7 +5,7 @@ use crate::Result;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::DirBuilderExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 use tonic::transport::Endpoint;
@@ -18,14 +18,13 @@ const SCHEMA_VERSION: &str =
 pub(super) enum Agent<'a> {
     Upstream(&'a Path),
     Draft(&'a str),
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    AppleVm(&'a Path),
 }
 
 impl Agent<'_> {
-    pub(super) fn program(self, install: &Installation) -> Result<PathBuf> {
-        match self {
-            Self::Upstream(path) => install.path_program("ontology-agent", Some(path)),
-            Self::Draft(_) => install.bundled_program("strandcase-title-agent", None),
-        }
+    pub(super) fn uses_local_model_port(self) -> bool {
+        !matches!(self, Self::Upstream(_))
     }
 }
 
@@ -52,26 +51,25 @@ impl Info {
             )
             .into());
         }
-        match agent {
-            Agent::Upstream(_)
-                if self.tools_version.is_empty() || self.extraction_prompt_version.is_empty() =>
-            {
-                Err(
-                    "ontology agent GetInfo did not identify its graph tools and extraction prompt"
-                        .into(),
-                )
+        if matches!(agent, Agent::Draft(_)) {
+            if self.build != "strandcase-draft/1" {
+                return Err(
+                    "the installed helper does not support portable document drafting".into(),
+                );
             }
-            Agent::Draft(_) if self.build != "strandcase-draft/1" => {
-                Err("the installed helper does not support portable document drafting".into())
-            }
-            _ => Ok(()),
+        } else if self.tools_version.is_empty() || self.extraction_prompt_version.is_empty() {
+            return Err(
+                "ontology agent GetInfo did not identify its graph tools and extraction prompt"
+                    .into(),
+            );
         }
+        Ok(())
     }
 }
 
-async fn available(endpoint: &Endpoint, agent: Agent<'_>) -> Result<bool> {
+async fn get_info(endpoint: &Endpoint) -> Result<Option<Info>> {
     let Ok(channel) = endpoint.connect().await else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut grpc = tonic::client::Grpc::new(channel).max_decoding_message_size(16 * 1024);
     grpc.ready().await?;
@@ -83,13 +81,52 @@ async fn available(endpoint: &Endpoint, agent: Agent<'_>) -> Result<bool> {
             path,
             tonic_prost::ProstCodec::default(),
         )
-        .await
-        .map_err(|_| "ontology agent failed the Foundry GetInfo RPC")?;
-    response.get_ref().validate(agent)?;
-    Ok(true)
+        .await?;
+    Ok(Some(response.into_inner()))
 }
 
-pub(super) fn start(agent: Agent<'_>, program: &Path, services: &mut Services<'_>) -> Result<()> {
+pub(super) fn start(
+    agent: Agent<'_>,
+    install: &Installation,
+    services: &mut Services<'_>,
+) -> Result<()> {
+    match agent {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        Agent::AppleVm(assets) => {
+            services.vm = Some(super::apple_vm::Session::start(assets, services.state)?);
+        }
+        Agent::Upstream(path) => {
+            let program = install.path_program("ontology-agent", Some(path))?;
+            start_process(agent, &program, services)?;
+        }
+        Agent::Draft(_) => {
+            let program = install.bundled_program("strandcase-title-agent", None)?;
+            start_process(agent, &program, services)?;
+        }
+    }
+    let addr = format!("127.0.0.1:{PORT}");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let endpoint = Endpoint::from_shared(format!("http://{addr}"))?;
+    services.ready("ontology agent GetInfo", |_| {
+        let probe = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), get_info(&endpoint)).await
+        });
+        match probe {
+            Ok(Ok(Some(info))) => info.validate(agent).map(|()| true),
+            Ok(Ok(None)) => Ok(false),
+            // The host TCP listener exists before Linux or the guest gRPC server is ready.
+            // Retry transport failures during boot, but validate the first real reply immediately.
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            _ if matches!(agent, Agent::AppleVm(_)) => Ok(false),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err("ontology agent GetInfo timed out".into()),
+        }
+    })
+}
+
+fn start_process(agent: Agent<'_>, program: &Path, services: &mut Services<'_>) -> Result<()> {
     let private = services.state.runtime.join("ontology-agent");
     #[cfg(unix)]
     fs::DirBuilder::new().mode(0o700).create(&private)?;
@@ -104,6 +141,8 @@ pub(super) fn start(agent: Agent<'_>, program: &Path, services: &mut Services<'_
         .stdin(Stdio::null());
     let work = services.state.root.join("work");
     let grace = match agent {
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        Agent::AppleVm(_) => unreachable!("Apple VM agents use the in-process host"),
         Agent::Upstream(_) => {
             cmd.args(["serve", "--addr", &addr, "--files-root"])
                 .arg(&work)
@@ -139,18 +178,7 @@ pub(super) fn start(agent: Agent<'_>, program: &Path, services: &mut Services<'_
     super::set_platform_environment(&mut cmd);
     #[cfg(unix)]
     cmd.env("PATH", "/usr/bin:/bin");
-    services.start(cmd, "ontology-agent", grace)?;
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let endpoint = Endpoint::from_shared(format!("http://{addr}"))?;
-    services.ready("ontology agent", |_| {
-        runtime.block_on(async {
-            tokio::time::timeout(Duration::from_secs(3), available(&endpoint, agent))
-                .await
-                .map_err(|_| "ontology agent GetInfo timed out")?
-        })
-    })
+    services.start(cmd, "ontology-agent", grace)
 }
 
 #[cfg(test)]
