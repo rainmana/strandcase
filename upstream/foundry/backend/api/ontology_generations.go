@@ -243,7 +243,14 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 		gen.Input.Sample = name
 	}
 	tables := len(gen.Input.Tables) + len(gen.Input.Documents)
-	if tables == 0 {
+	if s.portableDraft() {
+		docIDs, err := s.portableDocumentIDs(ctx, ws, gen.Input.DocumentSetIDs[0])
+		if err != nil {
+			return nil, err
+		}
+		gen.Input.PortableDraftModel = s.deps.AI.PortableDraftModel
+		gen.Input.PortableDocuments = docIDs
+	} else if tables == 0 {
 		text, err := s.deps.DB.CountReadableFoundryTextDocuments(ctx, ws, gen.Input.DocumentSetIDs)
 		if err != nil {
 			return nil, status.Errorf(codes.Internal, "count documents: %v", err)
@@ -261,14 +268,7 @@ func (s *Service) GenerateOntology(ctx context.Context, req *foundryv1.GenerateO
 	if o.CurrentVersionID != nil {
 		gen.Input.BaseVersionID = *o.CurrentVersionID
 	}
-	if s.portableDraft() {
-		docIDs, err := s.portableDocumentIDs(ctx, ws, gen.Input.DocumentSetIDs[0])
-		if err != nil {
-			return nil, err
-		}
-		gen.Input.PortableDraftModel = s.deps.AI.PortableDraftModel
-		gen.Input.PortableDocuments = docIDs
-	}
+
 	gen.Input.LoadWhenReady = req.GetLoadWhenReady()
 	if goal := req.GetGoal(); goal != "" {
 		gen.Goal = &goal

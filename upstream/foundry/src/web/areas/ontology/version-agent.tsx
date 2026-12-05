@@ -1,5 +1,7 @@
 // Modified by Strandcase contributors for portable document draft review.
 import { Fragment, useState } from "react";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -17,6 +19,8 @@ import {
 } from "lucide-react";
 import type {
   AgentDraftQuestion,
+  DocumentContentResponse,
+  FoundryDocument,
   OntologyVersion,
   FoundryDocumentSet,
 } from "../../../shared/wfe";
@@ -37,6 +41,7 @@ import {
   documentQueries,
   documentSetQueries,
 } from "../documents/documents-api";
+import { documentViewer, fileRead } from "../documents/model";
 import { enrichmentQuery } from "../workspace/enrichment-api";
 import {
   cluesText,
@@ -46,6 +51,7 @@ import {
   leftOutSetText,
   linkWords,
   mappingSource,
+  portableDraftTextLimit,
   sourceMatrix,
   splitSourceText,
   type AgentBundle,
@@ -613,6 +619,53 @@ function documentDraftPassages(
   return passages;
 }
 
+// PDFium inserts one form feed between physical pages, even around blank
+// pages. Its normalized UTF-8 text is the artifact hashed by the draft.
+function draftPdfText({ text }: DocumentContentResponse) {
+  if (!text || text.length > portableDraftTextLimit) return null;
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length > portableDraftTextLimit) return null;
+  return { bytes, sha256: bytesToHex(sha256(bytes)) };
+}
+
+function DraftPdfLink({
+  workspaceId,
+  doc,
+  passage,
+}: {
+  workspaceId: string;
+  doc: FoundryDocument;
+  passage: DraftPassage;
+}) {
+  const content = useQuery({
+    ...documentQueries.content(workspaceId, doc.id),
+    select: draftPdfText,
+    staleTime: Infinity, // completed manual uploads are immutable
+    retry: false,
+  });
+  const { start, end, quote } = passage;
+  const current = content.isSuccess && content.data;
+  let page: number | undefined;
+  if (
+    current &&
+    current.sha256 === passage.sha256 &&
+    end <= current.bytes.length &&
+    new TextEncoder()
+      .encode(quote)
+      .every((byte, i) => current.bytes[start + i] === byte)
+  ) {
+    page = 1;
+    for (let i = 0; i < start; i++) if (current.bytes[i] === 12) page++;
+  }
+  const href = paths.dataDocument(doc.id);
+  return (
+    <Link to={page ? href + `?view=pages&page=${page}` : href}>
+      {doc.name || doc.id}
+      {page && ` · Page ${page}`}
+    </Link>
+  );
+}
+
 export function DocumentDraftPassages({
   version,
   bundle,
@@ -642,7 +695,12 @@ export function DocumentDraftPassages({
           <div key={p.item}>
             <strong>{p.item}</strong>
             <blockquote>{p.quote}</blockquote>
-            {doc ? (
+            {doc &&
+            documentViewer(doc.mediaType).kind === "pdf" &&
+            fileRead(doc).state === "ready" &&
+            p.end <= portableDraftTextLimit ? (
+              <DraftPdfLink workspaceId={id} doc={doc} passage={p} />
+            ) : doc ? (
               <Link to={paths.dataDocument(doc.id)}>{doc.name || doc.id}</Link>
             ) : (
               <code>{p.docId}</code>

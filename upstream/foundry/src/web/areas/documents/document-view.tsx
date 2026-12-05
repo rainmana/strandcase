@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to open a cited PDF page.
 import { Fragment, Suspense, lazy } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -183,6 +184,7 @@ export function DocumentView({
   document: d,
   source,
   pages = false,
+  targetPage,
   textOnly = false,
 }: {
   workspaceId: string;
@@ -190,6 +192,7 @@ export function DocumentView({
   source: boolean;
   // A PDF's pages, even once its text is read.
   pages?: boolean;
+  targetPage?: number;
   // Its text only, never its bytes.
   textOnly?: boolean;
 }) {
@@ -244,7 +247,7 @@ export function DocumentView({
     ) : pdfText ? (
       <PdfText text={t} />
     ) : viewer.kind === "pdf" ? (
-      <Pdf bytes={bytes} name={d.name || d.id} />
+      <Pdf bytes={bytes} name={d.name || d.id} targetPage={targetPage} />
     ) : viewer.kind === "unknown" ? (
       <Unknown
         bytes={bytes}

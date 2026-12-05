@@ -112,7 +112,13 @@ func (s *Service) GetOntologyVersion(ctx context.Context, req *foundryv1.GetOnto
 		delete(fields, "usage")
 		delete(fields, "rules")
 		delete(fields, "parent_version_id")
-		draft := fields["draft"].GetStructValue().GetFields()["draft"].GetStructValue().GetFields()
+		view := fields["draft"].GetStructValue().GetFields()
+		// A portable draft also stores the passages it quoted from its sources.
+		if _, ok := view["strandcase_document_draft"]; ok {
+			delete(view, "strandcase_document_draft")
+			resp.Version.EvidenceWithheld = true
+		}
+		draft := view["draft"].GetStructValue().GetFields()
 		for _, item := range draft["items"].GetStructValue().GetFields() {
 			delete(item.GetStructValue().GetFields(), "rationale")
 		}

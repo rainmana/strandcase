@@ -77,12 +77,16 @@ function page({
   files = [upload],
   tab = "sources",
   generation = false,
+  content,
+  grantee = false,
 }: {
   model?: string;
   v?: OntologyVersion;
   files?: FoundryDocument[];
   tab?: string;
   generation?: boolean;
+  content?: string;
+  grantee?: boolean;
 } = {}) {
   const qc = new QueryClient();
   qc.setQueryData(ontologyQueries.version("ws", "o", "v1").queryKey, {
@@ -98,6 +102,10 @@ function page({
   qc.setQueryData(documentSetQueries.list("ws").queryKey, [
     { id: "set", name: "Notes" },
   ]);
+  if (content !== undefined)
+    qc.setQueryData(documentQueries.content("ws", "note").queryKey, {
+      text: content,
+    });
   qc.setQueryData(documentQueries.byIds("ws", ["note"]).queryKey, files);
   const child = generation
     ? h(GenerationPage, { generationId: "g1" })
@@ -116,7 +124,7 @@ function page({
             role: "owner",
             user: { id: "owner", name: "Owner", email: "owner@example.test" },
             onboarding: false,
-            grantee: false,
+            grantee,
             granted: [],
             partial: [],
             workflows: true,
@@ -181,6 +189,99 @@ describe("reopening a portable document draft", () => {
     expect(
       page({ v: { ...version, documentSetIds: ["other"] } }),
     ).not.toContain("<blockquote>");
+  });
+  it("links the verified UTF-8 range to its first physical PDF page", () => {
+    const pdf: FoundryDocument = {
+      ...upload,
+      mediaType: "application/pdf",
+      status: "uploaded",
+      read: {
+        kind: "FOUNDRY_READ_KIND_PDF",
+        state: "FOUNDRY_FILE_READ_STATE_READY",
+        pages: 4,
+      },
+    };
+    const prefix = "Résumé: " + quote + "\n\f\f";
+    const cited = quote + "\n\fMore";
+    const content = prefix + cited + " information.";
+    const at = Buffer.byteLength(prefix);
+    const citation = {
+      ...source,
+      quote: cited,
+      start_byte: at,
+      end_byte: at + Buffer.byteLength(cited),
+      sha256: createHash("sha256").update(content).digest("hex"),
+    };
+    const withPassage = (passage: typeof citation) => {
+      const definition = structuredClone(version.definition!);
+      const draft = definition.draft as Record<string, unknown>;
+      draft.strandcase_document_draft = {
+        version: 1,
+        set_id: "set",
+        passages: { "link.sponsors": passage },
+      };
+      return { ...version, definition };
+    };
+    const v = withPassage(citation);
+    const files = [pdf];
+    expect(page({ v, content, files })).toContain(
+      'href="/data/documents/note?view=pages&amp;page=3"',
+    );
+    expect(page({ v, content, files })).toContain("Field note · Page 3");
+    const duplicate = withPassage({
+      ...citation,
+      quote,
+      end_byte: at + Buffer.byteLength(quote),
+    });
+    expect(page({ v: duplicate, content, files })).toContain(
+      "Field note · Page 3",
+    );
+    const oversized = content + "é".repeat(13 * 1024);
+    for (const html of [
+      page({ v, files }),
+      page({ v, files, content: content + "altered" }),
+      page({
+        v: withPassage({
+          ...citation,
+          sha256: createHash("sha256").update(oversized).digest("hex"),
+        }),
+        files,
+        content: oversized,
+      }),
+      page({
+        v: withPassage({
+          ...citation,
+          start_byte: at + 1,
+          end_byte: citation.end_byte + 1,
+        }),
+        files,
+        content,
+      }),
+      page({
+        v: withPassage({
+          ...citation,
+          start_byte: 123,
+          end_byte: 123 + Buffer.byteLength(cited),
+        }),
+        files,
+        content,
+      }),
+      page({ v, content, files: [{ ...pdf, mediaType: "text/plain" }] }),
+      page({ v, content, files: [{ ...pdf, read: undefined }] }),
+    ]) {
+      expect(html).toContain('href="/data/documents/note"');
+      expect(html).not.toContain("view=pages");
+    }
+    for (const html of [
+      page({ v: { ...v, evidenceWithheld: true }, content, files }),
+      page({ v, content, files, grantee: true }),
+      page({
+        v,
+        content,
+        files: [{ ...pdf, source: { externalId: "remote" } }],
+      }),
+    ])
+      expect(html).not.toContain('href="/data/documents/note');
   });
   it("does not turn arbitrary rationale or malformed citation metadata into links", () => {
     for (const marker of [

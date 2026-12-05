@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors for model-free storage of local plain text.
+// Modified by Strandcase contributors for local document uploads and portable drafting.
 package api
 
 import (
@@ -159,6 +159,7 @@ func (s *Service) createFoundryDocument(ctx context.Context, ontologyID string, 
 // (write_scope) is skipped. reads says what happened for each ontology.
 // Completing twice is no error, and reads nothing again. A local install
 // without a provider can store verified plain text when no load reads its set.
+// A portable draft session also accepts Markdown and PDFs for the local reader.
 func (s *Service) CompleteFoundryDocumentUpload(ctx context.Context, req *foundryv1.CompleteFoundryDocumentUploadRequest) (*foundryv1.FoundryDocumentReadsResponse, error) {
 	return s.completeFoundryDocumentUpload(ctx, "", req)
 }
@@ -183,7 +184,7 @@ func (s *Service) completeFoundryDocumentUpload(ctx context.Context, ontologyID 
 	aiErr := s.requireAI(ctx, doc.WorkspaceID)
 	if aiErr != nil {
 		text := doc.MediaType == foundrymodel.FoundryMediaPlainText
-		storageOnly := s.portableDraft() && (text || doc.MediaType == foundrymodel.FoundryMediaMarkdown) ||
+		storageOnly := s.portableDraft() && (text || doc.MediaType == foundrymodel.FoundryMediaMarkdown || doc.MediaType == foundrymodel.FoundryMediaPDF) ||
 			s.deps.AI != nil && s.deps.AI.Local && text && errorReason(aiErr) == "FOUNDRY_AI_NOT_CONFIGURED"
 		if !storageOnly {
 			return nil, aiErr
@@ -502,7 +503,7 @@ func (s *Service) GetFoundryDocumentContent(ctx context.Context, req *foundryv1.
 	var text []byte
 	switch {
 	case doc.MediaType.ReadKind() == foundrymodel.FoundryReadPDF:
-		text, err = s.foundryPDFText(ctx, doc)
+		text, err = s.foundryPDFText(ctx, doc, s.deps.Cfg.Foundry.Documents.MaxBytes)
 	case doc.MediaType.Binary():
 		return nil, status.Errorf(codes.FailedPrecondition, "%s documents have no text; use :bytes", doc.MediaType.Format())
 	default:
@@ -515,10 +516,12 @@ func (s *Service) GetFoundryDocumentContent(ctx context.Context, req *foundryv1.
 }
 
 // foundryPDFText reads the text an uploaded PDF's read stored
-// (foundrymodel.FoundryDocument.TextKey), at most foundry.documents.max_bytes, the
-// cap the read held it to. A PDF still being read, or whose read failed, is
+// (foundrymodel.FoundryDocument.TextKey), up to limit bytes. The document page
+// uses the reader's configured bound. Portable draft admission requests one
+// byte beyond its remaining budget to detect oversized sources.
+// A PDF still being read, or whose read failed, is
 // FAILED_PRECONDITION, saying which.
-func (s *Service) foundryPDFText(ctx context.Context, doc *foundrymodel.FoundryDocument) ([]byte, error) {
+func (s *Service) foundryPDFText(ctx context.Context, doc *foundrymodel.FoundryDocument, limit int64) ([]byte, error) {
 	key, ok := doc.TextKey()
 	switch {
 	case doc.Status != foundrymodel.FoundryDocumentUploaded:
@@ -541,7 +544,7 @@ func (s *Service) foundryPDFText(ctx context.Context, doc *foundrymodel.FoundryD
 		return nil, status.Error(codes.Unavailable, "the document could not be read; try again")
 	}
 	defer func() { _ = body.Close() }() // best-effort: only read
-	text, err := io.ReadAll(io.LimitReader(body, s.deps.Cfg.Foundry.Documents.MaxBytes))
+	text, err := io.ReadAll(io.LimitReader(body, limit))
 	if err != nil {
 		log.From(ctx).Warn("read a PDF's text failed", "document", doc.ID, "err", err)
 		return nil, status.Error(codes.Unavailable, "the document could not be read; try again")

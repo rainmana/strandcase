@@ -77,7 +77,12 @@ import {
   documentQueries,
   documentSetQueries,
 } from "../documents/documents-api";
-import { fileReadLabel, formatBytes, setLabel } from "../documents/model";
+import {
+  fileReadLabel,
+  formatBytes,
+  PORTABLE_DRAFT_ACCEPT,
+  setLabel,
+} from "../documents/model";
 import {
   goalPrompt,
   promptDocuments,
@@ -1005,7 +1010,7 @@ export function SetPicker({
             ? new Set([...prev, setId])
             : prev,
       ),
-    portable ? ".txt,.md,.markdown" : undefined,
+    portable ? PORTABLE_DRAFT_ACCEPT : undefined,
   );
   // Sets whose documents show.
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -1061,7 +1066,7 @@ export function SetPicker({
       title="Documents"
       subtitle={
         portable
-          ? "Choose one folder with up to five plain-text or Markdown documents, up to 24 KiB in total."
+          ? "Choose one folder with up to five text files, Markdown files, or PDFs. Their text, including text extracted from PDFs, can total up to 24 KiB."
           : `Choose folders from Connectors: the new version reads their documents, and only theirs. Each table file (CSV, TSV, JSON, JSONL or Parquet) Foundry has read is a table of its own. Of the rest, the agent reads up to ${DOCUMENTS_PER_SET} of the newest in each folder and drafts routes for them, which say what its documents may fill.`
       }
       padded={false}
@@ -1127,7 +1132,7 @@ export function SetPicker({
           title="No documents yet"
           text={
             portable
-              ? "Upload a plain-text or Markdown file to start a draft."
+              ? "Upload a text file, Markdown file, or PDF with selectable text to start a draft."
               : "Upload contracts, notes and meeting transcripts (Markdown, MDX, text, PDF or WebVTT), or tables (CSV, TSV, JSON, JSONL or Parquet). They go in a new set, General, chosen here."
           }
           action={upload}

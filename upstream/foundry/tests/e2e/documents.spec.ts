@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to cover PDF citation navigation.
+import { textPdf } from "../../mock/pdf-text";
 import type { Page } from "@playwright/test";
 import {
   APP_ORIGIN,
@@ -172,6 +174,68 @@ test("uploads documents in Data, and lists what an ontology reads read only", as
   const sets = page.getByRole("list", { name: "Document sets" });
   await expect(sets.getByRole("listitem")).toHaveCount(1);
   await expect(sets).toContainText("General2 documents");
+});
+
+test("opens a cited PDF at its physical page", async ({ page }) => {
+  await signIn(page);
+  const name = "sources.pdf";
+  await uploadInData(page, [
+    {
+      name,
+      mimeType: "application/pdf",
+      buffer: textPdf([["Intro"], [], ["Cited evidence"]]),
+    },
+  ]);
+  const href = await dataTree(page)
+    .getByRole("link", { name })
+    .getAttribute("href");
+  expect(href).toBeTruthy();
+  await page.goto(href + "?view=pages&page=3");
+  const viewer = page.getByRole("document", { name });
+  const third = viewer.getByRole("img", { name: "Page 3 of 3" });
+  await expect(third).toBeAttached();
+  // A short final page can reach the bottom of the scroller before its top
+  // reaches the top border. Account for that normal browser scroll clamp.
+  await expect
+    .poll(() =>
+      third.evaluate((canvas) => {
+        const scroller = canvas.closest('[role="document"]')!;
+        const pageTop =
+          canvas.parentElement!.getBoundingClientRect().top -
+          scroller.getBoundingClientRect().top -
+          scroller.clientTop +
+          scroller.scrollTop;
+        const target = Math.min(
+          pageTop,
+          scroller.scrollHeight - scroller.clientHeight,
+        );
+        return {
+          scrolled: scroller.scrollTop > 0,
+          distance: Math.round(scroller.scrollTop - target),
+        };
+      }),
+    )
+    .toEqual({ scrolled: true, distance: expect.closeTo(0, -1) });
+
+  // Switching back to text drops the old target. A subsequent Pages click
+  // starts at page one, as does an out-of-bounds target.
+  await page.getByRole("radio", { name: "Text", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(href + "$"));
+  await page.getByRole("radio", { name: "Pages", exact: true }).click();
+  await expect(third).toBeAttached();
+  expect(await viewer.evaluate((el) => el.scrollTop)).toBe(0);
+  // Browser history navigation to a stale link keeps the displayed file.
+  await page.evaluate(() => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("page", "99");
+    history.pushState(history.state, "", url);
+    window.dispatchEvent(
+      new PopStateEvent("popstate", { state: history.state }),
+    );
+  });
+  await expect(page).toHaveURL(/view=pages&page=99$/);
+  await expect(third).toBeAttached();
+  expect(await viewer.evaluate((el) => el.scrollTop)).toBe(0);
 });
 
 test("retries an upload storage refused, and returns the same bytes as the existing document", async ({

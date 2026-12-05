@@ -20,7 +20,8 @@ const citedProposal = `{
 }`
 
 func TestRenderDraftRetainsCitationsAndEscapesToml(t *testing.T) {
-	docs := []draftDocument{{ID: "note", Text: "Évidence: Alder Lab sponsors Birch Observatory. Alder Lab sponsors Birch Observatory."}}
+	// PDF reads retain form-feed page boundaries and multibyte UTF-8 in the cited byte range.
+	docs := []draftDocument{{ID: "note", Text: "Résumé\n\fÉvidence: Alder Lab sponsors Birch Observatory. Alder Lab sponsors Birch Observatory."}}
 	const setID = `decisions-"2026"`
 	raw, err := renderDraft(citedProposal, setID, docs, tokenUsage{Input: 12, Output: 25})
 	if err != nil {
@@ -72,7 +73,7 @@ func TestRenderDraftRetainsCitationsAndEscapesToml(t *testing.T) {
 		t.Fatal(err)
 	}
 	if view.Provenance.Version != 1 || view.Provenance.SetID != setID || len(view.Provenance.Passages) != 3 ||
-		view.Provenance.Passages["link.sponsors"] != (draftPassage{DocID: "note", Quote: "Alder Lab sponsors Birch Observatory", SHA256: "9526532346a4aaf0100b6960253f65810de50297a1b4e6e11749227185e6cf7c", StartByte: 11, EndByte: 47}) {
+		view.Provenance.Passages["link.sponsors"] != (draftPassage{DocID: "note", Quote: "Alder Lab sponsors Birch Observatory", SHA256: "59fe1b5727cf01e3ffb02859fce89c4cf6902db8ab0c931ebddce69599a47a43", StartByte: 21, EndByte: 57}) {
 		t.Fatal("structured passage references must match the proposed items")
 	}
 	item := view.Draft.Items["link.sponsors"]

@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors to open a verified PDF citation at its page.
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -132,7 +133,8 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
     }
   }, [busy]);
   const [params, setParams] = useSearchParams(),
-    view = params.get("view") || "";
+    view = params.get("view") || "",
+    targetPage = params.get("page") || "";
   const [moving, setMoving] = useState(false),
     [deleting, setDeleting] = useState(false),
     [pending, setPending] = useState(false);
@@ -323,6 +325,7 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
                     setParams(
                       (p) => {
                         const next = new URLSearchParams(p);
+                        if (pdf) next.delete("page");
                         // The first view is the page's own.
                         if (value === toggle.options[0]!.value)
                           next.delete("view");
@@ -352,6 +355,11 @@ export function DataDocumentPage({ documentId }: { documentId: string }) {
                   document={d}
                   source={view === "source"}
                   pages={pages}
+                  targetPage={
+                    pages && view === "pages" && /^[1-9]\d*$/.test(targetPage)
+                      ? Number(targetPage)
+                      : undefined
+                  }
                 />
               </div>
             )}
