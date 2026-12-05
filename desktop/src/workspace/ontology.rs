@@ -51,26 +51,25 @@ impl Info {
             )
             .into());
         }
-        match agent {
-            _ if !matches!(agent, Agent::Draft(_))
-                && (self.tools_version.is_empty() || self.extraction_prompt_version.is_empty()) =>
-            {
-                Err(
-                    "ontology agent GetInfo did not identify its graph tools and extraction prompt"
-                        .into(),
-                )
+        if matches!(agent, Agent::Draft(_)) {
+            if self.build != "strandcase-draft/1" {
+                return Err(
+                    "the installed helper does not support portable document drafting".into(),
+                );
             }
-            Agent::Draft(_) if self.build != "strandcase-draft/1" => {
-                Err("the installed helper does not support portable document drafting".into())
-            }
-            _ => Ok(()),
+        } else if self.tools_version.is_empty() || self.extraction_prompt_version.is_empty() {
+            return Err(
+                "ontology agent GetInfo did not identify its graph tools and extraction prompt"
+                    .into(),
+            );
         }
+        Ok(())
     }
 }
 
-async fn available(endpoint: &Endpoint, agent: Agent<'_>) -> Result<bool> {
+async fn get_info(endpoint: &Endpoint) -> Result<Option<Info>> {
     let Ok(channel) = endpoint.connect().await else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut grpc = tonic::client::Grpc::new(channel).max_decoding_message_size(16 * 1024);
     grpc.ready().await?;
@@ -83,8 +82,7 @@ async fn available(endpoint: &Endpoint, agent: Agent<'_>) -> Result<bool> {
             tonic_prost::ProstCodec::default(),
         )
         .await?;
-    response.get_ref().validate(agent)?;
-    Ok(true)
+    Ok(Some(response.into_inner()))
 }
 
 pub(super) fn start(
@@ -112,29 +110,19 @@ pub(super) fn start(
         .build()?;
     let endpoint = Endpoint::from_shared(format!("http://{addr}"))?;
     services.ready("ontology agent GetInfo", |_| {
-        runtime.block_on(async {
-            let probe =
-                tokio::time::timeout(Duration::from_secs(3), available(&endpoint, agent)).await;
-            // The host listener comes up before Linux has mounted /work and started gRPC.
+        let probe = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(3), get_info(&endpoint)).await
+        });
+        match probe {
+            Ok(Ok(Some(info))) => info.validate(agent).map(|()| true),
+            Ok(Ok(None)) => Ok(false),
+            // The host TCP listener exists before Linux or the guest gRPC server is ready.
+            // Retry transport failures during boot, but validate the first real reply immediately.
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-            if matches!(agent, Agent::AppleVm(_)) {
-                match &probe {
-                    Err(_) => return Ok(false),
-                    Ok(Err(err))
-                        if err.downcast_ref::<tonic::Status>().is_some_and(|status| {
-                            matches!(
-                                status.code(),
-                                tonic::Code::Unavailable | tonic::Code::Cancelled
-                            )
-                        }) =>
-                    {
-                        return Ok(false);
-                    }
-                    _ => {}
-                }
-            }
-            probe.map_err(|_| "ontology agent GetInfo timed out")?
-        })
+            _ if matches!(agent, Agent::AppleVm(_)) => Ok(false),
+            Ok(Err(error)) => Err(error),
+            Err(_) => Err("ontology agent GetInfo timed out".into()),
+        }
     })
 }
 

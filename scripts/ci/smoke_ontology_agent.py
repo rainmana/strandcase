@@ -46,14 +46,17 @@ def original_text(api, case):
     return text.encode("utf-8")
 
 
-def verify_quote(item, source, case):
-    require(item["doc_id"] == case.document_id and item["quote"] == review_evidence.QUOTE,
-            "Quote does not identify the uploaded document and its stated relationship")
-    start, end = item["start"], item["end"]
+def verify_quote_target(target, source, case):
+    start, end = target["start"], target["end"]
     # This small .txt is one section. A multibyte en dash precedes the quote.
-    require(item["section"] == 0 and 0 <= start < end <= len(source)
-            and source[start:end] == item["quote"].encode("utf-8"),
+    require(target["doc_id"] == case.document_id and target["section"] == 0 and 0 <= start < end <= len(source)
+            and source[start:end] == review_evidence.QUOTE.encode("utf-8"),
             "Stored citation does not select the quoted bytes of the uploaded document")
+
+
+def verify_quote(item, source, case):
+    require(item["quote"] == review_evidence.QUOTE, "Quote differs from the uploaded sponsorship statement")
+    verify_quote_target(item, source, case)
 
 
 def approve(client, case, source):
@@ -111,6 +114,31 @@ def verify_graph(client, case, source):
     quotes = [item for item in result["items"] if item.get("kind") == "quote"]
     require(len(quotes) == 1, "Graph fact does not have its single document citation")
     verify_quote(quotes[0], source, case)
+
+
+def get_question(client, case, question_id):
+    return tool(client, "helix_foundry_get_question", {**scope(case), "question_id": question_id})
+
+
+def ask_for_citation(client, case, source):
+    question = tool(client, "helix_foundry_ask", {
+        **scope(case), "load_id": case.load_id, "client_token": "qualify-sponsorship",
+        "question": "Which lab sponsors Birch Observatory?",
+    })
+    deadline = time.monotonic() + 90
+    while question["status"] in ("queued", "running") and time.monotonic() < deadline:
+        time.sleep(0.25)
+        question = get_question(client, case, question["id"])
+    require(question["status"] == "answered" and question["load_id"] == case.load_id,
+            "Ask did not answer against the approved load")
+    result = question["result"]
+    citation, = result["citations"]
+    block, = result["answer"]["blocks"]
+    expected = f"Alder Lab sponsors Birch Observatory [{citation['marker']}]."
+    require(bool(citation["evidence_id"]) and block == {"para": expected},
+            "Ask did not link the sponsorship answer to the retrieved evidence")
+    verify_quote_target(citation["target"]["quote"], source, case)
+    return question
 
 
 def check_supervised_agent(processes, expected):
@@ -177,6 +205,8 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
             decision = approve(client, case, source)
             wait_written(client, case, decision)
             verify_graph(client, case, source)
+            if use_vm:
+                question = ask_for_citation(client, case, source)
         if use_vm:
             require_ports_free((50051,))
         with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, tracked):
@@ -186,11 +216,16 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
                 check_supervised_agent(tracked, expected_agent or agent)
             wait_written(client, case, decision)
             verify_graph(client, case, original_text(ontology_ingestion.OwnerAPI(port, token), case))
+            if use_vm:
+                require(get_question(client, case, question["id"])["result"] == question["result"],
+                        "The stored Ask answer or its citation changed after restarting the workspace")
         if use_vm:
             require_ports_free((50051,))
         model.verify_role_calls()
         print("Verified document generation, extraction, owner approval, a written sponsorship and its "
               "original UTF-8 citation after a full workspace restart.")
+        if use_vm:
+            print("Verified a cited Ask answer and recovered it after the VM and workspace restarted.")
 
 
 if __name__ == "__main__":

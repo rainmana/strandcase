@@ -53,39 +53,54 @@ func fileSocketPair(t *testing.T) (vmSocket, vmSocket) {
 	return left, right
 }
 
-func TestRelayPreservesFinalReplyAfterRequestFIN(t *testing.T) {
+// Some vsock hosts have only a single data descriptor available per
+// packet. A large request must still pass, including its final reply.
+type descriptorStream struct{ fixedStream }
+
+func (s descriptorStream) Write(data []byte) (int, error) {
+	if len(data) > 4096 {
+		return 0, errors.New("vsock payload exceeds one data descriptor")
+	}
+	return s.fixedStream.Write(data)
+}
+
+func TestRelayLargeRequestsAndRepliesWithBackpressure(t *testing.T) {
 	client, left := tcpPair(t)
 	right, server := fileSocketPair(t)
+	if err := syscall.SetsockoptInt(int(right.Fd()), syscall.SOL_SOCKET, syscall.SO_SNDBUF, 4096); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetWriteBuffer(4096); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan struct{})
 	go func() {
-		relay(left, right)
+		relay(left, descriptorStream{right})
 		close(done)
 	}()
-	request := []byte{0, 1, 2, 0xff}
-	if _, err := client.Write(request); err != nil {
-		t.Fatal(err)
+	exchange := func(sender, receiver fixedStream, payload []byte) {
+		t.Helper()
+		written := make(chan error, 1)
+		go func() {
+			_, err := sender.Write(payload)
+			if err == nil {
+				err = sender.CloseWrite()
+			}
+			written <- err
+		}()
+		got, err := io.ReadAll(receiver)
+		if err != nil || !bytes.Equal(got, payload) {
+			t.Fatalf("received %d of %d bytes, error %v", len(got), len(payload), err)
+		}
+		if err := <-written; err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := client.CloseWrite(); err != nil {
-		t.Fatal(err)
-	}
-	actual, err := io.ReadAll(server)
-	if err != nil || !bytes.Equal(actual, request) {
-		t.Fatalf("request %x, error %v", actual, err)
-	}
-	response := bytes.Repeat([]byte("source evidence\n"), 3072)
-	if _, err := server.Write(response); err != nil {
-		t.Fatal(err)
-	}
-	if err := server.CloseWrite(); err != nil {
-		t.Fatal(err)
-	}
-	actual, err = io.ReadAll(client)
-	if err != nil || !bytes.Equal(actual, response) {
-		t.Fatalf("reply has %d bytes, error %v", len(actual), err)
-	}
+	exchange(client, server, bytes.Repeat([]byte("staged source and model context\n"), 12000))
+	exchange(server, client, bytes.Repeat([]byte("evidence quotation and provenance\n"), 10000))
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Second):
 		t.Fatal("stream relay remained live after both peers finished")
 	}
 }

@@ -27,7 +27,12 @@ func relay(left, right fixedStream) {
 	defer left.Close()
 	defer right.Close()
 	copyHalf := func(dst, src fixedStream) {
-		if _, err := io.Copy(dst, src); err == nil {
+		// Some virtio hosts accept only one data descriptor per guest
+		// packet. Larger writes can be dropped even under light load.
+		// Hide ReaderFrom and WriterTo so socket fast paths cannot bypass
+		// this 4 KiB bound. Each direction still forwards arbitrary streams.
+		writer, reader := struct{ io.Writer }{dst}, struct{ io.Reader }{src}
+		if _, err := io.CopyBuffer(writer, reader, make([]byte, 4096)); err == nil {
 			if dst.CloseWrite() == nil {
 				return
 			}

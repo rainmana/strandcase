@@ -253,7 +253,11 @@ def build(destination):
             go_version = packaged_init(PACKAGING, files, licenses)
             notices = PACKAGING / "ontology-agent-amd64-observed-notices.txt"
         else:
+            from foundry_licenses import collect as collect_go_licenses
+
             go_version = compile_init(staging, files, licenses)
+            collect_go_licenses(staging / "init", licenses, REPO / "guest", "./apple-agent")
+            shutil.copyfile(REPO / "NOTICE", licenses / "Strandcase-NOTICE")
             notices = REPO / "docs/licenses/ontology-agent-0.1.5-observed.txt"
         guest_kernel(pins, files, licenses, output)
         guest_libraries(pins, files, licenses)
