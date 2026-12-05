@@ -36,6 +36,23 @@ In Foundry’s workspace AI settings, choose your model endpoint and use **Test 
 
 HelixDB's 0.1.5 Linux amd64 executable reports contract `4.35.0` and build `0.1.0+edd11ed`. Its SHA-256 is `edcf0024b927064fe126db2ad744449c1e4cba08b2d3b6d0a71f71f32b4af3b7`. The agent runs as your OS user. Its loopback gRPC interface trusts local callers. Other programs running under that account can access the workspace. The local-endpoint acceptance test traces IP connections during a complete extraction and review. The source for this binary revision is unavailable for a complete telemetry audit. Installing the add-on is an explicit choice. [Upstream image pin](https://github.com/HelixDB/helix-foundry/commit/2ab348517c87b995899ed9bf4e28d970af9fd801)
 
+## Run the Linux agent on Apple Silicon
+
+The Apple Silicon workspace can boot the official ARM64 agent in a diskless Linux VM hosted by the Strandcase executable. Finder, `desktop` and `workspace --site` use the same launcher. The Mac runs Foundry, HelixDB, MySQL and the MCP server. Linux receives read-only access to the workspace’s staged `work/` files. The VM uses two virtual CPUs and 1 GiB of RAM. Closing the workspace stops the VM. This feature is experimental pending an extraction and citation replay on physical Apple Silicon. [Apple VM API](https://developer.apple.com/documentation/virtualization/vzvirtualmachine) · [Hardware acceptance procedure](#qualify-the-full-agent-on-apple-silicon)
+
+Close Strandcase and run the following once from Terminal with Python 3.11 or later. The installer in the app downloads the pinned Debian ARM64 components and three official HelixDB programs, verifies their hashes, and writes the guest to your account. Use the default workspace location for this example. If you set `XDG_DATA_HOME` for Strandcase, use `$XDG_DATA_HOME/strandcase/agents/0.1.5-linux-arm64` as the output instead.
+
+```sh
+python3 /Applications/Strandcase.app/Contents/Resources/agent-installer/build_apple_vm_guest.py \
+  --output "$HOME/Library/Application Support/Strandcase/agents/0.1.5-linux-arm64"
+```
+
+Open Strandcase, choose Ollama at `http://127.0.0.1:11434` in workspace AI settings, select a locally installed model and choose **Test and save**. The guest has no network adapter. A private virtual socket carries four Ollama operations to the Mac for model listing, version, inspection and chat. A second private socket accepts graph requests only with a live token issued by Foundry for that operation. Your selected host model determines whether inference stays on the Mac. Hosted model endpoints inside the Linux agent are outside this first implementation. Strandcase’s separate host-side model commands keep their own provider configuration.
+
+Foundry reaches the agent on the Mac’s loopback port 50051. As in the Ubuntu installation, the agent trusts local gRPC callers. Use this mode on a machine where other local accounts and processes are trusted.
+
+The launcher discovers per-user guest assets first, followed by assets in `Contents/Resources/strandcase-vm` of a locally assembled app. To try a specific image, pass `--ontology-agent-vm /absolute/path/to/guest-assets` to `desktop` or `workspace`. To skip it for a session, pass `--no-ontology-agent`. Choosing `--draft-model` or an explicit `--ontology-agent` also takes priority over discovery. Close the workspace before removing the per-user guest directory. Your case data lives separately. [Mac disk image recipe](../README.md#build-the-apple-silicon-disk-image) · [Guest source and license terms](LICENSING.md#apple-silicon-agent-guest)
+
 ## Local generation titles
 
 The optional `strandcase-title-agent` command titles a Foundry ontology generation from its goal using an installed Ollama model. It serves `GetInfo`, `Title` and a title-role `Probe` from Foundry’s public `ontology_agent.v1.Agent` protocol. The new Go implementation is licensed under Apache-2.0. It uses the public contract at Foundry revision `17144c453f39d2ad3bace1f499543dda01791dfa`, version `4.35.0`. [Upstream protocol](https://github.com/HelixDB/helix-foundry/blob/17144c453f39d2ad3bace1f499543dda01791dfa/backend/pb/proto/ontology_agent/v1/agent.proto) · [Title request and result schemas](https://github.com/HelixDB/helix-foundry/tree/17144c453f39d2ad3bace1f499543dda01791dfa/backend/pb/proto/ontology_agent/v1/schema) · [Apache license](../LICENSE)
@@ -125,3 +142,16 @@ CGO_ENABLED=0 python3 scripts/packaging/foundry_licenses.py \
   --module-dir upstream/foundry/backend --entry ./cmd/strandcase-agent \
   --output /tmp/strandcase-title-agent-notices
 ```
+
+## Qualify the full agent on Apple Silicon
+
+Run this check on an Apple Silicon Mac that allows Apple's Virtualization framework to start a Linux guest. Install the Strandcase app, its VM assets, and the Mac workspace prerequisite (MySQL 8.4). The qualification tool uses native arm64 Python 3.11+ and `grpcurl`. Close Strandcase and stop any Ollama instance listening on port 11434 for the duration of the test. The script starts a deterministic model fixture on that loopback port and uses a fresh temporary workspace.
+
+From the matching source checkout, use the first command to exercise normal installed-image discovery. The second command exercises an explicitly selected image directory containing `Image` and `initramfs.cpio.gz`.
+
+```sh
+python3 scripts/ci/smoke_ontology_agent.py /Applications/Strandcase.app/Contents/MacOS/strandcase --macos-vm
+python3 scripts/ci/smoke_ontology_agent.py /Applications/Strandcase.app/Contents/MacOS/strandcase --macos-vm /absolute/path/to/guest-assets
+```
+
+The test checks the app’s virtualization entitlement and the guest agent’s gRPC contract and build. It uploads a note, waits for a proposed relationship, approves it through owner MCP, and verifies that graph replay records the relationship and its exact UTF-8 citation. The test then asks “Which lab sponsors Birch Observatory?” through owner MCP and checks that the answer cites those same bytes in the uploaded note. After restarting the workspace and guest, it repeats the handshake and graph read and checks that the saved answer and citation are identical. [Hardware acceptance test](../scripts/ci/smoke_ontology_agent.py)

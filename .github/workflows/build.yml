@@ -211,7 +211,7 @@ jobs:
       - name: Test the Foundry Assistant adapters and native title integration
         if: runner.os == 'Linux'
         working-directory: upstream/foundry/backend
-        run: go test -mod=readonly ./agent ./agent/llm ./cmd/strandcase-agent/... ./services/foundry-read ./config ./pkg/id
+        run: go test -mod=readonly ./agent ./agent/llm ./cmd/strandcase-agent/... ./services/foundry-read ./config ./pkg/id ./graphproxy
 
       - name: Test document staging, worker identities and the portable agent on the native filesystem
         if: runner.os != 'Linux'
@@ -225,9 +225,16 @@ jobs:
           go test -mod=readonly ./local/strandcasejev
           go test -mod=readonly ./api ./local -run 'Strandcase|ReviewEvidence'
 
-      - name: Test the Ubuntu optional-agent installer
+      - name: Test the guest bridge and build its Linux ARM64 init
         if: runner.os == 'Linux'
-        run: python -m unittest discover -s scripts/packaging -p test_install_ontology_agent.py
+        working-directory: guest
+        run: |
+          go test -mod=readonly ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/strandcase-guest-init" ./apple-agent
+
+      - name: Test optional-agent packaging and guest assembly
+        if: runner.os == 'Linux'
+        run: python -m unittest discover -s scripts/packaging -p 'test_*.py'
 
       - name: Build the Linux local workspace installer
         if: runner.os == 'Linux'
@@ -250,6 +257,12 @@ jobs:
             --work-dir "$RUNNER_TEMP/strandcase-build" --cache-dir "$RUNNER_TEMP/strandcase-inputs"
           python scripts/packaging/build_macos_dmg.py "$app" desktop/target/release/bundle/dmg
           shasum -a 256 desktop/target/release/bundle/dmg/*.dmg
+
+      - name: Run the installed Mac agent recipe without Go and verify both app signatures
+        if: runner.os == 'macOS'
+        env:
+          STRANDCASE_TEST_APP: desktop/target/release/bundle/macos/Strandcase.app
+        run: python -m unittest discover -s scripts/packaging -p test_macos_vm_assets.py
 
       - name: Read the upstream PDF fixture on Apple Silicon
         if: runner.os == 'macOS'

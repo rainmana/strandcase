@@ -78,6 +78,30 @@ def draft_reply(messages):
     return "finish", {"summary": "Document sponsorship draft."}
 
 
+def cited_ask_reply(messages):
+    replies = {m["tool_name"]: m["content"] for m in messages if m["role"] == "tool"}
+    if "find_entities" not in replies:
+        return "find_entities", {"by": "name", "type": "Observatory", "value": "Birch Observatory"}
+    observatory, = tool_data(replies["find_entities"])["found"]
+    if "get_entity" not in replies:
+        return "get_entity", {"entity": observatory["entity"]}
+    if "evidence" not in replies:
+        incoming, = [group for group in tool_data(replies["get_entity"])["facts"]
+                     if group["link"] == "sponsors" and group["end"] == "in"]
+        sponsorship, = incoming["facts"]
+        return "evidence", {"target": {"fact": sponsorship["fact"]}}
+
+    result = replies["evidence"]
+    evidence_id = re.match(r"(e\d+) ", result)
+    item, = [entry for entry in tool_data(result)["evidence"] if QUOTE in entry["text"]["untrusted"].splitlines()]
+    if not evidence_id:
+        raise ValueError("the agent did not identify the retrieved evidence")
+    return "answer", {
+        "blocks": [{"para": "Alder Lab sponsors Birch Observatory [c1]."}],
+        "citations": [{"marker": "c1", "evidence_id": evidence_id[1], "target": {"quote": item["quote"]}}],
+    }
+
+
 def model_reply(body):
     messages = body["messages"]
     system, user = messages[0]["content"], messages[-1]["content"]
@@ -128,6 +152,9 @@ def model_reply(body):
     if {"list_sources", "put_items", "check_draft", "finish"} <= tools:
         reply = draft_reply(messages)
         return "draft." + reply[0], reply
+    if {"find_entities", "get_entity", "evidence", "answer"} <= tools:
+        reply = cited_ask_reply(messages)
+        return "ask." + reply[0], reply
     raise ValueError("unexpected model request")
 
 

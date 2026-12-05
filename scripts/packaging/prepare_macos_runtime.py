@@ -2,6 +2,8 @@
 """Assemble or verify Strandcase's Apple Silicon Foundry workspace in a Tauri app."""
 
 import argparse
+import ctypes
+import gzip
 import hashlib
 import json
 import os
@@ -13,13 +15,135 @@ import shutil
 import subprocess
 import tempfile
 
+from build_apple_vm_guest import compile_init
+from foundry_licenses import collect as collect_go_licenses
 from workspace_runtime import DOCS, ROOT, RUNTIME, build_payload
 
 
 HELPERS = ("foundry", "strandcase-title-agent", "versitygw", "node")
 NOTICES = Path("Resources/licenses/workspace")
 SITE = Path("Resources/workspace/site")
+VM = Path("Resources/strandcase-vm")
+VM_IMAGES = ("Image", "initramfs.cpio.gz")
+VM_FILES = (*VM_IMAGES, "provenance.json")
+INSTALLER = Path("Resources/agent-installer")
+RECIPE = ("build_apple_vm_guest.py", "install_ontology_agent.py", "apple_vm_debian.json")
+OBSERVED_NOTICES = "ontology-agent-amd64-observed-notices.txt"
+ENTITLEMENTS = ROOT / "desktop/macos/entitlements.plist"
 
+
+def vm_inventory(directory):
+    """Check the locally built guest and return the exact files sealed in its bundle."""
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError(f"Expected a guest asset directory: {directory}")
+    notices = directory / "licenses"
+    if notices.is_symlink() or not notices.is_dir():
+        raise ValueError("Missing guest license directory")
+    files = [directory / name for name in VM_FILES]
+    for path in notices.rglob("*"):
+        if path.is_symlink():
+            raise ValueError(f"Guest licenses cannot contain links: {path}")
+        if not path.is_dir():
+            files.append(path)
+    if len(files) == len(VM_FILES):
+        raise ValueError("Missing guest license texts")
+    sums = {}
+    for path in files:
+        if path.is_symlink() or not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"Missing or invalid regular guest asset: {path}")
+        with path.open("rb") as stream:
+            sums[path.relative_to(directory).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+    with (directory / "Image").open("rb") as stream:
+        stream.seek(56)
+        if stream.read(4) != b"ARM\x64":
+            raise ValueError("Expected an uncompressed ARM64 Linux Image")
+    with gzip.open(directory / "initramfs.cpio.gz", "rb") as stream:
+        if stream.read(6) not in (b"070701", b"070702"):
+            raise ValueError("Expected a gzip-compressed newc initramfs")
+    provenance = json.loads((directory / "provenance.json").read_text(encoding="utf-8"))
+    expected = provenance.get("sha256") if isinstance(provenance, dict) else None
+    if not isinstance(expected, dict) or any(expected.get(name) != sums[name] for name in VM_IMAGES):
+        raise ValueError("Guest image hashes differ from provenance.json")
+    return sums
+
+
+def install_vm_assets(source, destination):
+    checksums = vm_inventory(source)
+    if destination.parent.is_symlink() or not destination.parent.is_dir():
+        raise ValueError("Expected the application's Resources directory")
+    if destination.is_symlink():
+        raise ValueError("Expected a regular guest asset directory")
+    if destination.exists():
+        # This is the private copy of an already verified application.
+        shutil.rmtree(destination)
+    destination.mkdir(mode=0o755)
+    for name in checksums:
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / name, target)
+        target.chmod(0o644)
+    for path in (destination, *(p for p in destination.rglob("*") if p.is_dir())):
+        path.chmod(0o755)
+    return checksums
+
+
+def recipe_hashes(directory):
+    sums = {}
+    for path in directory.rglob("*"):
+        if path.is_symlink() or not (path.is_dir() or path.is_file() and path.stat().st_size):
+            raise ValueError(f"Invalid installer resource: {path}")
+        if path.is_file() and path != directory / "init-provenance.json":
+            with path.open("rb") as stream:
+                sums[path.relative_to(directory).as_posix()] = hashlib.file_digest(stream, "sha256").hexdigest()
+    return sums
+
+
+def install_agent_installer(directory):
+    directory.mkdir()
+    here = Path(__file__).resolve().parent
+    for name in RECIPE:
+        shutil.copyfile(here / name, directory / name)
+    shutil.copyfile(ROOT / "docs/licenses/ontology-agent-0.1.5-observed.txt", directory / OBSERVED_NOTICES)
+    source = directory / "init-source"
+    (source / "apple-agent").mkdir(parents=True)
+    shutil.copyfile(ROOT / "guest/go.mod", source / "go.mod")
+    for file in (ROOT / "guest/apple-agent").glob("*.go"):
+        shutil.copyfile(file, source / "apple-agent" / file.name)
+
+    licenses = directory / "init-licenses"
+    licenses.mkdir()
+    with tempfile.TemporaryDirectory(dir=directory.parent) as scratch:
+        staging = Path(scratch)
+        version = compile_init(staging, {}, licenses)
+        binary = directory / "strandcase-guest-init"
+        (staging / "init").rename(binary)
+        collect_go_licenses(binary, licenses, ROOT / "guest", "./apple-agent")
+    shutil.copyfile(ROOT / "NOTICE", licenses / "Strandcase-NOTICE")
+    sums = recipe_hashes(directory)
+    metadata = {"go_version": version, "sha256": sums["strandcase-guest-init"], "files_sha256": sums}
+    (directory / "init-provenance.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
+    directory.chmod(0o755)
+    for path in directory.rglob("*"):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+
+
+def verify_agent_installer(directory):
+    if directory.is_symlink() or not directory.is_dir():
+        raise ValueError("Missing the optional agent installer")
+    sums = recipe_hashes(directory)
+    metadata = json.loads((directory / "init-provenance.json").read_text())
+    required = {*RECIPE, OBSERVED_NOTICES, "strandcase-guest-init", "init-source/go.mod",
+                "init-source/apple-agent/main_linux.go",
+                *("init-licenses/" + name for name in ("Go-LICENSE", "Go-PATENTS", "Strandcase-LICENSE",
+                                                       "Strandcase-NOTICE", "inventory.json", "notices.zip",
+                                                       "build-input-source.zip"))}
+    if not required <= sums.keys() or sums != metadata["files_sha256"]:
+        raise ValueError("Installer resources differ from init-provenance.json")
+    legal = json.loads((directory / "init-licenses/inventory.json").read_text())
+    if (metadata["sha256"] != sums["strandcase-guest-init"] or legal["sha256"] != metadata["sha256"]
+            or legal["toolchain"] != metadata["go_version"] or legal["settings"].get("GOOS") != "linux"
+            or legal["settings"].get("GOARCH") != "arm64" or legal["settings"].get("CGO_ENABLED") != "0"):
+        raise ValueError("Guest init differs from its ARM64 Go build inventory")
 
 
 def bundle_versions():
@@ -37,6 +161,8 @@ def install_payload(stage, contents):
     # Tauri uses the full SemVer (including "-dev") as its marketing version.
     # Launch Services requires a numeric version even for a private preview.
     plist = contents / "Info.plist"
+    if (contents / VM).exists() or (contents / VM).is_symlink():
+        raise ValueError("Expected a base Tauri bundle without a Linux guest")
     info = plistlib.loads(plist.read_bytes())
     info.update(bundle_versions())
     plist.write_bytes(plistlib.dumps(info))
@@ -71,9 +197,10 @@ def install_payload(stage, contents):
         relocated = "Helpers/node" if path == "node" else "Resources/workspace/" + path
         records.append(f"{digest}  {relocated}\n")
     sums.write_text("".join(records))
+    install_agent_installer(contents / INSTALLER)
 
 
-def verify_payload(app):
+def verify_payload(app, expected_guest=None):
     contents = app / "Contents"
     with (contents / "Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
@@ -118,44 +245,69 @@ def verify_payload(app):
         expected.remove(path)
     if expected:
         raise ValueError("Incomplete site checksum list")
+    verify_agent_installer(contents / INSTALLER)
+    guest = contents / VM
+    if expected_guest is not None or guest.exists() or guest.is_symlink():
+        actual = vm_inventory(guest)
+        if {p.name for p in guest.iterdir()} != {*VM_FILES, "licenses"}:
+            raise ValueError("Unexpected files in the bundled guest")
+        if expected_guest is not None and actual != expected_guest:
+            raise ValueError("Bundled guest differs from the selected local assets")
     subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", app], check=True)
+    signed = subprocess.check_output(["/usr/bin/codesign", "--display", "--entitlements", "-", "--xml", executable])
+    if plistlib.loads(signed).get("com.apple.security.virtualization") is not True:
+        raise ValueError("The signed Strandcase executable lacks the virtualization entitlement")
+
+
+def publish_app(staged, app):
+    # Both are populated directories on the same volume. With Darwin's
+    # RENAME_SWAP a crash cannot leave the installed application missing.
+    swap = ctypes.CDLL(None, use_errno=True).renamex_np
+    swap.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+    swap.restype = ctypes.c_int
+    if swap(os.fsencode(staged), os.fsencode(app), 0x00000002) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, f"Could not atomically replace the bundle: {os.strerror(error)}", str(app))
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, epilog="Assembly re-signs the selected app ad hoc for local use.")
     parser.add_argument("--app", required=True, type=Path, help="Tauri Strandcase.app")
     parser.add_argument("--verify", action="store_true", help="Check an assembled application without changing it")
     parser.add_argument("--work-dir", type=Path, help="Scratch space for the workspace and gateway checkout")
     parser.add_argument("--cache-dir", type=Path, help="Cache for verified runtime and license inputs")
     parser.add_argument("--site-dist", type=Path, help="Reuse this checkout's cold local-mode production webpack build")
+    parser.add_argument("--vm-assets", type=Path, help="Bundle the local ARM64 guest's Image, initramfs.cpio.gz, provenance.json and licenses/")
     args = parser.parse_args()
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         parser.error("Build and verify the Apple Silicon application on an arm64 Mac")
     app = args.app.resolve(strict=True)
     if args.verify:
-        verify_payload(app)
+        verify_payload(app, vm_inventory(args.vm_assets) if args.vm_assets else None)
         return
-    if not args.work_dir or not args.cache_dir:
-        parser.error("--work-dir and --cache-dir are required to build the application")
-    work, cache = args.work_dir.resolve(), args.cache_dir.resolve()
-    work.mkdir(parents=True, exist_ok=True)
-    cache.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=work) as stage_dir, tempfile.TemporaryDirectory(dir=app.parent) as temp:
-        stage = Path(stage_dir)
-        build_payload(stage, work, cache, args.site_dist, "darwin-arm64")
+    if bool(args.work_dir) != bool(args.cache_dir):
+        parser.error("Supply both --work-dir and --cache-dir to build the workspace")
+    if not args.work_dir:
+        if not args.vm_assets or args.site_dist:
+            parser.error("Supply --work-dir and --cache-dir to build, or --vm-assets to augment an assembled app")
+        verify_payload(app)
+    with tempfile.TemporaryDirectory(dir=app.parent) as temp:
         bundle = Path(temp) / app.name
         subprocess.run(["/usr/bin/ditto", app, bundle], check=True)
-        install_payload(stage, bundle / "Contents")
-        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", bundle], check=True)
-        verify_payload(bundle)
-        # Preserve the original if installation of the completed bundle fails.
-        previous = Path(temp) / "original.app"
-        app.rename(previous)
-        try:
-            bundle.rename(app)
-        except OSError:
-            previous.rename(app)
-            raise
+        contents = bundle / "Contents"
+        if args.work_dir:
+            work, cache = args.work_dir.resolve(), args.cache_dir.resolve()
+            work.mkdir(parents=True, exist_ok=True)
+            cache.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=work) as stage_dir:
+                stage = Path(stage_dir)
+                build_payload(stage, work, cache, args.site_dist, "darwin-arm64")
+                install_payload(stage, contents)
+        expected = install_vm_assets(args.vm_assets, contents / VM) if args.vm_assets else None
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
+                        "--entitlements", ENTITLEMENTS, bundle], check=True)
+        verify_payload(bundle, expected)
+        publish_app(bundle, app)
     print(app)
 
 

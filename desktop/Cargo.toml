@@ -8,7 +8,7 @@ description = "Local Foundry schema viewer and HelixDB engine"
 [features]
 default = ["desktop", "database"]
 desktop = ["dep:tauri", "dep:tauri-build", "tauri/custom-protocol"]
-database = ["dep:strandcase-native", "dep:base64", "dep:libc", "dep:prost", "dep:tonic", "dep:tonic-prost", "dep:windows-sys"]
+database = ["tokio/io-util", "tokio/sync", "dep:strandcase-native", "dep:base64", "dep:libc", "dep:prost", "dep:tonic", "dep:tonic-prost", "dep:windows-sys"]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
