@@ -340,7 +340,7 @@ jobs:
           env PATH=/usr/sbin:/usr/bin:/bin /usr/bin/python3 scripts/ci/smoke_foundry_workspace.py /usr/bin/strandcase \
             --installed-site --review-evidence --title-client "$RUNNER_TEMP/read-foundry-title"
 
-      - name: Install the optional ontology agent as the workspace owner and verify discovery
+      - name: Verify discovery and saved ontology revisions with the per-user agent
         if: runner.os == 'Linux'
         timeout-minutes: 15
         run: |
@@ -372,7 +372,7 @@ jobs:
             --mysqld "$stage/mysql/usr/sbin/mysqld" --mysql "$stage/mysql/usr/bin/mysql" \
             --mysql-basedir "$stage/mysql/usr" --mysql-messages "$stage/mysql/usr/share/mysql"
 
-      - name: Install the combined Ubuntu package offline and exercise its included ontology agent
+      - name: Install the combined Ubuntu package offline and verify saved ontology revisions
         if: runner.os == 'Linux'
         timeout-minutes: 20
         run: |

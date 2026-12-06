@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise extraction, owner approval and cited graph replay with the installed full agent."""
+"""Exercise ontology revision, owner approval and cited graph replay with the installed full agent."""
 
 import argparse
 import json
@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.ci import ontology_ingestion, review_evidence
@@ -116,6 +117,85 @@ def verify_graph(client, case, source):
     verify_quote(quotes[0], source, case)
 
 
+def saved_version(api, case, version_id):
+    path = f"/v1/workspaces/{case.workspace_id}/foundry/ontologies/{case.ontology_id}/versions/{version_id}"
+    return api.call("GET", path)["version"]
+
+
+def verify_history(client, case, *version_ids):
+    overview = tool(client, "helix_foundry_get_ontology", scope(case))
+    ontology = overview["ontology"]
+    require({v["id"] for v in overview["versions"]} == set(version_ids), "Unexpected ontology version history")
+    require(ontology["current_version_id"] == case.version_id and overview["current_version"]["id"] == case.version_id,
+            "Revision changed the current schema")
+    load, = overview["loads"]
+    require(ontology["current_load"]["id"] == load["id"] == case.load_id and load["current"]
+            and load["version_id"] == case.version_id, "Revision replaced the current graph or its source version")
+
+
+def submit_revision(client, case, item_id, toml, *, dry_run):
+    generation = action(client, "revise_version", f"ontology:{case.workspace_id}/{case.ontology_id}", {
+        "version_id": case.version_id, "edits": [{"put": {"item_id": item_id, "toml": toml}}], "dry_run": dry_run,
+    })
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        row = tool(client, "helix_foundry_get_generation", {**scope(case), "generation_id": generation["id"]})["generation"]
+        if row["status"] in ("queued", "running"):
+            time.sleep(0.5)
+            continue
+        require(row["id"] == generation["id"] and row["revision"]["parent_version_id"] == case.version_id
+                and row["revision"]["dry_run"] is dry_run, "Revision report describes a different request")
+        return row
+    raise TimeoutError(f"The revision of {item_id} did not finish")
+
+
+def revise_extraction(client, api, case):
+    parent = saved_version(api, case, case.version_id)
+    verify_history(client, case, case.version_id)
+
+    denied = submit_revision(client, case, "type.Lab", '[types.Lab]\ndescription = "A laboratory in the exhibit."',
+                             dry_run=True)
+    report = denied["revision"]["result"]
+    require(denied["status"] == "failed" and not denied.get("result_version_id") and report["status"] == "refused"
+            and any(f.get("code") == "EditNotAllowed" and f.get("item_id") == "type.Lab" for f in report["findings"]),
+            "Expected the full agent to refuse a type description edit")
+    verify_history(client, case, case.version_id)
+
+    # The exhibit still names both entities. The edited route may only create new observatories.
+    route = f"""[extractions.sponsorships]
+documents = [{json.dumps(case.document_set_id)}]
+links = ["sponsors"]
+[extractions.sponsorships.types.Lab]
+create = false
+[extractions.sponsorships.types.Observatory]
+create = true"""
+    preview = submit_revision(client, case, "extraction.sponsorships", route, dry_run=True)
+    require(preview["status"] == "succeeded" and preview["revision"]["result"]["status"] == "revised"
+            and not preview.get("result_version_id"), "Preview did not finish without creating a version")
+    verify_history(client, case, case.version_id)
+    require(saved_version(api, case, case.version_id) == parent, "Preview modified the parent version")
+
+    applied = submit_revision(client, case, "extraction.sponsorships", route, dry_run=False)
+    require(applied["status"] == "succeeded" and applied["revision"]["result"]["status"] == "revised"
+            and applied.get("result_version_id") and applied["result_version_id"] != case.version_id,
+            "Applying the previewed edit did not produce a new version")
+    child = saved_version(api, case, applied["result_version_id"])
+    require(child["id"] == applied["result_version_id"] and child["generationId"] == applied["id"]
+            and child["source"] == "ONTOLOGY_SOURCE_MANUAL" and child["documentSetIds"] == [case.document_set_id]
+            and child["definition"]["parent_version_id"] == case.version_id, "Edited version lost its parent or sources")
+    expected = tomllib.loads(parent["definition"]["mappings_toml"])
+    route_before = expected["extractions"]["sponsorships"]
+    require(route_before["types"]["Lab"]["create"] is True and route_before["types"]["Observatory"]["create"] is True
+            and route_before["documents"] == [case.document_set_id] and route_before["links"] == [LINK],
+            "The parent lacks the expected sponsorship route")
+    route_before["types"]["Lab"]["create"] = False
+    require(tomllib.loads(child["definition"]["mappings_toml"]) == expected,
+            "Saved mappings changed beyond the requested Lab creation setting")
+    verify_history(client, case, case.version_id, child["id"])
+    require(saved_version(api, case, case.version_id) == parent, "Applying the edit modified the parent version")
+    return parent, child
+
+
 def get_question(client, case, question_id):
     return tool(client, "helix_foundry_get_question", {**scope(case), "question_id": question_id})
 
@@ -201,10 +281,12 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
             else:
                 check_supervised_agent(tracked, expected_agent or agent)
             case = ontology_ingestion.prepare(client, port, token, model.origin, model.model)
-            source = original_text(ontology_ingestion.OwnerAPI(port, token), case)
+            api = ontology_ingestion.OwnerAPI(port, token)
+            source = original_text(api, case)
             decision = approve(client, case, source)
             wait_written(client, case, decision)
             verify_graph(client, case, source)
+            parent, child = revise_extraction(client, api, case)
             if use_vm:
                 question = ask_for_citation(client, case, source)
         if use_vm:
@@ -215,7 +297,11 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
             else:
                 check_supervised_agent(tracked, expected_agent or agent)
             wait_written(client, case, decision)
-            verify_graph(client, case, original_text(ontology_ingestion.OwnerAPI(port, token), case))
+            api = ontology_ingestion.OwnerAPI(port, token)
+            verify_history(client, case, case.version_id, child["id"])
+            require(saved_version(api, case, case.version_id) == parent and saved_version(api, case, child["id"]) == child,
+                    "Saved parent or child version changed after the workspace restarted")
+            verify_graph(client, case, original_text(api, case))
             if use_vm:
                 require(get_question(client, case, question["id"])["result"] == question["result"],
                         "The stored Ask answer or its citation changed after restarting the workspace")
@@ -224,6 +310,7 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
         model.verify_role_calls()
         print("Verified document generation, extraction, owner approval, a written sponsorship and its "
               "original UTF-8 citation after a full workspace restart.")
+        print("Verified revision refusal, preview and saved edit. The original schema and graph remain current.")
         if use_vm:
             print("Verified a cited Ask answer and recovered it after the VM and workspace restarted.")
 
