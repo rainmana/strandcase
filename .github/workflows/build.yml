@@ -87,7 +87,7 @@ jobs:
         with:
           package_json_file: upstream/foundry/package.json
 
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           # Build Foundry with the same Node 24 release shipped in the native packages.
           node-version: '24.22.3'
