@@ -45,7 +45,11 @@ import {
 import { LoadButton } from "./loads";
 import { MakeCurrent, sourceLabel } from "./parts";
 import { ontologyQueries } from "./queries";
-import { portableCreationRoute } from "./portable-revision";
+import {
+  portableCreationRoute,
+  portableRevisionParentId,
+} from "./portable-revision";
+import { PortableRevisionChanges } from "./version-changes";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
 import {
@@ -85,7 +89,7 @@ function read(v: OntologyVersion): Read {
   return { format: "foundry_v1", view, graph: foundryGraph(view) };
 }
 
-function tabsOf(r: Read, canEdit: boolean): TabItem[] {
+function tabsOf(r: Read, canEdit: boolean, canCompare: boolean): TabItem[] {
   if (r.format === "foundry_v1")
     return [
       { id: "graph", label: "Graph" },
@@ -122,6 +126,7 @@ function tabsOf(r: Read, canEdit: boolean): TabItem[] {
       count: o && o.rules.length + o.constraints.length + o.relations.length,
     },
     { id: "questions", label: "Questions", count: r.bundle.questions.length },
+    ...(canCompare ? [{ id: "changes", label: "Changes" }] : []),
     { id: "toml", label: "TOML" },
     ...(canEdit ? [{ id: "edit", label: "Edit" }] : []),
   ];
@@ -197,7 +202,16 @@ export function VersionPage({ versionId }: { versionId: string }) {
     portable && !grantee && canManage(role) && r.format === "agent_bundle"
       ? portableCreationRoute(v, r.bundle)
       : undefined;
-  const tabs = tabsOf(r, !portable || !!portableRoute);
+  const parentId =
+    !grantee &&
+    !version.isError &&
+    v.id === versionId &&
+    (!v.workspaceId || v.workspaceId === id) &&
+    (!v.ontologyId || v.ontologyId === o) &&
+    r.format === "agent_bundle"
+      ? portableRevisionParentId(v)
+      : undefined;
+  const tabs = tabsOf(r, !portable || !!portableRoute, !!parentId);
   const title = `Version ${v.version ?? "?"}`;
   // Which sets of its scope an agent draft's routes read.
   const reads = scopeReads(
@@ -290,6 +304,7 @@ export function VersionPage({ versionId }: { versionId: string }) {
         sources={sources}
         tabs={tabs}
         portableRoute={portableRoute}
+        parentId={parentId}
       />
     </Page>
   );
@@ -301,9 +316,11 @@ function VersionTabs({
   sources,
   tabs,
   portableRoute,
+  parentId,
 }: {
   r: Read;
   portableRoute?: AgentRoute;
+  parentId?: string;
   tabs: TabItem[];
   v: OntologyVersion;
   sources: Sources;
@@ -384,6 +401,11 @@ function VersionTabs({
       <TabPanel id="questions" value={tab}>
         <AgentQuestions bundle={bundle} sources={sources} />
       </TabPanel>
+      {parentId && (
+        <TabPanel id="changes" value={tab}>
+          <PortableRevisionChanges child={v} parentId={parentId} />
+        </TabPanel>
+      )}
       <TabPanel id="edit" value={tab}>
         <AgentEdit
           bundle={bundle}
