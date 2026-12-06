@@ -112,6 +112,7 @@ func (s *Service) GetOntologyVersion(ctx context.Context, req *foundryv1.GetOnto
 		delete(fields, "usage")
 		delete(fields, "rules")
 		delete(fields, "parent_version_id")
+		delete(fields, "strandcase_portable_revision")
 		view := fields["draft"].GetStructValue().GetFields()
 		// A portable draft also stores the passages it quoted from its sources.
 		if _, ok := view["strandcase_document_draft"]; ok {
@@ -453,9 +454,6 @@ func (s *Service) ReviseOntologyVersion(ctx context.Context, req *foundryv1.Revi
 	if err != nil {
 		return nil, err
 	}
-	if s.portableDraft() {
-		return nil, portableUnsupported()
-	}
 	parent, err := s.loadOntologyVersion(ctx, o.ID, req.GetVersionId())
 	if err != nil {
 		return nil, err
@@ -512,6 +510,15 @@ func (s *Service) ReviseOntologyVersion(ctx context.Context, req *foundryv1.Revi
 	}
 	gen := &foundrymodel.OntologyGeneration{ID: id.New(), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, Goal: inputs.Goal,
 		Input: foundrymodel.OntologyGenerationInput{Tables: inputs.Input.Tables, Documents: inputs.Input.Documents, DocumentSetIDs: scope, Revise: revision}}
+	if s.portableDraft() {
+		if !portableRevisionParent(parent, inputs, def) {
+			return nil, status.Error(codes.FailedPrecondition, "offline revisions require a saved portable document draft or one of its portable revisions")
+		}
+		// The edit uses the saved mapping and citations. This tag routes the job
+		// to the active local helper even when the original model is offline.
+		gen.Input.PortableDraftModel = s.deps.AI.PortableDraftModel
+		gen.Input.PortableDocuments = inputs.Input.PortableDocuments
+	}
 	if user := actor(ctx).UserID; user != "" {
 		gen.RequestedByUserID = &user
 	}

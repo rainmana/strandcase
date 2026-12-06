@@ -39,7 +39,7 @@ type Server struct {
 // A change to the pinned wire contract requires an interoperability review.
 const testedContract = "4.35.0"
 
-// Keep the production executable's dependencies limited to the public gRPC bindings.
+// Use the public gRPC bindings without importing the Foundry backend runtime.
 // The upstream client and its JSON schema checker validate this wire shape in tests.
 type tokenUsage struct {
 	Input      uint64  `json:"input"`
@@ -94,7 +94,7 @@ func New(base, model string) (*Server, error) {
 func (s *Server) GetInfo(context.Context, *pb.GetInfoRequest) (*pb.GetInfoResponse, error) {
 	if s.files != nil {
 		return &pb.GetInfoResponse{ContractVersion: testedContract, PromptVersion: "strandcase-document-draft-1",
-			Build: "strandcase-draft/1", Providers: []string{"ollama"}, PrivateModelHosts: true}, nil
+			Build: "strandcase-draft/2", Providers: []string{"ollama"}, PrivateModelHosts: true}, nil
 	}
 	return &pb.GetInfoResponse{ContractVersion: testedContract, PromptVersion: "strandcase-title-1",
 		Build: "strandcase-title/1", Providers: []string{"ollama"}, PrivateModelHosts: true}, nil

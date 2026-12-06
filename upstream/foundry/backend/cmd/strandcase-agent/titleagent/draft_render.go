@@ -99,6 +99,36 @@ func proposedItem(toml, rationale string) draftReviewItem {
 		Serves: []string{"probe"}, EvidenceIDs: []string{}}
 }
 
+func typeSnippet(name, description string) string {
+	return fmt.Sprintf("[types.%s]\ndescription = %s\n", name, tomlString(description))
+}
+
+func linkSnippet(name, from, to, description string) string {
+	return fmt.Sprintf("[links.%s]\nfrom = %s\nto = %s\ndescription = %s\n",
+		name, tomlString(from), tomlString(to), tomlString(description))
+}
+
+const draftMappingsHeader = "version = \"draft\"\nontology = \"draft\"\n\n"
+
+type routeType struct {
+	name   string
+	create bool
+}
+
+func documentRoute(setID string, links []string, types []routeType) string {
+	quoted := make([]string, len(links))
+	for i, link := range links {
+		quoted[i] = tomlString(link)
+	}
+	var route strings.Builder
+	fmt.Fprintf(&route, "[extractions.documents]\ndocuments = [%s]\nlinks = [%s]\n",
+		tomlString(setID), strings.Join(quoted, ", "))
+	for _, item := range types {
+		fmt.Fprintf(&route, "\n[extractions.documents.types.%s]\ncreate = %t\n", item.name, item.create)
+	}
+	return route.String()
+}
+
 func renderDraft(content string, setID string, documents []draftDocument, usage tokenUsage) ([]byte, error) {
 	var proposal struct {
 		Types []draftProposalItem `json:"types"`
@@ -135,7 +165,7 @@ func renderDraft(content string, setID string, documents []draftDocument, usage 
 		if _, exists := items[id]; exists || !draftTypeName.MatchString(item.Name) || !cited {
 			return nil, errors.New("invalid draft type or cited passage")
 		}
-		add(id, fmt.Sprintf("[types.%s]\ndescription = %s\n", item.Name, tomlString(item.Description)), passage)
+		add(id, typeSnippet(item.Name, item.Description), passage)
 	}
 	linkNames := make([]string, 0, len(proposal.Links))
 	for _, link := range proposal.Links {
@@ -146,21 +176,19 @@ func renderDraft(content string, setID string, documents []draftDocument, usage 
 		if _, exists := items[id]; exists || !draftLinkName.MatchString(link.Name) || !from || !to || !cited {
 			return nil, errors.New("invalid draft link, endpoint or cited passage")
 		}
-		add(id, fmt.Sprintf("[links.%s]\nfrom = %s\nto = %s\ndescription = %s\n",
-			link.Name, tomlString(link.From), tomlString(link.To), tomlString(link.Description)), passage)
-		linkNames = append(linkNames, tomlString(link.Name))
+		add(id, linkSnippet(link.Name, link.From, link.To, link.Description), passage)
+		linkNames = append(linkNames, link.Name)
 	}
 
-	var route strings.Builder
-	fmt.Fprintf(&route, "[extractions.documents]\ndocuments = [%s]\nlinks = [%s]\n",
-		tomlString(setID), strings.Join(linkNames, ", "))
-	for _, item := range proposal.Types {
-		fmt.Fprintf(&route, "\n[extractions.documents.types.%s]\ncreate = true\n", item.Name)
+	types := make([]routeType, len(proposal.Types))
+	for i, item := range proposal.Types {
+		types[i] = routeType{name: item.Name, create: true}
 	}
-	items["extraction.documents"] = proposedItem(route.String(),
+	route := documentRoute(setID, linkNames, types)
+	items["extraction.documents"] = proposedItem(route,
 		"The cited document passages support the proposed types and links in document set "+setID+".")
 	summary := fmt.Sprintf("Drafted %d types and %d links for review.", len(proposal.Types), len(proposal.Links))
-	mappings := "version = \"draft\"\nontology = \"draft\"\n\n" + route.String()
+	mappings := draftMappingsHeader + route
 	view := draftView(1, items, ontology.String(), mappings)
 	view["strandcase_document_draft"] = draftProvenance{Version: 1, SetID: setID, Passages: passages}
 	return encodeDraftResult("done", view, &summary, usage)

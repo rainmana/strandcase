@@ -17,6 +17,9 @@ import { GenerationPage } from "@/web/areas/ontology/generations";
 import { ontologyQueries } from "@/web/areas/ontology/queries";
 import { InOntology } from "@/web/areas/ontology/scope";
 import { readAgentBundle } from "@/web/areas/ontology/model";
+import { togglePortableCreation } from "@/web/areas/ontology/portable-revision";
+import { canCreateRevision } from "@/web/areas/ontology/edit-model";
+import * as toml from "smol-toml";
 
 const quote = "Alder Lab sponsors <Birch>.";
 const text = "Résumé: " + quote;
@@ -50,6 +53,7 @@ const version: OntologyVersion = {
     draft: {
       draft: {
         items: {
+          "extraction.documents": { status: "proposed", toml: route },
           "link.sponsors": {
             status: "proposed",
             toml: link,
@@ -71,6 +75,21 @@ const upload: FoundryDocument = {
   setId: "set",
   sha256,
 };
+// Saved by the portable worker after a successful route-only revision.
+function revision(parent: OntologyVersion): OntologyVersion {
+  return {
+    ...parent,
+    id: parent.id + "_child",
+    generationId: parent.generationId + "_revision",
+    source: "ONTOLOGY_SOURCE_MANUAL",
+    definition: {
+      ...parent.definition,
+      strandcase_portable_revision: true,
+      parent_version_id: parent.id,
+    },
+  };
+}
+
 function page({
   model = "local",
   v = version,
@@ -79,6 +98,7 @@ function page({
   generation = false,
   content,
   grantee = false,
+  role = "owner",
 }: {
   model?: string;
   v?: OntologyVersion;
@@ -87,9 +107,10 @@ function page({
   generation?: boolean;
   content?: string;
   grantee?: boolean;
+  role?: "owner" | "admin" | "member";
 } = {}) {
   const qc = new QueryClient();
-  qc.setQueryData(ontologyQueries.version("ws", "o", "v1").queryKey, {
+  qc.setQueryData(ontologyQueries.version("ws", "o", v.id).queryKey, {
     version: v,
   });
   qc.setQueryData(ontologyQueries.generation("ws", "o", "g1").queryKey, {
@@ -109,7 +130,7 @@ function page({
   qc.setQueryData(documentQueries.byIds("ws", ["note"]).queryKey, files);
   const child = generation
     ? h(GenerationPage, { generationId: "g1" })
-    : h(VersionPage, { versionId: "v1" });
+    : h(VersionPage, { versionId: v.id });
   return renderToStaticMarkup(
     h(
       QueryClientProvider,
@@ -121,7 +142,7 @@ function page({
             id: "ws",
             slug: "local",
             name: "Local",
-            role: "owner",
+            role,
             user: { id: "owner", name: "Owner", email: "owner@example.test" },
             onboarding: false,
             grantee,
@@ -224,9 +245,19 @@ describe("reopening a portable document draft", () => {
     };
     const v = withPassage(citation);
     const files = [pdf];
-    expect(page({ v, content, files })).toContain(
-      'href="/data/documents/note?view=pages&amp;page=3"',
-    );
+    for (const saved of [v, revision(v), revision(revision(v))]) {
+      for (const model of ["local", ""]) {
+        expect(page({ v: saved, content, files, model })).toContain(
+          'href="/data/documents/note?view=pages&amp;page=3"',
+        );
+      }
+      expect(page({ v: saved, content, files, grantee: true })).not.toContain(
+        "Cited source passages",
+      );
+      expect(page({ v: saved, content: "changed", files })).not.toContain(
+        "?view=pages",
+      );
+    }
     expect(page({ v, content, files })).toContain("Field note · Page 3");
     const duplicate = withPassage({
       ...citation,
@@ -306,12 +337,96 @@ describe("reopening a portable document draft", () => {
       );
     }
   });
-  it("keeps generation and version review read-only in portable mode", () => {
-    const html = page({ tab: "edit" });
-    expect(html).not.toContain("Make current");
-    expect(html).not.toContain('id="tab-tab-edit"');
-    expect(html).not.toContain('id="tab-panel-edit"');
-    expect(page({ model: "" })).toContain('id="tab-tab-edit"');
+  it("stages only changed creation flags and requires a preview of the current edit", () => {
+    const bundle = readAgentBundle(version.definition);
+    const first = togglePortableCreation(bundle, [], "Lab", false);
+    const expected = {
+      extractions: {
+        documents: {
+          documents: ["set"],
+          links: ["sponsors"],
+          types: { Lab: { create: false }, Observatory: { create: true } },
+        },
+      },
+    };
+    expect(first).toHaveLength(1);
+    expect(first[0].put?.itemId).toBe("extraction.documents");
+    expect(toml.parse(first[0].put!.toml)).toEqual(expected);
+    expect(togglePortableCreation(bundle, first, "unknown", true)).toEqual(
+      first,
+    );
+    expect(togglePortableCreation(bundle, first, "Lab", true)).toEqual([]);
+    const second = togglePortableCreation(bundle, first, "Observatory", false);
+    expected.extractions.documents.types.Observatory.create = false;
+    expect(toml.parse(second[0].put!.toml)).toEqual(expected);
+
+    const snapshot = JSON.stringify(first);
+    const clean = {
+      id: "rev1",
+      status: "ONTOLOGY_GENERATION_STATUS_SUCCEEDED" as const,
+      revision: {
+        dryRun: true,
+        resultJson:
+          '{"status":"revised","findings":[],"cards":[],"rules":{"count":0,"evaluated":0}}',
+      },
+    };
+    expect(canCreateRevision(clean, snapshot, first)).toBe(true);
+    expect(canCreateRevision(clean, snapshot, second)).toBe(false);
+    expect(
+      canCreateRevision(
+        {
+          ...clean,
+          revision: {
+            dryRun: true,
+            resultJson: '{"status":"refused","findings":[],"cards":[]}',
+          },
+        },
+        snapshot,
+        first,
+      ),
+    ).toBe(false);
+  });
+  it("exposes the creation toggles for saved portable drafts and their children", () => {
+    const child = revision(version);
+    for (const v of [version, child, revision(child)]) {
+      const html = page({ v, tab: "edit" });
+      expect(html).toContain('id="tab-panel-edit"');
+      expect(html).toContain("Create new Lab entities");
+      expect(html).toContain("Create new Observatory entities");
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>Preview edits</);
+      expect(html).toMatch(/<button[^>]*disabled[^>]*>Create version</);
+      expect(html).not.toContain("Item to edit");
+      expect(html).not.toContain("Make current");
+    }
+    for (const v of [
+      { ...version, definition: { ...version.definition, draft: {} } },
+      {
+        ...child,
+        definition: {
+          ...child.definition,
+          strandcase_portable_revision: false,
+        },
+      },
+      {
+        ...child,
+        definition: { ...child.definition, parent_version_id: child.id },
+      },
+      { ...child, documentSetIds: ["another"] },
+      { ...child, evidenceWithheld: true },
+    ]) {
+      expect(page({ v, tab: "edit" })).not.toContain('id="tab-tab-edit"');
+      expect(page({ v })).not.toContain("Cited source passages");
+    }
+    expect(page({ grantee: true, tab: "edit" })).not.toContain(
+      'id="tab-tab-edit"',
+    );
+    expect(page({ role: "member", tab: "edit" })).not.toContain(
+      'id="tab-tab-edit"',
+    );
+    expect(page({ model: "", tab: "edit" })).toContain("Item to edit");
+    expect(page({ model: "", tab: "edit" })).not.toContain(
+      "Create new Lab entities",
+    );
     const finished = page({ generation: true });
     expect(finished).toContain("Review version");
     expect(finished).toContain("Sources tab");

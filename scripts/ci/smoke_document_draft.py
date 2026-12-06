@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Create a cited version using the installed draft agent, then reopen it with inference offline."""
+"""Generate a cited portable draft, revise it offline through owner MCP, and reopen its saved versions."""
 
 import argparse
 import base64
 from contextlib import contextmanager
+from dataclasses import dataclass, replace
 import hashlib
 from http.client import HTTPException
 import json
@@ -24,12 +25,26 @@ from scripts.check_foundry_mcp import ProbeError
 from scripts.ci import ontology_ingestion as owner
 from scripts.ci import smoke_foundry_workspace as workspace
 from scripts.ci.ontology_model_fixture import OntologyModelFixture, QUOTE
+from scripts.ci.smoke_ontology_agent import saved_version, submit_revision
 
 GOAL = "Describe the organizations, their relationship, and the signing of the order form in the selected documents."
 PDF_FIXTURE = (Path(__file__).resolve().parents[2] / "upstream/foundry/backend/sample/acme"
                / "Brightmoor Facilities order form.pdf")
 PDF_QUOTE = "Signed 24 November 2025"
 UNSELECTED = "Unselected exhibit: the redwood archive is closed."
+
+
+@dataclass(frozen=True)
+class SavedDraft:
+    workspace_id: str
+    ontology_id: str
+    document_set_id: str
+    note_id: str
+    pdf_id: str
+    pdf_text: str
+    generation_id: str
+    version_id: str
+    parent_version_id: str = ""
 
 
 class DraftModel(OntologyModelFixture):
@@ -157,7 +172,10 @@ def source_text(api, ws, doc):
     return api.call("GET", f"/v1/workspaces/{ws}/foundry/documents/{doc}:content")["text"]
 
 
-def verify_version(api, client, ws, ontology, generation, version_id, docset, note_id, pdf_id):
+def verify_version(api, client, draft):
+    ws, ontology = draft.workspace_id, draft.ontology_id
+    docset, note_id, pdf_id = draft.document_set_id, draft.note_id, draft.pdf_id
+    generation, version_id = draft.generation_id, draft.version_id
     base = f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}"
     workflows = workspace.tool(client, "helix_foundry_list_workflows", {"workspace_id": ws})
     workspace.require(workflows.get("workflows") == [], "Owner MCP did not return an empty workflow list")
@@ -166,6 +184,7 @@ def verify_version(api, client, ws, ontology, generation, version_id, docset, no
                       "The portable owner must see empty workflow history with creation disabled")
     note = source_text(api, ws, note_id).encode("utf-8")
     pdf = source_text(api, ws, pdf_id).encode("utf-8")
+    workspace.require(pdf == draft.pdf_text.encode("utf-8"), "Restored PDF extraction differs from the text sent for drafting")
     raw = api.call("GET", f"/v1/workspaces/{ws}/foundry/documents/{pdf_id}:bytes")
     workspace.require(raw["mediaType"] == "application/pdf" and base64.b64decode(raw["data"], validate=True) == PDF_FIXTURE.read_bytes(),
                       "The stored PDF differs from the file uploaded by the owner")
@@ -178,18 +197,26 @@ def verify_version(api, client, ws, ontology, generation, version_id, docset, no
     workspace.require(row.get("resultVersionId") == version_id and row.get("documentSetIds") == [docset]
                       and not row.get("sample") and not row.get("loadWhenReady"),
                       "The generation lost its result or selected document set")
-    value = api.call("GET", f"{base}/versions/{version_id}")["version"]
-    workspace.require(value.get("generationId") == generation and value.get("documentSetIds") == [docset]
+    value = saved_version(api, draft, version_id)
+    if draft.parent_version_id:
+        revision = row["revision"]
+        workspace.require(revision["parentVersionId"] == draft.parent_version_id and not revision.get("dryRun"),
+                          "The generation lost the applied edit's parent")
+    version_source = "ONTOLOGY_SOURCE_MANUAL" if draft.parent_version_id else "ONTOLOGY_SOURCE_GENERATED"
+    workspace.require(value["id"] == version_id and value.get("generationId") == generation and value.get("documentSetIds") == [docset]
                       and value.get("format") == "ONTOLOGY_FORMAT_AGENT_BUNDLE"
-                      and value.get("source") == "ONTOLOGY_SOURCE_GENERATED" and not value.get("isCurrent"),
+                      and value.get("source") == version_source and not value.get("isCurrent"),
                       "The version does not have the generated draft's source selection")
     definition = value["definition"]
+    workspace.require(definition.get("parent_version_id", "") == draft.parent_version_id,
+                      "The saved version points to a different parent")
     mcp = workspace.tool(client, "helix_foundry_get_version", {
         "workspace_id": ws, "ontology_id": ontology, "version_id": version_id,
     })["version"]
     workspace.require(mcp["id"] == version_id and mcp["generation_id"] == generation
                       and mcp["document_reads"]["read_set_ids"] == [docset]
-                      and mcp["definition"]["ontology_toml"] == definition["ontology_toml"],
+                      and mcp["definition"]["ontology_toml"] == definition["ontology_toml"]
+                      and mcp["definition"]["mappings_toml"] == definition["mappings_toml"],
                       "Owner MCP returned a different saved version, schema or source set")
     items = definition["draft"]["draft"]["items"]
     evidence = definition["draft"]["strandcase_document_draft"]
@@ -220,6 +247,65 @@ def verify_version(api, client, ws, ontology, generation, version_id, docset, no
                       "The version could not be read as the proposed types, link and selected document route")
     workspace.require(not api.call("GET", base + "/loads").get("loads"), "Generating a draft created a data load")
     return definition
+
+
+def saved_ids(client, draft):
+    overview = workspace.tool(client, "helix_foundry_get_ontology", {
+        "workspace_id": draft.workspace_id, "ontology_id": draft.ontology_id,
+    })
+    workspace.require(not overview["ontology"].get("current_version_id") and not overview["ontology"].get("current_load")
+                      and not overview.get("current_version") and not overview.get("loads"),
+                      "A portable revision made a schema current or created a graph load")
+    return {v["id"] for v in overview["versions"]}
+
+
+def revise_offline(api, client, parent, definition, *, create_lab):
+    # Submit the whole route through the same owner confirmation flow as the full agent.
+    route = f"""[extractions.documents]
+documents = [{json.dumps(parent.document_set_id)}]
+links = ["sponsors"]
+[extractions.documents.types.Lab]
+create = {str(create_lab).lower()}
+[extractions.documents.types.Observatory]
+create = true
+[extractions.documents.types.Signature]
+create = true"""
+    ids = saved_ids(client, parent)
+    preview = submit_revision(client, parent, "extraction.documents", route, dry_run=True)
+    workspace.require(preview["status"] == "succeeded" and preview["revision"]["result"]["status"] == "revised"
+                      and not preview.get("result_version_id") and saved_ids(client, parent) == ids,
+                      "Offline preview did not succeed without saving a version")
+    applied = submit_revision(client, parent, "extraction.documents", route, dry_run=False)
+    workspace.require(applied["status"] == "succeeded" and applied["revision"]["result"]["status"] == "revised"
+                      and applied.get("result_version_id") and applied["result_version_id"] not in ids,
+                      "Applying the portable route edit did not create a new version")
+    child = replace(parent, generation_id=applied["id"], version_id=applied["result_version_id"],
+                    parent_version_id=parent.version_id)
+    workspace.require(saved_ids(client, parent) == ids | {child.version_id}
+                      and saved_version(api, parent, parent.version_id)["definition"] == definition,
+                      "The revision modified the parent or created unexpected versions")
+    revised = verify_version(api, client, child)
+    expected = tomllib.loads(definition["mappings_toml"])
+    lab = expected["extractions"]["documents"]["types"]["Lab"]
+    workspace.require(lab["create"] is (not create_lab), "Parent route lacks the expected creation setting")
+    lab["create"] = create_lab
+    child_view = revised["draft"]
+    edited_item = child_view["draft"]["items"]["extraction.documents"]
+    edited_route = tomllib.loads(edited_item["toml"])
+    workspace.require(tomllib.loads(revised["mappings_toml"]) == expected
+                      and edited_item["status"] == "user_edited" and edited_item["basis"] == "process"
+                      and edited_route["extractions"] == expected["extractions"]
+                      and child_view["mappings_toml"] == revised["mappings_toml"],
+                      "Saved route and review item differ from the previewed edit")
+    original_view = definition["draft"]
+    workspace.require(revised.get("strandcase_portable_revision") is True
+                      and revised["ontology_toml"] == definition["ontology_toml"]
+                      and child_view["draft"]["rev"] == original_view["draft"]["rev"] + 1
+                      and all(child_view["draft"]["items"][key] == original_view["draft"]["items"][key]
+                              for key in original_view["strandcase_document_draft"]["passages"])
+                      and child_view["strandcase_document_draft"] == original_view["strandcase_document_draft"],
+                      "Revising the route changed the ontology or its source passages")
+    return child, revised
 
 
 def smoke(binary, extra_workspace_args=()):
@@ -258,16 +344,29 @@ def smoke(binary, extra_workspace_args=()):
             except (RuntimeError, OSError, HTTPException):
                 report_generation_failure(directory, model)
                 raise
-            before = verify_version(api, client, ws, ontology, generation, version, docset, doc, pdf)
+            parent = SavedDraft(ws, ontology, docset, doc, pdf, model.pdf_text, generation, version)
+            original = verify_version(api, client, parent)
             workspace.require("document-draft" in model.calls and "unexpected" not in model.calls,
                               "The installed agent did not draft from the uploaded document")
-        # The local model server is now stopped. Reading the persisted version requires no inference.
+        # Keep the model offline through both revisions and the final restart.
+        workspace.require_ports_free((11434,))
         with installed_workspace(command, env, directory, port) as (client, restarted_token):
             workspace.require(restarted_token == token, "Owner identity changed across the workspace restart")
             api = owner.OwnerAPI(port, restarted_token)
-            after = verify_version(api, client, ws, ontology, generation, version, docset, doc, pdf)
-            workspace.require(before == after, "The reviewable version changed after restart")
-    print("Verified a mixed text and PDF draft over REST and MCP, exact extracted-text citations, offline restart and zero loads.")
+            workspace.require(verify_version(api, client, parent) == original, "Original draft changed after restart")
+            workspace.phase("Previewing and saving two successive route edits with Ollama offline")
+            child, revised = revise_offline(api, client, parent, original, create_lab=False)
+            grandchild, restored = revise_offline(api, client, child, revised, create_lab=True)
+            workspace.require(tomllib.loads(restored["mappings_toml"]) == tomllib.loads(original["mappings_toml"]),
+                              "The second revision did not restore the original route")
+        with installed_workspace(command, env, directory, port) as (client, restarted_token):
+            workspace.require(restarted_token == token, "Owner identity changed across the second restart")
+            api = owner.OwnerAPI(port, restarted_token)
+            for draft, expected in ((parent, original), (child, revised), (grandchild, restored)):
+                workspace.require(verify_version(api, client, draft) == expected, "Saved draft changed after restart")
+            workspace.require(saved_ids(client, parent) == {parent.version_id, child.version_id, grandchild.version_id},
+                              "Offline revision history changed after restart")
+    print("Verified two offline portable revisions, all three saved versions, exact PDF and text citations, and zero loads.")
 
 
 if __name__ == "__main__":

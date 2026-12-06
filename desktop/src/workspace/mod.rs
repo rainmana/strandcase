@@ -115,7 +115,7 @@ struct Options {
     ))]
     #[arg(long, conflicts_with_all = ["ontology_agent", "draft_model"])]
     no_ontology_agent: bool,
-    /// Draft a reviewable ontology from local documents with this installed Ollama model.
+    /// Draft from local documents with this Ollama model, or revise a saved portable draft offline.
     #[arg(long, value_name = "MODEL", conflicts_with_all = ["ontology_agent", "ollama_model", "title_agent_port"])]
     draft_model: Option<String>,
     /// Loopback port of an independently running read title agent.

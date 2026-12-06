@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to test immutable portable source scope.
+
 package store_test
 
 import (
@@ -80,4 +82,32 @@ func TestFoundryRevisionQueue(t *testing.T) {
 		require.NoError(t, err)
 		require.Error(t, db.FinishOntologyGeneration(ctx, gen.ID, "w", model.OntologyGenerationOutcome{Status: model.OntologyGenerationSucceeded}))
 	})
+}
+
+func TestStrandcasePortableRevisionSourceScope(t *testing.T) {
+	ctx := context.Background()
+	f := newSharedFixture(t, "PV-SCOPE")
+	db, o := f.a.db, f.a.ontology
+	scope := []string{f.shared}
+	parent := &model.OntologyVersion{ID: id26("PV-PARENT"), WorkspaceID: o.WorkspaceID, OntologyID: o.ID,
+		Format: model.OntologyFormatAgentBundle, Source: model.OntologySourceGenerated, Definition: json.RawMessage(`{}`), DocumentSetIDs: &scope}
+	require.NoError(t, db.CreateOntologyVersion(ctx, parent))
+	gen := &model.OntologyGeneration{ID: id26("PV-GEN"), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, Input: model.OntologyGenerationInput{
+		PortableDraftModel: "local:tag", DocumentSetIDs: scope, Revise: &model.OntologyRevision{ParentVersionID: parent.ID},
+	}}
+	require.NoError(t, db.EnqueueOntologyGeneration(ctx, gen, 1))
+	claimed, err := db.ClaimPortableOntologyGeneration(ctx, "worker", time.Minute, gen.Input.PortableDraftModel)
+	require.NoError(t, err)
+	require.Equal(t, gen.ID, claimed.ID)
+	// Removing the source after enqueue must not rewrite the lineage of the saved draft.
+	require.NoError(t, db.DeleteFoundryDocumentSet(ctx, o.WorkspaceID, f.shared))
+	child := &model.OntologyVersion{ID: id26("PV-CHILD"), WorkspaceID: o.WorkspaceID, OntologyID: o.ID, GenerationID: &gen.ID,
+		Format: model.OntologyFormatAgentBundle, Source: model.OntologySourceManual, Definition: json.RawMessage(`{}`), DocumentSetIDs: &scope}
+	err = db.FinishOntologyGeneration(ctx, gen.ID, "worker", model.OntologyGenerationOutcome{
+		Status: model.OntologyGenerationSucceeded, Result: child, ScopeParentID: parent.ID,
+	})
+	require.NoError(t, err)
+	stored, err := db.GetOntologyVersion(ctx, o.ID, child.ID)
+	require.NoError(t, err)
+	require.Equal(t, *parent.DocumentSetIDs, *stored.DocumentSetIDs)
 }

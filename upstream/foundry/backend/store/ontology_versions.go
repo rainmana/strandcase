@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to preserve portable revision source scope.
+
 package store
 
 import (
@@ -26,7 +28,7 @@ func (s *mysqlDB) CreateOntologyVersion(ctx context.Context, v *model.OntologyVe
 			_ = tx.Rollback()
 		}
 	}()
-	if err = insertOntologyVersion(ctx, tx, v); err != nil {
+	if err = insertOntologyVersion(ctx, tx, v, ""); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -40,8 +42,9 @@ func (s *mysqlDB) CreateOntologyVersion(ctx context.Context, v *model.OntologyVe
 // writers. Every new version has a scope, which keeps only live sets of the
 // workspace, in the order given and once each: a set deleted since it was
 // picked holds nothing, and an id a revision's routes made up names none.
+// A portable policy edit copies its immutable parent's scope verbatim.
 // v.DocumentSetIDs is set to what is stored.
-func insertOntologyVersion(ctx context.Context, tx *sql.Tx, v *model.OntologyVersion) error {
+func insertOntologyVersion(ctx context.Context, tx *sql.Tx, v *model.OntologyVersion, scopeParentID string) error {
 	if v.Format != model.OntologyFormatFoundryV1 && v.Format != model.OntologyFormatAgentBundle {
 		return fmt.Errorf("ontology version %s has format %q", v.ID, v.Format)
 	}
@@ -56,7 +59,16 @@ func insertOntologyVersion(ctx context.Context, tx *sql.Tx, v *model.OntologyVer
 		return err
 	}
 	scope := []string{}
-	if picked := *v.DocumentSetIDs; len(picked) > 0 {
+	if scopeParentID != "" {
+		var raw []byte
+		if err := tx.QueryRowContext(ctx, `SELECT document_set_ids FROM foundry_ontology_versions
+WHERE workspace_id=? AND ontology_id=? AND id=?`, v.WorkspaceID, v.OntologyID, scopeParentID).Scan(&raw); err != nil {
+			return fmt.Errorf("read portable revision parent scope: %w", err)
+		}
+		if err := json.Unmarshal(raw, &scope); err != nil || len(scope) != 1 || !slices.Equal(scope, *v.DocumentSetIDs) {
+			return fmt.Errorf("portable revision scope differs from its parent's saved scope")
+		}
+	} else if picked := *v.DocumentSetIDs; len(picked) > 0 {
 		rows, err := tx.QueryContext(ctx, `SELECT s.id FROM foundry_document_sets s
 WHERE s.workspace_id=? AND s.live_key=1 AND s.id IN (`+idPlaceholders(len(picked))+`) AND`+foundrySetOwnerLive,
 			append([]any{v.WorkspaceID}, toAnySlice(picked)...)...)

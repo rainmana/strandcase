@@ -114,6 +114,13 @@ func New(d Deps) (*Task, error) {
 		WorkDir: cfg.Agent.WorkDir, MaxWorkBytes: cfg.Agent.MaxWorkBytes, Now: time.Now, Enrichment: d.Cfg.Foundry.Enrichment.Enabled,
 		Limits: ontologyagent.Limits{MaxUSD: limits.MaxUSD, MaxSteps: uint32(limits.MaxSteps), MaxWallSecs: uint64(limits.MaxWallSecs)},
 	}
+	// Portable edits read the saved definition only. They never bind a graph
+	// endpoint or acquire a boost, even when the workspace has an active load.
+	if d.Cfg.Foundry.AI.PortableDraftModel != "" {
+		t.reviser = &reviser{db: d.DB, agent: agent}
+		t.closeGenerator = agent.Close
+		return t, nil
+	}
 	// A revision's evaluation reads the load through the pod's read-only
 	// proxy. One read waits up to the agent's Helix timeout; the margin
 	// covers the gateway's own. A read the gateway turned away is sent
@@ -351,16 +358,20 @@ func (t *Task) outcome(ctx context.Context, gen *model.OntologyGeneration, resul
 				return usage
 			}
 			source = model.OntologySourceManual
-			var def ontologyagent.Definition
-			var routes ontologyagent.DocumentRoutes
-			readErr := json.Unmarshal(result.Definition, &def)
-			if readErr == nil {
-				routes, readErr = ontologyagent.ParseDocumentRoutes(def.MappingsTOML)
+			if gen.Input.PortableDraftModel != "" {
+				usage.ScopeParentID = rev.ParentVersionID
+			} else {
+				var def ontologyagent.Definition
+				var routes ontologyagent.DocumentRoutes
+				readErr := json.Unmarshal(result.Definition, &def)
+				if readErr == nil {
+					routes, readErr = ontologyagent.ParseDocumentRoutes(def.MappingsTOML)
+				}
+				if readErr != nil {
+					log.From(ctx).Warn("read revised routes failed; the version reads its parent's sets", "generation", gen.ID, "err", readErr)
+				}
+				scope = append(scope, routes.Sets()...)
 			}
-			if readErr != nil {
-				log.From(ctx).Warn("read revised routes failed; the version reads its parent's sets", "generation", gen.ID, "err", readErr)
-			}
-			scope = append(scope, routes.Sets()...)
 		}
 		usage.Result = &model.OntologyVersion{
 			ID: id.New(), WorkspaceID: gen.WorkspaceID, OntologyID: gen.OntologyID, Format: result.Format, Definition: result.Definition,

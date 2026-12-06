@@ -261,7 +261,7 @@ SET status='succeeded', error=NULL, result_version_id=?, revise_result=CAST(? AS
 		_ = tx.Rollback()
 		return ErrNotFound
 	}
-	if err = insertOntologyVersion(ctx, tx, outcome.Result); err != nil {
+	if err = insertOntologyVersion(ctx, tx, outcome.Result, outcome.ScopeParentID); err != nil {
 		return err
 	}
 	if outcome.Load != nil {
