@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to run offline portable revisions.
+
 package foundryontologyworker
 
 import (
@@ -62,6 +64,9 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 	if info.GetContractVersion() != ontologyagent.ContractVersion {
 		return out, permanent("the ontology agent contract does not match", nil)
 	}
+	if !ontologyagent.MatchesGenerationBuild(gen, info.GetBuild()) {
+		return out, permanent("this revision requires the ontology agent selected when it was queued; check the workspace launch options", nil)
+	}
 	deleting, err := r.db.WorkspaceDeleting(ctx, gen.WorkspaceID)
 	if errors.Is(err, store.ErrNotFound) || err == nil && deleting {
 		return out, permanent("the workspace was deleted", nil)
@@ -92,7 +97,8 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 		return out, permanent("the parent is not a finished agent draft", err)
 	}
 	request := ontologyagent.ReviseRequest{Definition: ontologyagent.ReviseDefinition{OntologyTOML: def.OntologyTOML, MappingsTOML: def.MappingsTOML, DraftJSON: string(def.Draft), QuestionsJSON: string(def.Questions)}, Edits: rev.Edits}
-	if o.CurrentLoadID != nil {
+	portable := gen.Input.PortableDraftModel != ""
+	if !portable && o.CurrentLoadID != nil {
 		load, err := r.db.GetFoundryLoad(ctx, o.ID, *o.CurrentLoadID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return out, err
@@ -169,6 +175,7 @@ func (r *reviser) run(ctx context.Context, gen *model.OntologyGeneration) (revis
 	}
 	def.Rules = result.Rules
 	def.ParentVersionID = parent.ID
+	def.PortableRevision = portable
 	def.OntologyTOML, def.MappingsTOML = revised.OntologyTOML, revised.MappingsTOML
 	def.Draft, def.Questions = json.RawMessage(revised.DraftJSON), json.RawMessage(revised.QuestionsJSON)
 	def.Summary, def.Usage = nil, ontologyagent.Usage{}

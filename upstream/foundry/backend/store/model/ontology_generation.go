@@ -228,6 +228,9 @@ type OntologyGenerationDocument struct {
 type OntologyGenerationOutcome struct {
 	Status       OntologyGenerationStatus
 	ReviseResult json.RawMessage
+	// ScopeParentID pins a portable revision to its parent's saved document scope,
+	// including a source set removed since the draft was created.
+	ScopeParentID string
 	// Asked is set exactly with Status needs_input: what the turn asked, and
 	// the state the answers carry on from.
 	Asked   *OntologyGenerationAsked

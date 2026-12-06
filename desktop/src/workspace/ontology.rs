@@ -52,9 +52,10 @@ impl Info {
             .into());
         }
         if matches!(agent, Agent::Draft(_)) {
-            if self.build != "strandcase-draft/1" {
+            if self.build != "strandcase-draft/2" {
                 return Err(
-                    "the installed helper does not support portable document drafting".into(),
+                    "the installed helper must support portable drafts and offline revisions"
+                        .into(),
                 );
             }
         } else if self.tools_version.is_empty() || self.extraction_prompt_version.is_empty() {
@@ -250,6 +251,8 @@ mod tests {
         assert!(info.validate(full).is_err());
         assert!(info.validate(draft).is_err());
         info.build = "strandcase-draft/1".into();
+        assert!(info.validate(draft).is_err());
+        info.build = "strandcase-draft/2".into();
         info.validate(draft).unwrap();
         info.contract_version = "4.30.0".into();
         assert!(info.validate(draft).is_err());

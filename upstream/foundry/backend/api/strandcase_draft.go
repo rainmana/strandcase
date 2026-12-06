@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 
 	"github.com/helixdb/helix-foundry/backend/ontologyagent"
@@ -58,4 +59,44 @@ func (s *Service) portableDocumentIDs(ctx context.Context, workspaceID, setID st
 	}
 	slices.Sort(ids)
 	return ids, nil
+}
+
+// portableRevisionParent binds the saved evidence to the successful local job
+// that wrote this exact version. A full agent's edit of a portable version
+// has its own (untagged) job and cannot become a new portable parent.
+func portableRevisionParent(parent *model.OntologyVersion, gen *model.OntologyGeneration, def ontologyagent.Definition) bool {
+	input := gen.Input
+	sets := input.DocumentSetIDs
+	if gen.Status != model.OntologyGenerationSucceeded || gen.ResultVersionID == nil || *gen.ResultVersionID != parent.ID ||
+		gen.WorkspaceID != parent.WorkspaceID || gen.OntologyID != parent.OntologyID ||
+		input.PortableDraftModel == "" || len(input.PortableDocuments) == 0 || len(input.PortableDocuments) > ontologyagent.MaxSetDocuments ||
+		len(sets) != 1 || sets[0] == "" || parent.DocumentSetIDs == nil || !slices.Equal(*parent.DocumentSetIDs, sets) {
+		return false
+	}
+	if rev := input.Revise; rev != nil {
+		if rev.DryRun || parent.Source != model.OntologySourceManual || !def.PortableRevision ||
+			def.ParentVersionID == "" || def.ParentVersionID != rev.ParentVersionID || def.ParentVersionID == parent.ID {
+			return false
+		}
+	} else if parent.Source != model.OntologySourceGenerated || def.ParentVersionID != "" || def.PortableRevision {
+		return false
+	}
+	var view struct {
+		Marker struct {
+			Version  int    `json:"version"`
+			SetID    string `json:"set_id"`
+			Passages map[string]struct {
+				DocID string `json:"doc_id"`
+			} `json:"passages"`
+		} `json:"strandcase_document_draft"`
+	}
+	if json.Unmarshal(def.Draft, &view) != nil || view.Marker.Version != 1 || view.Marker.SetID != sets[0] || len(view.Marker.Passages) == 0 {
+		return false
+	}
+	for _, passage := range view.Marker.Passages {
+		if !slices.Contains(input.PortableDocuments, passage.DocID) {
+			return false
+		}
+	}
+	return true
 }

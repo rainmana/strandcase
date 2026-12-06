@@ -11,6 +11,7 @@ import (
 
 	"github.com/helixdb/helix-foundry/backend/ai"
 	"github.com/helixdb/helix-foundry/backend/document"
+	"github.com/helixdb/helix-foundry/backend/ontologyagent"
 	foundryv1 "github.com/helixdb/helix-foundry/backend/pb/gen/go/helix/foundry/v1"
 	"github.com/helixdb/helix-foundry/backend/ports"
 	"github.com/helixdb/helix-foundry/backend/store/model"
@@ -162,7 +163,7 @@ func TestStrandcaseGranteeVersionWithholdsPortablePassages(t *testing.T) {
 	s, db := accessService(t)
 	for _, v := range db.versions {
 		if v.ID == "ver-1" {
-			v.Definition = json.RawMessage(`{"format":"agent_bundle","draft":{
+			v.Definition = json.RawMessage(`{"format":"agent_bundle","strandcase_portable_revision":true,"parent_version_id":"original","draft":{
 				"draft":{"items":{"type.Order":{"status":"proposed","rationale":"Document pdf: private excerpt"}}},
 				"strandcase_document_draft":{"version":1,"set_id":"set-general","passages":{"type.Order":{"doc_id":"pdf","quote":"private excerpt"}}}
 			}}`)
@@ -176,6 +177,7 @@ func TestStrandcaseGranteeVersionWithholdsPortablePassages(t *testing.T) {
 	require.True(t, redacted.GetVersion().GetEvidenceWithheld())
 	view := redacted.GetVersion().GetDefinition().GetFields()["draft"].GetStructValue().GetFields()
 	require.NotContains(t, view, "strandcase_document_draft")
+	require.NotContains(t, redacted.GetVersion().GetDefinition().GetFields(), "strandcase_portable_revision")
 	require.NotContains(t, redacted.GetVersion().GetDefinition().String(), "private excerpt")
 	require.Contains(t, view, "draft")
 
@@ -183,4 +185,78 @@ func TestStrandcaseGranteeVersionWithholdsPortablePassages(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, host.GetVersion().GetEvidenceWithheld())
 	require.Contains(t, host.GetVersion().GetDefinition().String(), "private excerpt")
+	require.True(t, host.GetVersion().GetDefinition().GetFields()["strandcase_portable_revision"].GetBoolValue())
+}
+
+func TestStrandcasePortableRevisionAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		change   func(*model.OntologyVersion, *model.OntologyGeneration, *ontologyagent.Definition)
+		accepted bool
+	}{
+		{"existing generated portable draft", nil, true},
+		{"saved portable child", func(v *model.OntologyVersion, g *model.OntologyGeneration, d *ontologyagent.Definition) {
+			v.Source = model.OntologySourceManual
+			g.Input.Revise = &model.OntologyRevision{ParentVersionID: "original"}
+			d.PortableRevision, d.ParentVersionID = true, "original"
+		}, true},
+		{"full-agent generation with a copied marker", func(_ *model.OntologyVersion, g *model.OntologyGeneration, _ *ontologyagent.Definition) {
+			g.Input.PortableDraftModel = ""
+		}, false},
+		{"generation produced another version", func(_ *model.OntologyVersion, g *model.OntologyGeneration, _ *ontologyagent.Definition) {
+			id := "different"
+			g.ResultVersionID = &id
+		}, false},
+		{"scope changed", func(v *model.OntologyVersion, _ *model.OntologyGeneration, _ *ontologyagent.Definition) {
+			v.DocumentSetIDs = &[]string{"another"}
+		}, false},
+		{"unselected citation", func(_ *model.OntologyVersion, g *model.OntologyGeneration, _ *ontologyagent.Definition) {
+			g.Input.PortableDocuments = []string{"another"}
+		}, false},
+		{"manual version with no portable revision job", func(v *model.OntologyVersion, _ *model.OntologyGeneration, d *ontologyagent.Definition) {
+			v.Source = model.OntologySourceManual
+			d.PortableRevision, d.ParentVersionID = true, "original"
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db := generationService(t, 20)
+			cfg := aiConfig(modeLocal, true)
+			cfg.Foundry.AI.PortableDraftModel = "different:tag"
+			s.deps.AI = deployment(t, cfg)
+			sets := []string{"set"}
+			g := &model.OntologyGeneration{ID: "gen", WorkspaceID: "ws-1", OntologyID: "ont-1",
+				Status: model.OntologyGenerationSucceeded, Input: model.OntologyGenerationInput{
+					DocumentSetIDs: sets, PortableDraftModel: "original:tag", PortableDocuments: []string{"pdf"},
+				}}
+			v := &model.OntologyVersion{ID: "saved", WorkspaceID: g.WorkspaceID, OntologyID: g.OntologyID,
+				Format: model.OntologyFormatAgentBundle, Source: model.OntologySourceGenerated, GenerationID: &g.ID, DocumentSetIDs: &sets}
+			g.ResultVersionID = &v.ID
+			def := ontologyagent.Definition{Format: "agent_bundle", Status: ontologyagent.StatusDone, Draft: json.RawMessage(
+				`{"strandcase_document_draft":{"version":1,"set_id":"set","passages":{"type.Order":{"doc_id":"pdf"}}}}`)}
+			if tc.change != nil {
+				tc.change(v, g, &def)
+			}
+			var err error
+			v.Definition, err = json.Marshal(def)
+			require.NoError(t, err)
+			db.generations = append(db.generations, g)
+			db.versions = append(db.versions, v)
+			req := &foundryv1.ReviseOntologyVersionRequest{WorkspaceId: "ws-1", OntologyId: "ont-1", VersionId: v.ID,
+				Edits: []*foundryv1.OntologyEdit{put("extraction.documents", "[extractions.documents]")}, DryRun: true}
+			_, err = s.ReviseOntologyVersion(context.Background(), req)
+			if !tc.accepted {
+				require.Equal(t, codes.FailedPrecondition, status.Code(err))
+				require.Len(t, db.generations, 1)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, db.generations, 2)
+			queued := db.generations[1].Input
+			require.Equal(t, "different:tag", queued.PortableDraftModel)
+			require.Equal(t, g.Input.PortableDocuments, queued.PortableDocuments)
+			require.Equal(t, sets, queued.DocumentSetIDs)
+			require.True(t, queued.Revise.DryRun)
+			require.Equal(t, v.ID, queued.Revise.ParentVersionID)
+		})
+	}
 }

@@ -42,6 +42,7 @@ import {
   documentSetQueries,
 } from "../documents/documents-api";
 import { documentViewer, fileRead } from "../documents/model";
+import { portableDraftMarker } from "./portable-revision";
 import { enrichmentQuery } from "../workspace/enrichment-api";
 import {
   cluesText,
@@ -565,21 +566,8 @@ function documentDraftPassages(
   version: OntologyVersion,
   bundle: AgentBundle,
 ): DraftPassage[] {
-  const view = version.definition?.draft;
-  const marker = isRecord(view) && view.strandcase_document_draft;
-  if (
-    version.source !== "ONTOLOGY_SOURCE_GENERATED" ||
-    !version.generationId ||
-    version.evidenceWithheld ||
-    !isRecord(marker) ||
-    marker.version !== 1 ||
-    typeof marker.set_id !== "string" ||
-    version.documentSetIds?.length !== 1 ||
-    marker.set_id !== version.documentSetIds[0] ||
-    !isRecord(marker.passages) ||
-    !bundle.ontology.ok
-  )
-    return [];
+  const marker = portableDraftMarker(version);
+  if (!marker || !bundle.ontology.ok) return [];
 
   const items = [
     ...bundle.ontology.value.types.map((t) => "type." + t.name),

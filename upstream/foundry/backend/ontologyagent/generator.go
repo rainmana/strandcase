@@ -140,12 +140,23 @@ type Generator struct {
 	Now        func() time.Time
 }
 
+// MatchesGenerationBuild keeps leased portable jobs on the bundled helper that
+// implements both Turn and offline Revise. The full worker can only use a full agent.
+func MatchesGenerationBuild(gen *model.OntologyGeneration, build string) bool {
+	if gen.Input.PortableDraftModel != "" {
+		return build == "strandcase-draft/2"
+	}
+	return !strings.HasPrefix(build, "strandcase-draft/")
+}
+
 // Definition is what an agent generation stores as its version, in format
 // agent_bundle: the draft its last turn built, as the agent rendered it.
 type Definition struct {
 	// Format is always "agent_bundle", so a reader of the JSON alone knows it.
 	Format          string `json:"format"`
 	ParentVersionID string `json:"parent_version_id,omitempty"`
+	// PortableRevision is recorded by the worker for an offline edit of a portable draft.
+	PortableRevision bool `json:"strandcase_portable_revision,omitempty"`
 	// Status is how the turn ended: done or budget_exhausted. A turn that
 	// needs input stores no version: its generation waits for answers.
 	// Versions stored before that may say needs_input.
@@ -244,7 +255,7 @@ func (g *Generator) Run(ctx context.Context, gen *model.OntologyGeneration) (ont
 		return result, &ontologygen.Failure{Permanent: true,
 			Message: fmt.Sprintf("the ontology agent speaks contract %s, not %s", info.GetContractVersion(), ContractVersion)}
 	}
-	if (gen.Input.PortableDraftModel != "") != (info.GetBuild() == "strandcase-draft/1") {
+	if !MatchesGenerationBuild(gen, info.GetBuild()) {
 		return result, &ontologygen.Failure{Message: "this generation requires the ontology agent selected when it was queued; check the workspace launch options", Permanent: true}
 	}
 	deleting, err := g.DB.WorkspaceDeleting(ctx, gen.WorkspaceID)

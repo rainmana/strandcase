@@ -224,7 +224,7 @@ jobs:
         run: |
           go test -mod=readonly ./local/strandcasejev
           go test -mod=readonly ./ontologyagent -run 'PortableDraft'
-          go test -mod=readonly ./api ./local -run 'Strandcase|ReviewEvidence'
+          go test -mod=readonly ./api ./local ./workers/foundry-ontology-worker -run 'Strandcase|ReviewEvidence'
 
       - name: Test the guest bridge and build its Linux ARM64 init
         if: runner.os == 'Linux'
@@ -249,6 +249,17 @@ jobs:
         run: |
           sudo apt-get install --no-install-recommends -y ./desktop/target/release/bundle/deb/*.deb
           dpkg-query -W strandcase mysql-server-core-8.0 mysql-client-core-8.0
+
+      - name: Verify the child version retains its parent's document scope
+        if: runner.os == 'Linux'
+        working-directory: upstream/foundry/backend
+        run: |
+          db=$(mktemp -d)
+          mysqld --no-defaults --datadir="$db" --secure-file-priv=NULL --initialize-insecure
+          mysqld --no-defaults --datadir="$db" --socket="$db/mysql.sock" --pid-file="$db/server.pid" --secure-file-priv=NULL --skip-networking --mysqlx=off &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf -- "$db"' EXIT
+          HELIX_TEST_ROOT_DSN="root@unix($db/mysql.sock)/" go test -mod=readonly ./store -run '^TestStrandcasePortableRevisionSourceScope$'
 
       - name: Build the Apple Silicon workspace app and disk image
         if: runner.os == 'macOS'
@@ -328,7 +339,7 @@ jobs:
           WEBKIT_DISABLE_DMABUF_RENDERER: '1'
         run: dbus-run-session -- xvfb-run -a /usr/bin/python3 scripts/ci/smoke_linux_window.py "$STRANDCASE_BINARY"
 
-      - name: Draft from a text file and a PDF and reopen their citations
+      - name: Revise a portable draft offline and reopen its PDF citations
         timeout-minutes: 10
         run: python -u scripts/ci/smoke_document_draft.py "$STRANDCASE_BINARY"
 

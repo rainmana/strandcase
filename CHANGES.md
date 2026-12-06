@@ -9,7 +9,7 @@ Strandcase contributors modified Helix Foundry and HelixDB for local installatio
 
 Foundry changes remove application analytics, session replay, signup attribution, usage-triggered GitHub checks and the forwarding endpoint. A patch to the MIT-licensed Next.js framework removes its event sender and identifier storage. The managed macOS site also skips the framework’s process-title change to keep the Node helper from registering with Launch Services. HelixDB also merged the dependency-only Next.js and Vite security update. [Upstream contribution](https://github.com/HelixDB/helix-foundry/pull/441) The reference Compose configuration disables upstream image reporting and SeaweedFS master usage reporting. The local onboarding prompt describes Strandcase workspace startup and private owner authentication. The local Foundry review page can evaluate one held relationship and its verified source quotation through a user-selected System One model. The owner service checks the current load and exact quotation before sending them. Foundry’s existing settlement path records the analyst’s decision. The local file upload path can store verified plain text before a model is configured when no live or current ontology load reads the target set. The read service supports an explicitly selected local title model when a workspace has no general AI setting. Foundry Assistant negotiates an output-limit parameter with compatible providers while preserving its per-turn budget. The fork adds an optional native Ollama title server, a title-role capability check and tests against the public gRPC contract. Strandcase regenerated the embedded MCP Apps view and adjusted the associated tests.
 
-The portable agent drafts reviewable ontology versions from local text documents and text-based PDFs using Foundry’s standard PDF reader. Owners can follow a verified quotation to its physical page in the original PDF. The version API withholds the portable agent’s source passages from ontology grantees. The desktop and owner API support draft review and read-only workflow history in the local workspace. The PDF viewer incorporates Helix Foundry’s fixes for reopening a document while the previous one closes and for restarting a failed worker. [Upstream worker lifetime fix](https://github.com/HelixDB/helix-foundry/commit/f985771d429d) · [Upstream worker recovery fix](https://github.com/HelixDB/helix-foundry/commit/8baca92da341)
+The portable agent drafts reviewable ontology versions from local text documents and text-based PDFs using Foundry’s standard PDF reader. Owners can follow a verified quotation to its physical page in the original PDF. The portable agent previews and saves offline changes to whether an extraction rule can create entities. Its child versions retain the parent’s cited passages and document set. The version API withholds the portable agent’s source passages from ontology grantees. The desktop and owner API support draft review and read-only workflow history in the local workspace. The PDF viewer incorporates Helix Foundry’s fixes for reopening a document while the previous one closes and for restarting a failed worker. [Upstream worker lifetime fix](https://github.com/HelixDB/helix-foundry/commit/f985771d429d) · [Upstream worker recovery fix](https://github.com/HelixDB/helix-foundry/commit/8baca92da341)
 
 In the Apple guest configuration, Foundry routes per-operation graph callbacks and four local Ollama API operations through private workspace sockets. The standard native workspace keeps its original callback transport.
 
@@ -35,7 +35,7 @@ The paths below are relative to each imported tree. They describe the changes si
 ### Helix Foundry
 
 <details>
-<summary>Modified · 180 files</summary>
+<summary>Modified · 185 files</summary>
 
 ```text
 AGENTS.md
@@ -78,12 +78,16 @@ backend/services/foundry-read/read_test.go
 backend/services/foundry-read/service.go
 backend/services/foundry-read/title.go
 backend/store/foundry_documents.go
+backend/store/foundry_revise_test.go
 backend/store/model/foundry.go
 backend/store/model/ontology_generation.go
 backend/store/ontology_generations.go
 backend/store/ontology_generations_test.go
+backend/store/ontology_versions.go
 backend/store/store.go
 backend/store/unimplemented.go
+backend/workers/foundry-ontology-worker/revise.go
+backend/workers/foundry-ontology-worker/revise_test.go
 backend/workers/foundry-ontology-worker/task.go
 local/.env.example
 local/README.md
@@ -158,6 +162,7 @@ src/web/areas/ontology/sample-tour.tsx
 src/web/areas/ontology/sample.ts
 src/web/areas/ontology/setup.tsx
 src/web/areas/ontology/version-agent.tsx
+src/web/areas/ontology/version-edit.tsx
 src/web/areas/ontology/version.tsx
 src/web/areas/ontology/versions.tsx
 src/web/areas/reviews/api.ts
@@ -223,7 +228,7 @@ tests/unit/workspaces.test.ts
 </details>
 
 <details>
-<summary>Added · 38 files</summary>
+<summary>Added · 41 files</summary>
 
 ```text
 backend/agent/llm/output_limit.go
@@ -242,6 +247,8 @@ backend/cmd/strandcase-agent/titleagent/draft_render_test.go
 backend/cmd/strandcase-agent/titleagent/draft_test.go
 backend/cmd/strandcase-agent/titleagent/probe.go
 backend/cmd/strandcase-agent/titleagent/probe_test.go
+backend/cmd/strandcase-agent/titleagent/revise.go
+backend/cmd/strandcase-agent/titleagent/revise_test.go
 backend/graphproxy/strandcase_ollama.go
 backend/graphproxy/strandcase_socket_other.go
 backend/graphproxy/strandcase_socket_unix.go
@@ -256,6 +263,7 @@ backend/pkg/id/id_test.go
 backend/services/foundry-read/strandcase_title_test.go
 backend/store/strandcase_document_upload_test.go
 patches/next@16.4.6.patch
+src/web/areas/ontology/portable-revision.ts
 src/web/areas/reviews/evidence-check.tsx
 src/web/mcp-url.ts
 src/web/portable-draft.ts

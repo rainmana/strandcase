@@ -1,3 +1,4 @@
+// Modified by Strandcase contributors for offline document-route revisions.
 import {
   useEffect,
   useMemo,
@@ -21,7 +22,15 @@ import {
   WORK_HISTORY_DEFAULT,
   type ProfileField,
 } from "./enrichment-fields";
-import { cluesText, isProbeRoute, type AgentBundle } from "./model";
+import {
+  cluesText,
+  isProbeRoute,
+  parseAgentRoutes,
+  type AgentBundle,
+  type AgentRoute,
+} from "./model";
+import { togglePortableCreation } from "./portable-revision";
+import { usePortableDraftModel } from "../../portable-draft";
 import {
   CardFields,
   EnrichmentNotes,
@@ -91,6 +100,7 @@ export function RevisionEvidence({
 }: {
   generation: wfe.OntologyGeneration;
 }) {
+  const portable = !!usePortableDraftModel();
   const result = readRevisionResult(g.revision?.resultJson),
     withheld = !!g.revision?.resultWithheld;
   // Revise fails a refusal, so a withheld result that succeeded revised.
@@ -109,7 +119,9 @@ export function RevisionEvidence({
               : revised
                 ? g.revision?.dryRun
                   ? "Preview ready. No version created."
-                  : "Version created. Load it to apply these changes."
+                  : portable
+                    ? "Child version saved."
+                    : "Version created. Load it to apply these changes."
                 : "Revision result unavailable."}
       </p>
       {withheld && <EvidenceWithheld />}
@@ -166,8 +178,10 @@ export function AgentEdit({
   setRun,
   tryBase,
   setTryBase,
+  portableRoute,
 }: {
   bundle: AgentBundle;
+  portableRoute?: AgentRoute;
   version: wfe.OntologyVersion;
   edits: wfe.OntologyEdit[];
   setEdits: Dispatch<SetStateAction<wfe.OntologyEdit[]>>;
@@ -201,9 +215,18 @@ export function AgentEdit({
     ...ontologyQueries.generation(ws, o, run?.id || ""),
     enabled: !!run,
   });
-  const sets = useQuery(documentSetQueries.list(ws));
-  const versions = useQuery(ontologyQueries.versions(ws, o));
-  const settings = useQuery(enrichmentQuery(ws));
+  const sets = useQuery({
+    ...documentSetQueries.list(ws),
+    enabled: !portableRoute,
+  });
+  const versions = useQuery({
+    ...ontologyQueries.versions(ws, o),
+    enabled: !portableRoute,
+  });
+  const settings = useQuery({
+    ...enrichmentQuery(ws),
+    enabled: !portableRoute,
+  });
   const nextVersion =
     Math.max(0, ...(versions.data?.versions || []).map((v) => v.version || 0)) +
     1;
@@ -316,6 +339,84 @@ export function AgentEdit({
   // from the other editor, an undo) starts it afresh.
   const startsFrom = (ids: (id: string) => boolean) =>
     JSON.stringify(edits.filter((e) => ids(editItem(e))));
+  const actions = (
+    <>
+      {(error || query.error) && (
+        <p role="alert" className="hf-form-error">
+          {error || query.error?.message}
+        </p>
+      )}
+      <div className="hf-form-actions">
+        <Button
+          disabled={!edits.length || busy || dirty}
+          pending={pending}
+          onClick={() => void start(true)}
+        >
+          Preview edits
+        </Button>
+        <Button disabled={!ready} onClick={() => void start(false)}>
+          Create version
+        </Button>
+      </div>
+      {run?.save && g ? (
+        <SaveStatus generation={g} pending={pending} fill={ask?.fingerprint} />
+      ) : (
+        run &&
+        g && (
+          <>
+            <RevisionEvidence generation={g} />
+            <ButtonLink to={paths.generation(o, g.id)} size="sm">
+              View revision
+            </ButtonLink>
+            {g.resultVersionId && (
+              <ButtonLink to={paths.version(o, g.resultVersionId)}>
+                View new version
+              </ButtonLink>
+            )}
+          </>
+        )
+      )}
+    </>
+  );
+  if (portableRoute) {
+    const staged = edits[0]?.put;
+    const parsed = staged && parseAgentRoutes(staged.toml);
+    const route = parsed?.ok ? parsed.value[0] : portableRoute;
+    return (
+      <div className="on-stack">
+        <fieldset disabled={busy} className="on-stack">
+          <legend>Entity creation</legend>
+          <p>
+            Choose which entity types this document extraction rule can create.
+            Unchecked types can only match existing entities.
+          </p>
+          {route.types.map((type) => (
+            <label className="checkbox" key={type.name}>
+              <input
+                type="checkbox"
+                checked={type.create}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  setEdits((previous) =>
+                    togglePortableCreation(
+                      bundle,
+                      previous,
+                      type.name,
+                      checked,
+                    ),
+                  );
+                  setRun(null);
+                  setError("");
+                }}
+              />
+              Create new {type.name} entities
+            </label>
+          ))}
+        </fieldset>
+        {actions}
+      </div>
+    );
+  }
   return (
     <div className="on-stack">
       <h2>Edit version</h2>
@@ -487,41 +588,7 @@ export function AgentEdit({
         )}
       </fieldset>
       {dirty && <p>Stage this item before previewing.</p>}
-      {(error || query.error) && (
-        <p role="alert" className="hf-form-error">
-          {error || query.error?.message}
-        </p>
-      )}
-      <div className="hf-form-actions">
-        <Button
-          disabled={!edits.length || busy || dirty}
-          pending={pending}
-          onClick={() => void start(true)}
-        >
-          Preview edits
-        </Button>
-        <Button disabled={!ready} onClick={() => void start(false)}>
-          Create version
-        </Button>
-      </div>
-      {run?.save && g ? (
-        <SaveStatus generation={g} pending={pending} fill={ask?.fingerprint} />
-      ) : (
-        run &&
-        g && (
-          <>
-            <RevisionEvidence generation={g} />
-            <ButtonLink to={paths.generation(o, g.id)} size="sm">
-              View revision
-            </ButtonLink>
-            {g.resultVersionId && (
-              <ButtonLink to={paths.version(o, g.resultVersionId)}>
-                View new version
-              </ButtonLink>
-            )}
-          </>
-        )
-      )}
+      {actions}
     </div>
   );
 }

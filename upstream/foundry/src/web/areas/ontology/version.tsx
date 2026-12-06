@@ -21,7 +21,7 @@ import {
 } from "../../kit";
 import { paths } from "../../paths";
 import { usePortableDraftModel } from "../../portable-draft";
-import { useWorkspace } from "../../ui";
+import { canManage, useWorkspace } from "../../ui";
 import { documentSetQueries } from "../documents/documents-api";
 import { andList } from "../documents/model";
 import { formatLabel, versionFormat } from "./format";
@@ -38,12 +38,14 @@ import {
   scopeReadsText,
   sourceMatrix,
   type AgentBundle,
+  type AgentRoute,
   type FoundryView,
   type Graph,
 } from "./model";
 import { LoadButton } from "./loads";
 import { MakeCurrent, sourceLabel } from "./parts";
 import { ontologyQueries } from "./queries";
+import { portableCreationRoute } from "./portable-revision";
 import { ontologyName, useOntology } from "./scope";
 import { useSources, type Sources } from "./sources";
 import {
@@ -126,7 +128,7 @@ function tabsOf(r: Read, canEdit: boolean): TabItem[] {
 }
 
 export function VersionPage({ versionId }: { versionId: string }) {
-  const { id } = useWorkspace(),
+  const { id, role, grantee } = useWorkspace(),
     { id: o, ontology } = useOntology();
   const portable = !!usePortableDraftModel();
   const version = useQuery(ontologyQueries.version(id, o, versionId));
@@ -191,7 +193,11 @@ export function VersionPage({ versionId }: { versionId: string }) {
   // The WFE's current pointer, as loaded: set-current compares against it.
   const currentId = ontology.currentVersionId || "";
   const isCurrent = currentId === v.id;
-  const tabs = tabsOf(r, !portable);
+  const portableRoute =
+    portable && !grantee && canManage(role) && r.format === "agent_bundle"
+      ? portableCreationRoute(v, r.bundle)
+      : undefined;
+  const tabs = tabsOf(r, !portable || !!portableRoute);
   const title = `Version ${v.version ?? "?"}`;
   // Which sets of its scope an agent draft's routes read.
   const reads = scopeReads(
@@ -277,7 +283,14 @@ export function VersionPage({ versionId }: { versionId: string }) {
         }
         tabs={<Tabs label="Version" items={tabs} />}
       />
-      <VersionTabs key={v.id} r={r} v={v} sources={sources} tabs={tabs} />
+      <VersionTabs
+        key={v.id}
+        r={r}
+        v={v}
+        sources={sources}
+        tabs={tabs}
+        portableRoute={portableRoute}
+      />
     </Page>
   );
 }
@@ -287,8 +300,10 @@ function VersionTabs({
   v,
   sources,
   tabs,
+  portableRoute,
 }: {
   r: Read;
+  portableRoute?: AgentRoute;
   tabs: TabItem[];
   v: OntologyVersion;
   sources: Sources;
@@ -379,6 +394,7 @@ function VersionTabs({
           setRun={setRun}
           tryBase={tryBase}
           setTryBase={setTryBase}
+          portableRoute={portableRoute}
         />
       </TabPanel>
       <TabPanel id="toml" value={tab}>

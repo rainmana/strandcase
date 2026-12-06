@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to test offline portable revisions.
+
 package foundryontologyworker
 
 import (
@@ -11,6 +13,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -41,6 +45,7 @@ type revisionFixture struct {
 	err              error
 	infoErr          error
 	version          string
+	build            string
 	// evalErr is openEvaluation's error; evals counts evaluations opened.
 	evalErr  error
 	evals    int
@@ -197,7 +202,7 @@ func (f *revisionFixture) GetFoundryLoad(context.Context, string, string) (*mode
 	return f.load, nil
 }
 func (f *revisionFixture) Info(context.Context) (*agentv1.GetInfoResponse, error) {
-	return &agentv1.GetInfoResponse{ContractVersion: f.version}, f.infoErr
+	return &agentv1.GetInfoResponse{ContractVersion: f.version, Build: f.build}, f.infoErr
 }
 func (f *revisionFixture) Revise(ctx context.Context, raw []byte) (json.RawMessage, error) {
 	if f.request != nil {
@@ -457,6 +462,52 @@ func TestRevisionRefusesUnevaluatedRules(t *testing.T) {
 			got := q.outcomes["revise"]
 			if got.Result != nil || got.Status != model.OntologyGenerationFailed {
 				t.Fatalf("accepted incomplete evaluation: %+v", got)
+			}
+		})
+	}
+}
+
+func TestStrandcasePortableWorkerRevision(t *testing.T) {
+	for _, tc := range []struct {
+		name, jobModel, helperBuild string
+		wantSuccess                 bool
+	}{
+		{"portable edit", "local:tag", "strandcase-draft/2", true},
+		{"portable job on old helper", "local:tag", "strandcase-draft/1", false},
+		{"portable job on full agent", "local:tag", "upstream", false},
+		{"full job on current portable helper", "", "strandcase-draft/2", false},
+		{"full job on old portable helper", "", "strandcase-draft/1", false},
+		{"full agent edits portable version", "", "upstream", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, task, q := newRevisionFixture(t)
+			f.build = tc.helperBuild
+			gen := q.pending[0]
+			gen.Input.PortableDraftModel = tc.jobModel
+			var parent ontologyagent.Definition
+			require.NoError(t, json.Unmarshal(f.parent.Definition, &parent))
+			parent.PortableRevision = true
+			f.parent.Definition, _ = json.Marshal(parent)
+			task.process(context.Background(), gen)
+			outcome := q.outcomes[gen.ID]
+			if !tc.wantSuccess {
+				require.Equal(t, model.OntologyGenerationFailed, outcome.Status)
+				require.Nil(t, f.request)
+				require.Nil(t, outcome.RetryAt)
+				return
+			}
+			require.Equal(t, model.OntologyGenerationSucceeded, outcome.Status)
+			var child ontologyagent.Definition
+			require.NoError(t, json.Unmarshal(outcome.Result.Definition, &child))
+			require.Equal(t, f.parent.ID, child.ParentVersionID)
+			require.Equal(t, tc.jobModel != "", child.PortableRevision)
+			if tc.jobModel != "" {
+				require.Zero(t, f.evals)
+				require.Nil(t, f.request.Eval)
+				require.Equal(t, f.parent.ID, outcome.ScopeParentID)
+			} else {
+				require.NotNil(t, f.request.Eval)
+				require.Empty(t, outcome.ScopeParentID)
 			}
 		})
 	}
