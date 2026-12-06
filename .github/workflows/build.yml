@@ -157,7 +157,7 @@ jobs:
 
       - name: Test the local review proxy and evidence card
         if: runner.os == 'Linux'
-        run: pnpm --dir upstream/foundry exec vitest run tests/unit/local.test.ts tests/unit/papi-handler.test.ts tests/unit/papi-allowlist.test.ts tests/unit/review-evidence.test.ts tests/unit/portable-draft-ui.test.ts tests/unit/portable-version-render.test.ts tests/unit/document-viewers.test.ts tests/unit/ontology-wizard.test.ts tests/unit/mcp-apps.test.ts
+        run: pnpm --dir upstream/foundry exec vitest run tests/unit/local.test.ts tests/unit/papi-handler.test.ts tests/unit/papi-allowlist.test.ts tests/unit/review-evidence.test.ts tests/unit/portable-draft-ui.test.ts tests/unit/portable-version-render.test.ts tests/unit/portable-revision-changes.test.ts tests/unit/document-viewers.test.ts tests/unit/ontology-wizard.test.ts tests/unit/mcp-apps.test.ts
 
       - name: Test model adapters, workspace state and process supervision
         run: |
