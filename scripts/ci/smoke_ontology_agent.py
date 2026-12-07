@@ -19,6 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.ci import ontology_ingestion
 from scripts.ci.ontology_ingestion import NOTES
 from scripts.ci.ontology_model_fixture import OntologyModelFixture
+from scripts.ci.mysql_registry import registry_server
+from scripts.ci.registry_connector import verify_registry
 from scripts.ci.smoke_foundry_workspace import action, require, require_ports_free, running, tool
 
 
@@ -128,6 +130,21 @@ def verify_graph(client, case, sources):
         quotes = [item for item in result["items"] if item.get("kind") == "quote"]
         require(len(quotes) == 1, "Graph fact does not have its single document citation")
         verify_quote(quotes[0], note, case, sources)
+    if case.registry:
+        version = tool(client, "helix_foundry_get_version", {**scope(case), "version_id": case.version_id})["version"]
+        registry = case.registry
+        expected_table = {"source_id": registry.source_id, "connector_id": registry.connector_id, "table": registry.table}
+        require(version.get("tables") == [expected_table], "The saved version lost its selected connector table")
+        city, = read(client, case, [{"evidence": {"entity": SUBJECT, "prop": "city"}}])
+        require(city.get("ok", {}).get("kind") == "evidence", "Could not read evidence for Alder Lab's city")
+        items = city["ok"]["items"]
+        require(len(items) == 1 and items[0]["kind"] == "row", "The city must be backed by one registry row")
+        verify_registry_row(items[0], registry)
+
+
+def verify_registry_row(row, registry):
+    require((row["source"], row["mapping"], row["row_key"]) == (registry.source_id, "labs", "LAB-001"),
+            "The cited row does not identify Alder Lab in the synced registry table")
 
 
 def saved_version(api, case, version_id):
@@ -214,9 +231,11 @@ def get_question(client, case, question_id):
 
 
 def ask_arguments(case, client_token):
+    question = ("Which observatories does Alder Lab sponsor, and which city does its registry list?"
+                if case.registry else "Which observatories does Alder Lab sponsor?")
     return {
         **scope(case), "load_id": case.load_id, "client_token": client_token,
-        "question": "Which observatories does Alder Lab sponsor?",
+        "question": question,
     }
 
 
@@ -258,18 +277,26 @@ def wait_for_question(client, task_id):
 def verify_cited_answer(result, case, sources):
     citations = result["citations"]
     blocks = result["answer"]["blocks"]
-    require(len(citations) == len(blocks) == len(NOTES)
-            and len({c["marker"] for c in citations}) == len(NOTES)
-            and len({c["evidence_id"] for c in citations if c["evidence_id"]}) == len(NOTES),
-            "Expected separate citations for both sponsorships")
+    count = len(NOTES) + (1 if case.registry else 0)
+    require(len(citations) == len(blocks) == count
+            and len({c["marker"] for c in citations}) == count
+            and len({c["evidence_id"] for c in citations if c["evidence_id"]}) == count,
+            "Expected a separate citation for every source")
     for note in NOTES:
         doc_id = case.document_ids[note.filename]
-        matches = [c for c in citations if c["target"]["quote"]["doc_id"] == doc_id]
+        matches = [c for c in citations if c["target"].get("quote", {}).get("doc_id") == doc_id]
         require(len(matches) == 1, f"Answer must cite {note.filename} once")
         citation, = matches
         require({"para": f"Alder Lab sponsors {note.observatory} [{citation['marker']}]."} in blocks,
                 f"The answer attributed {note.observatory} to the wrong document")
         verify_quote_target(citation["target"]["quote"], note, case, sources)
+    if case.registry:
+        row_citations = [c for c in citations if "row" in c["target"]]
+        require(len(row_citations) == 1, "The city statement must cite one registry row")
+        citation, = row_citations
+        verify_registry_row(citation["target"]["row"], case.registry)
+        require({"para": f"The registry lists Alder Lab in Northport [{citation['marker']}]."} in blocks,
+                "The city statement lost its registry row citation")
 
 
 def check_ask_tasks(client, case, sources, model):
@@ -326,7 +353,7 @@ def check_vm_agent():
             "The workspace did not reach the pinned full Linux ontology agent through the VM")
 
 
-def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, macos_vm=None):
+def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, macos_vm=None, registry_source=None):
     use_vm = macos_vm is not None
     if use_vm:
         macos_vm_preflight(binary)
@@ -352,7 +379,7 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
                 check_vm_agent()
             else:
                 check_supervised_agent(tracked, expected_agent or agent)
-            case = ontology_ingestion.prepare(client, port, token, model.origin, model.model)
+            case = ontology_ingestion.prepare(client, port, token, model.origin, model.model, registry_source)
             api = ontology_ingestion.OwnerAPI(port, token)
             sources = original_sources(api, case)
             receipts = approve(client, case, sources)
@@ -369,6 +396,8 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
                 check_supervised_agent(tracked, expected_agent or agent)
             wait_written(client, case, receipts)
             api = ontology_ingestion.OwnerAPI(port, token)
+            if case.registry:
+                verify_registry(client, api, case.workspace_id, case.registry)
             verify_history(client, case, case.version_id, child["id"])
             require(saved_version(api, case, case.version_id) == parent and saved_version(api, case, child["id"]) == child,
                     "Saved parent or child version changed after the workspace restarted")
@@ -392,6 +421,8 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
               "original UTF-8 citations after a full workspace restart.")
         print("Verified revision refusal, preview and saved edit. The original schema and graph remain current.")
         print("Verified MCP Ask task polling, cancellation and recovery of both source passages in the same answer after restart.")
+        if case.registry:
+            print("Verified the same answer also cites the synced lab registry row after its source database stopped.")
 
 
 if __name__ == "__main__":
@@ -402,5 +433,7 @@ if __name__ == "__main__":
     mode.add_argument("--expect-installed", type=Path, help="Check automatic discovery of this installed executable")
     mode.add_argument("--macos-vm", nargs="?", const="", metavar="DIR",
                       help="Qualify a Mac's installed VM assets, or pass the explicit guest directory")
+    parser.add_argument("--with-registry", action="store_true", help="Sync a disposable local MySQL table alongside the two notes")
     args = parser.parse_args()
-    smoke(args.strandcase.resolve(strict=True), args.agent, expected_agent=args.expect_installed, macos_vm=args.macos_vm)
+    smoke(args.strandcase.resolve(strict=True), args.agent, expected_agent=args.expect_installed, macos_vm=args.macos_vm,
+          registry_source=registry_server() if args.with_registry else None)

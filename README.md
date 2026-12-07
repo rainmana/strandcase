@@ -238,14 +238,14 @@ Original license and attribution files remain alongside their sources. Strandcas
 - [x] Draft an ontology from notes and text-based PDFs with local Ollama. With the model offline, toggle whether a rule can create entities, save a child version, compare it with its parent and reopen the original PDF citations. [Portable drafts and revisions](docs/AGENT.md#revise-a-saved-extraction-rule-offline)
 - [x] Use Jev-compatible endpoints for evidence decisions and OpenAI-compatible endpoints for text generation. [Model support](docs/MODELS.md)
 - [x] Install the optional full Helix agent on Ubuntu 24.04 amd64 for extraction and cited Ask. [Ubuntu agent](docs/AGENT.md#use-the-full-ontology-agent-on-ubuntu)
-- [x] Ask one graph question across two notes in the same document set on Ubuntu. Each statement cites its own note before and after restart. MCP clients can also poll or cancel pending questions. [Ask tasks](docs/MCP.md#follow-an-ask-question-as-an-mcp-task)
+- [x] Ask which observatories a lab sponsors and where it is based. On Linux, one saved answer cites the two original notes and the matching MySQL registry row, even after the source goes offline and Strandcase restarts. MCP clients can poll or cancel pending questions. [Ask tasks](docs/MCP.md#follow-an-ask-question-as-an-mcp-task)
 - [x] Remove Foundry’s Databuddy tracker and HelixDB’s product-metrics dependency. [Removal and network checks](docs/PARITY.md)
 - [x] Build and test native installers in GitHub Actions for Ubuntu amd64, Apple Silicon and Windows x64. An approved manual run can retain just the Mac installer and report its SHA-256 checksum. [Personal Mac build](#build-the-apple-silicon-disk-image) · [Installer downloads](#download-a-tested-installer)
 
 ### Work still open
 
 - [ ] Verify full-agent extraction, approval and cited Ask on a physical Apple Silicon Mac. [Hardware acceptance test](docs/AGENT.md#qualify-the-full-agent-on-apple-silicon)
-- [ ] Verify graph queries, extraction across multiple document sets and connectors, and the remaining MCP contracts against the pinned upstreams. [Parity criteria](docs/PARITY.md) · [MCP inventory](docs/MCP.md)
+- [ ] Verify other connectors, resync after source data changes, extraction across multiple document sets, and the remaining graph and MCP contracts. [Parity criteria](docs/PARITY.md) · [MCP inventory](docs/MCP.md)
 - [ ] Remove the separate MySQL setup while preserving existing workspaces and their data. [Native workspace plan](docs/PARITY.md#implementation-order)
 - [ ] Complete network checks across the final packages, including startup, import, queries and shutdown. [Telemetry and egress coverage](docs/PARITY.md)
 - [ ] Resolve third-party redistribution obligations, sign release installers and notarize the Mac app for public download. [Redistribution review](docs/LICENSING.md#external-redistribution-review)

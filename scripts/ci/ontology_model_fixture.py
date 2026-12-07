@@ -16,7 +16,7 @@ from scripts.ci.ontology_ingestion import NOTES
 QUOTE = NOTES[0].quote
 
 
-def draft_items(set_id, evidence_ids):
+def draft_items(set_id, evidence_ids, registry=None):
     route = (
         f'[extractions.sponsorships]\ndocuments = [{json.dumps(set_id)}]\nlinks = ["sponsors"]\n'
         "[extractions.sponsorships.types.Lab]\ncreate = true\n"
@@ -29,7 +29,7 @@ def draft_items(set_id, evidence_ids):
         ("link.sponsors", '[links.sponsors]\nfrom = "Lab"\nto = "Observatory"\ndescription = "A lab sponsors an observatory."'),
         ("extraction.sponsorships", route),
     ]
-    return [
+    proposed = [
         {
             "id": name, "toml": toml, "serves": [] if name == "cq.CQ1" else ["cq.CQ1"],
             "rationale": "Each note states a sponsorship. The preview holds both for an analyst to review.",
@@ -37,6 +37,21 @@ def draft_items(set_id, evidence_ids):
         }
         for name, toml in items
     ]
+    if registry:
+        source_id, row_evidence = registry
+        lab = next(item for item in proposed if item["id"] == "type.Lab")
+        lab["toml"] += '\nprops = { registry_id = "string", city = "string" }'
+        lab["rationale"] = "Both documents name the lab. Its registry row gives its identifier and city."
+        lab["evidence_ids"] = [*evidence_ids, row_evidence]
+        proposed.append({
+            "id": "mapping.labs",
+            "toml": (f'[mappings.labs]\nsource = {json.dumps(source_id)}\nrow_key = ["lab_id"]\n'
+                     '[mappings.labs.bind.lab]\ntype = "Lab"\nname = "name"\n'
+                     'props = { registry_id = "lab_id", city = "city" }\nmissing = "create"'),
+            "serves": ["cq.CQ1"], "evidence_ids": [row_evidence],
+            "rationale": "The registry identifies a lab by its row key and records its city.",
+        })
+    return proposed
 
 
 def tool_data(content):
@@ -56,6 +71,26 @@ def draft_reply(messages):
     if "list_sources" not in replies:
         return "list_sources", {}
     sources = tool_data(replies["list_sources"])["sources"]
+    tables = [s for s in sources if isinstance(s["route"], dict) and s["source"] != "foundry_enrichment"]
+    registry = None
+    if tables:
+        table, = tables
+        obj, = table["objects"]
+        if obj["object"] != "file" or not {"lab_id", "name", "city"} <= {f["field"] for f in obj["fields"]}:
+            raise ValueError("expected the staged lab registry table")
+        if "sample_rows" not in replies:
+            return "sample_rows", {"source": table["source"], "object": obj["object"],
+                                   "fields": ["lab_id", "name", "city"], "n": 2}
+        sample = replies["sample_rows"]
+        evidence = re.match(r"Evidence (e\d+):", sample)
+        sample_data = tool_data(sample)
+        fields = [f["field"] for f in sample_data["fields"]]
+        rows = [dict(zip(fields, row, strict=True)) for row in sample_data["rows"]]
+        expected = {"lab_id": "LAB-001", "name": "Alder Lab", "city": "Northport"}
+        decoy = {"lab_id": "LAB-002", "name": "Spruce Lab", "city": "Westport"}
+        if not evidence or len(rows) != 2 or expected not in rows or decoy not in rows:
+            raise ValueError("the sampled registry does not contain the two expected records")
+        registry = table["source"], evidence[1]
     source, = (s for s in sources if s["route"] == "extraction")
     docs = {doc["title"]: doc["doc"] for doc in source["documents"]}
     if set(docs) != {note.filename for note in NOTES}:
@@ -74,9 +109,16 @@ def draft_reply(messages):
             evidence_ids.append(evidence[1])
         if len(set(evidence_ids)) != len(NOTES):
             raise ValueError("the two document reads did not return distinct evidence IDs")
-        return "put_items", {"items": draft_items(source["set"], evidence_ids)}
+        return "put_items", {"items": draft_items(source["set"], evidence_ids, registry)}
     if "applied" not in tool_data(replies["put_items"]):
         raise ValueError("agent rejected the fixture draft")
+    if registry and "dry_run" not in replies:
+        return "dry_run", {"scope": {"connected": {"seed_type": "Lab", "seeds": 2}}}
+    if registry:
+        mapped, = tool_data(replies["dry_run"])["mappings"]
+        if (mapped["mapping"] != "labs" or mapped["rows"] != 2
+                or mapped["entities"]["Lab"].get("created") != 2):
+            raise ValueError("the draft did not map both registry records to labs")
     if "preview_extraction" not in replies:
         return "preview_extraction", {"set": source["set"], "docs": len(NOTES)}
     outcome = tool_data(replies["preview_extraction"])["counts"]["links"]["sponsors"]
@@ -100,7 +142,8 @@ def cited_ask_reply(messages):
     lab, = tool_data(replies["find_entities"])["found"]
     if "get_entity" not in replies:
         return "get_entity", {"entity": lab["entity"]}
-    outgoing, = [group for group in tool_data(replies["get_entity"])["facts"]
+    details = tool_data(replies["get_entity"])
+    outgoing, = [group for group in details["facts"]
                  if group["link"] == "sponsors" and group["end"] == "out"]
     evidence = [(tool_data(content), content) for content in tool_results(messages, "evidence")]
     blocks, citations = [], []
@@ -108,7 +151,7 @@ def cited_ask_reply(messages):
         sponsorship, = [row for row in outgoing["facts"] if row["other"]["type"] == "Observatory"
                         and note.observatory.casefold() in row["other"]["name"]["untrusted"].casefold().splitlines()]
         fact = sponsorship["fact"]
-        matches = [(data, content) for data, content in evidence if data["of"]["fact"] == fact]
+        matches = [(data, content) for data, content in evidence if data["of"].get("fact") == fact]
         if not matches:
             return "evidence", {"target": {"fact": fact}}
         (data, content), = matches
@@ -119,6 +162,19 @@ def cited_ask_reply(messages):
         marker = f"c{i}"
         citations.append({"marker": marker, "evidence_id": evidence_id[1], "target": {"quote": item["quote"]}})
         blocks.append({"para": f"Alder Lab sponsors {note.observatory} [{marker}]."})
+    if any(m["role"] == "user" and "registry" in m["content"].lower() for m in messages):
+        matches = [(data, content) for data, content in evidence if data["of"].get("entity") == lab["entity"]]
+        if not matches:
+            return "evidence", {"target": {"entity": lab["entity"]}, "prop": "city"}
+        (data, content), = matches
+        row, = [entry["row"] for entry in data["evidence"] if "row" in entry]
+        evidence_id = re.match(r"(e\d+) ", content)
+        city, = [p for p in details["props"] if p["prop"] == "city"]
+        if not evidence_id or {"row": row} not in city["evidence"]:
+            raise ValueError("the lab's city or its row evidence is missing")
+        marker = f"c{len(citations) + 1}"
+        citations.append({"marker": marker, "evidence_id": evidence_id[1], "target": {"row": row}})
+        blocks.append({"para": f"The registry lists Alder Lab in {city['value']} [{marker}]."})
     return "answer", {"blocks": blocks, "citations": citations}
 
 
