@@ -97,6 +97,8 @@ The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Win
 
 ### Native packages
 
+Look for the woven green S with an amber dot in Finder, the Windows Start menu, and the Ubuntu applications menu. The Windows setup executable uses the same mark.
+
 The build matrix assembles a Debian package on Linux, an Apple Silicon disk image on macOS and a per-user NSIS installer on Windows. The Mac app declares macOS 13.5 as its minimum for the bundled Node runtime. The workspace CI target is macOS 15 on Apple Silicon. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. CI installs the full Debian package and its declared dependencies with APT, mounts the Mac disk image and copies its app or installs the Windows package, then runs graph and web smoke tests against the packaged executable. Linux checks the rendered sample. macOS and Windows check for an app window when the runner has an interactive desktop.
 
 Pull requests and pushes to `main` retain the dependency reports. A manual run can also retain tested packages for the approved platforms. [Installer downloads](#download-a-tested-installer)

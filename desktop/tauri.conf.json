@@ -27,7 +27,8 @@
     },
     "macOS": { "minimumSystemVersion": "13.5", "bundleVersion": "1", "entitlements": "macos/entitlements.plist" },
     "windows": {
-      "webviewInstallMode": { "type": "skip" }
+      "webviewInstallMode": { "type": "skip" },
+      "nsis": { "installerIcon": "icons/icon.ico" }
     }
   }
 }
