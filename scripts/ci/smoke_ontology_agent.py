@@ -200,15 +200,54 @@ def get_question(client, case, question_id):
     return tool(client, "helix_foundry_get_question", {**scope(case), "question_id": question_id})
 
 
-def ask_for_citation(client, case, source):
-    question = tool(client, "helix_foundry_ask", {
-        **scope(case), "load_id": case.load_id, "client_token": "qualify-sponsorship",
+def ask_arguments(case, client_token):
+    return {
+        **scope(case), "load_id": case.load_id, "client_token": client_token,
         "question": "Which lab sponsors Birch Observatory?",
-    })
+    }
+
+
+def start_ask_task(client, case, client_token):
+    reply = client.call("tools/call", {"name": "helix_foundry_ask", "arguments": ask_arguments(case, client_token)},
+                        modern=True)
+    require(reply.get("resultType") == "task" and reply["status"] == "working" and reply["taskId"],
+            "Ask did not return a live MCP task")
+    return reply["taskId"]
+
+
+def poll_ask(client, task_id):
+    state = client.call("tasks/get", {"taskId": task_id}, modern=True)
+    require(state["resultType"] == "complete" and state["taskId"] == task_id,
+            "MCP returned a different task")
+    if state["status"] == "working":
+        require("result" not in state and state["pollIntervalMs"] == 2000,
+                "Live Ask task differs from the upstream polling contract")
+    return state
+
+
+def completed_question(state):
+    require(state["status"] == "completed" and not state["result"].get("isError"),
+            "Expected a completed Ask task with a question result")
+    return state["result"]["structuredContent"]
+
+
+def wait_for_question(client, task_id):
     deadline = time.monotonic() + 90
-    while question["status"] in ("queued", "running") and time.monotonic() < deadline:
-        time.sleep(0.25)
-        question = get_question(client, case, question["id"])
+    while time.monotonic() < deadline:
+        state = poll_ask(client, task_id)
+        if state["status"] == "completed":
+            return completed_question(state)
+        require(state["status"] == "working", "Unexpected Ask task state")
+        time.sleep(state["pollIntervalMs"] / 1000)
+    raise TimeoutError("The Ask task did not finish")
+
+
+def check_ask_tasks(client, case, source, model):
+    with model.pause_ask():
+        task_id = start_ask_task(client, case, "qualify-sponsorship")
+        live = poll_ask(client, task_id)
+        require(live["status"] == "working", "Expected a pending Ask task")
+    question = wait_for_question(client, task_id)
     require(question["status"] == "answered" and question["load_id"] == case.load_id,
             "Ask did not answer against the approved load")
     result = question["result"]
@@ -218,7 +257,16 @@ def ask_for_citation(client, case, source):
     require(bool(citation["evidence_id"]) and block == {"para": expected},
             "Ask did not link the sponsorship answer to the retrieved evidence")
     verify_quote_target(citation["target"]["quote"], source, case)
-    return question
+
+    with model.pause_ask():
+        cancelled_id = start_ask_task(client, case, "cancel-sponsorship")
+        require(cancelled_id != task_id, "Independent questions returned the same task")
+        ack = client.call("tasks/cancel", {"taskId": cancelled_id}, modern=True)
+        require(ack["resultType"] == "complete", "MCP did not acknowledge cancellation")
+        cancelled = wait_for_question(client, cancelled_id)
+        require(cancelled["id"] != question["id"] and cancelled["status"] == "cancelled",
+                "Cancelling the task did not cancel its question")
+    return task_id, question, cancelled_id
 
 
 def check_supervised_agent(processes, expected):
@@ -287,8 +335,7 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
             wait_written(client, case, decision)
             verify_graph(client, case, source)
             parent, child = revise_extraction(client, api, case)
-            if use_vm:
-                question = ask_for_citation(client, case, source)
+            task_id, question, cancelled_id = check_ask_tasks(client, case, source, model)
         if use_vm:
             require_ports_free((50051,))
         with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, tracked):
@@ -301,18 +348,26 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
             verify_history(client, case, case.version_id, child["id"])
             require(saved_version(api, case, case.version_id) == parent and saved_version(api, case, child["id"]) == child,
                     "Saved parent or child version changed after the workspace restarted")
-            verify_graph(client, case, original_text(api, case))
-            if use_vm:
-                require(get_question(client, case, question["id"])["result"] == question["result"],
-                        "The stored Ask answer or its citation changed after restarting the workspace")
+            source = original_text(api, case)
+            verify_graph(client, case, source)
+            recovered = completed_question(poll_ask(client, task_id))
+            require(recovered["id"] == question["id"] and recovered["status"] == "answered"
+                    and recovered["result"] == question["result"]
+                    and get_question(client, case, question["id"])["result"] == question["result"],
+                    "The stored answer or its citation changed after restart")
+            verify_quote_target(recovered["result"]["citations"][0]["target"]["quote"], source, case)
+            retry = tool(client, "helix_foundry_ask", ask_arguments(case, "qualify-sponsorship"))
+            require(retry["id"] == question["id"] and retry["result"] == question["result"],
+                    "Retrying the same Ask request from a client without Tasks changed its answer")
+            require(completed_question(poll_ask(client, cancelled_id))["status"] == "cancelled",
+                    "A cancelled question resumed after restart")
         if use_vm:
             require_ports_free((50051,))
         model.verify_role_calls()
         print("Verified document generation, extraction, owner approval, a written sponsorship and its "
               "original UTF-8 citation after a full workspace restart.")
         print("Verified revision refusal, preview and saved edit. The original schema and graph remain current.")
-        if use_vm:
-            print("Verified a cited Ask answer and recovered it after the VM and workspace restarted.")
+        print("Verified MCP Ask task polling, cancellation and recovery of the original cited answer after restart.")
 
 
 if __name__ == "__main__":

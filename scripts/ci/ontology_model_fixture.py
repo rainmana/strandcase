@@ -7,8 +7,9 @@ Only model answers are synthetic. Unexpected prompts or schemas fail the accepta
 
 import json
 import re
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Thread
+from threading import Event, Thread
 
 
 QUOTE = "Alder Lab sponsors Birch Observatory in 2026."
@@ -166,6 +167,17 @@ class OntologyModelFixture:
     def __init__(self, port=0):
         self.calls = []
         self.port = port
+        self.allow_ask_reply = Event()
+        self.allow_ask_reply.set()
+
+    @contextmanager
+    def pause_ask(self):
+        """Hold the first Ask model reply so the client can observe a live task."""
+        self.allow_ask_reply.clear()
+        try:
+            yield
+        finally:
+            self.allow_ask_reply.set()
 
     def verify_role_calls(self):
         """Require the actual agent's role probes, draft preview and subsequent load."""
@@ -244,6 +256,8 @@ class OntologyModelFixture:
             raise ValueError("unexpected fixture route")
         kind, answer = self.chat_reply(body)
         self.calls.append(kind)
+        if kind == "ask.find_entities" and not self.allow_ask_reply.wait(timeout=45):
+            raise ValueError("timed out waiting for the client's Ask task check")
         message = {"role": "assistant", "content": ""}
         if isinstance(answer, tuple):
             name, args = answer
