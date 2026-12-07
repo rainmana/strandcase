@@ -96,7 +96,7 @@ On Ubuntu 24.04 amd64, install the full ontology agent, configure a model, and l
 3. When the task is `completed`, read the question's status from `result.structuredContent.status`. An `answered` question carries its answer and citations in `result.structuredContent.result`. You can use the same task ID after reopening the workspace.
 4. To cancel a pending question, call `tasks/cancel` with its task ID, then use `tasks/get` to check the outcome. Cancellation is cooperative. A cancelled question has status `cancelled` inside the completed task.
 
-The Ubuntu acceptance test submits two questions about the same approved relationship. It checks the saved answer's citation against the original UTF-8 bytes after a restart and verifies that the second question stays cancelled. The agent and local stores are real. A deterministic Ollama fixture supplies the model replies. [Acceptance test](../scripts/ci/smoke_ontology_agent.py) · [Pinned upstream task contract](../upstream/foundry/backend/integration/tasks_test.go)
+The Ubuntu acceptance test asks “Which observatories does Alder Lab sponsor?” after the owner approves two relationships. The answer links Birch Observatory to one note and Cedar Observatory to the other. Before and after restart, the test checks that each statement’s citation resolves to its own document ID and exact UTF-8 byte range. A second question cancelled while pending stays cancelled. HelixDB’s 0.1.5 agent and the local stores process the case with replies from a deterministic loopback Ollama fixture. [Acceptance test](../scripts/ci/smoke_ontology_agent.py) · [Pinned upstream task contract](../upstream/foundry/backend/integration/tasks_test.go)
 
 ## Check a running local installation
 

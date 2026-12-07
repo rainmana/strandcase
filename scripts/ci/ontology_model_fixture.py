@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A deterministic Ollama endpoint for one document and the real ontology agent's probe.
+"""A deterministic Ollama endpoint for two source documents and the real ontology agent's probe.
 
 The agent owns the tools, document reads, ontology validation, extraction and graph writes.
 Only model answers are synthetic. Unexpected prompts or schemas fail the acceptance test.
@@ -11,11 +11,12 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 
+from scripts.ci.ontology_ingestion import NOTES
 
-QUOTE = "Alder Lab sponsors Birch Observatory in 2026."
+QUOTE = NOTES[0].quote
 
 
-def draft_items(set_id, evidence_id):
+def draft_items(set_id, evidence_ids):
     route = (
         f'[extractions.sponsorships]\ndocuments = [{json.dumps(set_id)}]\nlinks = ["sponsors"]\n'
         "[extractions.sponsorships.types.Lab]\ncreate = true\n"
@@ -31,8 +32,8 @@ def draft_items(set_id, evidence_id):
     return [
         {
             "id": name, "toml": toml, "serves": [] if name == "cq.CQ1" else ["cq.CQ1"],
-            "rationale": "The note states the relationship. The preview holds it for an analyst to review before publication.",
-            "evidence_ids": [evidence_id],
+            "rationale": "Each note states a sponsorship. The preview holds both for an analyst to review.",
+            "evidence_ids": evidence_ids,
         }
         for name, toml in items
     ]
@@ -46,28 +47,41 @@ def tool_data(content):
     raise ValueError("agent did not return the expected tool result")
 
 
+def tool_results(messages, name):
+    return [m["content"] for m in messages if m["role"] == "tool" and m["tool_name"] == name]
+
+
 def draft_reply(messages):
     replies = {m["tool_name"]: m["content"] for m in messages if m["role"] == "tool"}
     if "list_sources" not in replies:
         return "list_sources", {}
     sources = tool_data(replies["list_sources"])["sources"]
     source, = (s for s in sources if s["route"] == "extraction")
-    doc, = source["documents"]
-    if "read_text" not in replies:
-        return "read_text", {"source": source["set"], "doc": doc["doc"]}
+    docs = {doc["title"]: doc["doc"] for doc in source["documents"]}
+    if set(docs) != {note.filename for note in NOTES}:
+        raise ValueError("expected both uploaded notes in the selected document set")
     if "put_items" not in replies:
-        content = replies["read_text"]
-        evidence = re.match(r"Evidence (e\d+):", content)
-        if not evidence or QUOTE not in tool_data(content)["text"]:
-            raise ValueError("missing the cited field note")
-        return "put_items", {"items": draft_items(source["set"], evidence[1])}
+        reads = {tool_data(content)["doc"]: content for content in tool_results(messages, "read_text")}
+        evidence_ids = []
+        for note in NOTES:
+            alias = docs[note.filename]
+            if alias not in reads:
+                return "read_text", {"source": source["set"], "doc": alias}
+            content = reads[alias]
+            evidence = re.match(r"Evidence (e\d+):", content)
+            if not evidence or note.quote not in tool_data(content)["text"]:
+                raise ValueError("the document read did not contain its source passage")
+            evidence_ids.append(evidence[1])
+        if len(set(evidence_ids)) != len(NOTES):
+            raise ValueError("the two document reads did not return distinct evidence IDs")
+        return "put_items", {"items": draft_items(source["set"], evidence_ids)}
     if "applied" not in tool_data(replies["put_items"]):
         raise ValueError("agent rejected the fixture draft")
     if "preview_extraction" not in replies:
-        return "preview_extraction", {"set": source["set"], "docs": 1}
+        return "preview_extraction", {"set": source["set"], "docs": len(NOTES)}
     outcome = tool_data(replies["preview_extraction"])["counts"]["links"]["sponsors"]
-    if outcome["held"] != 1 or outcome["accepted"] != 0:
-        raise ValueError("expected one held sponsorship in the real preview")
+    if outcome["held"] != len(NOTES) or outcome["accepted"] != 0:
+        raise ValueError("expected both sponsorships to be held in the real preview")
     if "check_draft" not in replies:
         return "check_draft", {}
     check = tool_data(replies["check_draft"])
@@ -82,25 +96,30 @@ def draft_reply(messages):
 def cited_ask_reply(messages):
     replies = {m["tool_name"]: m["content"] for m in messages if m["role"] == "tool"}
     if "find_entities" not in replies:
-        return "find_entities", {"by": "name", "type": "Observatory", "value": "Birch Observatory"}
-    observatory, = tool_data(replies["find_entities"])["found"]
+        return "find_entities", {"by": "name", "type": "Lab", "value": "Alder Lab"}
+    lab, = tool_data(replies["find_entities"])["found"]
     if "get_entity" not in replies:
-        return "get_entity", {"entity": observatory["entity"]}
-    if "evidence" not in replies:
-        incoming, = [group for group in tool_data(replies["get_entity"])["facts"]
-                     if group["link"] == "sponsors" and group["end"] == "in"]
-        sponsorship, = incoming["facts"]
-        return "evidence", {"target": {"fact": sponsorship["fact"]}}
-
-    result = replies["evidence"]
-    evidence_id = re.match(r"(e\d+) ", result)
-    item, = [entry for entry in tool_data(result)["evidence"] if QUOTE in entry["text"]["untrusted"].splitlines()]
-    if not evidence_id:
-        raise ValueError("the agent did not identify the retrieved evidence")
-    return "answer", {
-        "blocks": [{"para": "Alder Lab sponsors Birch Observatory [c1]."}],
-        "citations": [{"marker": "c1", "evidence_id": evidence_id[1], "target": {"quote": item["quote"]}}],
-    }
+        return "get_entity", {"entity": lab["entity"]}
+    outgoing, = [group for group in tool_data(replies["get_entity"])["facts"]
+                 if group["link"] == "sponsors" and group["end"] == "out"]
+    evidence = [(tool_data(content), content) for content in tool_results(messages, "evidence")]
+    blocks, citations = [], []
+    for i, note in enumerate(NOTES, start=1):
+        sponsorship, = [row for row in outgoing["facts"] if row["other"]["type"] == "Observatory"
+                        and note.observatory.casefold() in row["other"]["name"]["untrusted"].casefold().splitlines()]
+        fact = sponsorship["fact"]
+        matches = [(data, content) for data, content in evidence if data["of"]["fact"] == fact]
+        if not matches:
+            return "evidence", {"target": {"fact": fact}}
+        (data, content), = matches
+        evidence_id = re.match(r"(e\d+) ", content)
+        item, = [entry for entry in data["evidence"] if note.quote in entry["text"]["untrusted"].splitlines()]
+        if not evidence_id:
+            raise ValueError("the agent did not identify the retrieved evidence")
+        marker = f"c{i}"
+        citations.append({"marker": marker, "evidence_id": evidence_id[1], "target": {"quote": item["quote"]}})
+        blocks.append({"para": f"Alder Lab sponsors {note.observatory} [{marker}]."})
+    return "answer", {"blocks": blocks, "citations": citations}
 
 
 def model_reply(body):
@@ -121,30 +140,31 @@ def model_reply(body):
             return "probe.ask", ("describe_type", {"type": "Customer"})
 
     schema = body.get("format", {}).get("properties", {})
+    note = next((source for source in NOTES if source.quote in user), None)
     if "entities" in schema:
         kinds = schema["entities"]["items"]["properties"]["type"]["enum"]
-        if set(kinds) == {"Lab", "Observatory"} and QUOTE in user:
+        if set(kinds) == {"Lab", "Observatory"} and note is not None:
             entities = [
                 {"name": name, "type": kind, "aliases": [], "descriptions": [], "identifiers": []}
-                for kind, name in (("Lab", "Alder Lab"), ("Observatory", "Birch Observatory"))
+                for kind, name in (("Lab", "Alder Lab"), ("Observatory", note.observatory))
             ]
-            return "document.entities", {"entities": entities}
+            return "document.entities." + note.filename, {"entities": entities}
         if kinds == ["Customer"] and "ACME-0042" in user:
             return "probe.extract", {"entities": [{"name": "Acme Corp", "type": "Customer", "aliases": ["Acme"],
                                                   "descriptions": [], "identifiers": [{"prop": "account_id", "value": "ACME-0042"}]}]}
 
-    if "facts" in schema and QUOTE in user:
+    if "facts" in schema and note is not None:
         # Roster IDs are assigned by the agent. Return only IDs appearing in this actual request.
         subject = re.search(r'^- (E\d+) Lab "Alder Lab"$', user, re.M)
-        obj = re.search(r'^- (E\d+) Observatory "Birch Observatory"$', user, re.M)
+        obj = re.search(rf'^- (E\d+) Observatory "{re.escape(note.observatory)}"$', user, re.M)
         if subject and obj and "sponsors" in schema["facts"]["items"]["properties"]["link"]["enum"]:
-            fact = {"link": "sponsors", "subject": subject[1], "object": obj[1], "quote": QUOTE}
-            return "document.fact", {"facts": [fact], "unmatched": []}
+            fact = {"link": "sponsors", "subject": subject[1], "object": obj[1], "quote": note.quote}
+            return "document.fact." + note.filename, {"facts": [fact], "unmatched": []}
 
     if "judgements" in schema and '<claim id="C1">' in user:
-        if QUOTE in user and "Relationship: sponsors" in user:
+        if note is not None and "Relationship: sponsors" in user:
             # The agent interprets this confidence and persists the held review.
-            return "document.verify", {"judgements": [{"claim": "C1", "probability": 0.70}]}
+            return "document.verify." + note.filename, {"judgements": [{"claim": "C1", "probability": 0.70}]}
         if "Acme Corp" in user and "industry is rockets" in user:
             return "probe.verify", {"judgements": [{"claim": "C1", "probability": 0.98}]}
 
@@ -191,7 +211,8 @@ class OntologyModelFixture:
             raise AssertionError(f"Ontology model calls missing {sorted(missing)} or unexpected: {self.calls}")
         finish = self.calls.index("draft.finish")
         for phase, calls in (("preview", self.calls[:finish]), ("load", self.calls[finish + 1:])):
-            missing = {"document.entities", "document.fact", "document.verify"}.difference(calls)
+            required = {f"document.{role}.{note.filename}" for note in NOTES for role in ("entities", "fact", "verify")}
+            missing = required.difference(calls)
             if missing:
                 raise AssertionError(f"Agent {phase} missed model calls {sorted(missing)}: {calls}")
 

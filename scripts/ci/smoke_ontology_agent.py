@@ -16,13 +16,13 @@ import time
 import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.ci import ontology_ingestion, review_evidence
+from scripts.ci import ontology_ingestion
+from scripts.ci.ontology_ingestion import NOTES
 from scripts.ci.ontology_model_fixture import OntologyModelFixture
 from scripts.ci.smoke_foundry_workspace import action, require, require_ports_free, running, tool
 
 
 SUBJECT = {"type": "Lab", "name": "Alder Lab"}
-OBJECT = {"type": "Observatory", "name": "Birch Observatory"}
 LINK = "sponsors"
 
 
@@ -36,85 +36,98 @@ def read(client, case, reads):
     return reply["result"]["results"]
 
 
-def relationship():
-    return {"pattern": {"pred": "link:" + LINK, "args": [SUBJECT, OBJECT]}}
+def observatory(note):
+    return {"type": "Observatory", "name": note.observatory}
 
 
-def original_text(api, case):
-    path = f"/v1/workspaces/{case.workspace_id}/foundry/documents/{case.document_id}:content"
-    text = api.call("GET", path)["text"]
-    require(text == review_evidence.TEXT, "Reopened document differs from the uploaded bytes")
-    return text.encode("utf-8")
+def relationship(note):
+    return {"pattern": {"pred": "link:" + LINK, "args": [SUBJECT, observatory(note)]}}
 
 
-def verify_quote_target(target, source, case):
+def original_sources(api, case):
+    sources = {}
+    for note in NOTES:
+        doc_id = case.document_ids[note.filename]
+        path = f"/v1/workspaces/{case.workspace_id}/foundry/documents/{doc_id}:content"
+        text = api.call("GET", path)["text"]
+        require(text == note.text, f"Reopened document differs from {note.filename}")
+        sources[doc_id] = text.encode("utf-8")
+    return sources
+
+
+def verify_quote_target(target, note, case, sources):
+    doc_id = case.document_ids[note.filename]
+    source = sources[doc_id]
     start, end = target["start"], target["end"]
-    # This small .txt is one section. A multibyte en dash precedes the quote.
-    require(target["doc_id"] == case.document_id and target["section"] == 0 and 0 <= start < end <= len(source)
-            and source[start:end] == review_evidence.QUOTE.encode("utf-8"),
-            "Stored citation does not select the quoted bytes of the uploaded document")
+    require(target["doc_id"] == doc_id and target["section"] == 0 and 0 <= start < end <= len(source)
+            and source[start:end] == note.quote.encode("utf-8"),
+            f"The citation for {note.observatory} did not select its original UTF-8 passage in {note.filename}")
 
 
-def verify_quote(item, source, case):
-    require(item["quote"] == review_evidence.QUOTE, "Quote differs from the uploaded sponsorship statement")
-    verify_quote_target(item, source, case)
+def verify_quote(item, note, case, sources):
+    require(item["quote"] == note.quote, "Quote differs from the uploaded sponsorship statement")
+    verify_quote_target(item, note, case, sources)
 
 
-def approve(client, case, source):
+def approve(client, case, sources):
     reviews = tool(client, "helix_foundry_list_reviews", scope(case))
     require(reviews["load_id"] == case.load_id, "Review belongs to another load")
-    claims = [r for r in reviews["reviews"] if r.get("settle") == "release" and r.get("link") == LINK
-              and r.get("doc_id") == case.document_id]
-    require(len(claims) == 1, "Expected exactly one extracted sponsorship held for approval")
-    claim = claims[0]
-    verify_quote(claim, source, case)
-    statement = json.loads(claim["statement"]) if isinstance(claim["statement"], str) else claim["statement"]
-    for key, expected in (("subject", SUBJECT), ("object", OBJECT)):
-        require(all(statement[key].get(k) == v for k, v in expected.items()),
-                "Held claim names different participants")
-
-    before, = read(client, case, [relationship()])
-    require(before.get("error", {}).get("code") == "unknown_entity" or
-            (before.get("ok", {}).get("kind") == "pattern" and not before["ok"]["rows"]),
-            "Graph already contains the held relationship or failed to evaluate the read")
+    claims = [r for r in reviews["reviews"] if r.get("settle") == "release" and r.get("link") == LINK]
+    require(len(claims) == len(NOTES) and {r["doc_id"] for r in claims} == set(sources),
+            "Expected exactly one held sponsorship per uploaded source")
     decisions = tool(client, "helix_foundry_list_review_decisions", scope(case))
-    require(not decisions["decisions"], "Freshly extracted claim already has an owner decision")
-    saved = action(client, "settle_review", f"ontology:{case.workspace_id}/{case.ontology_id}", {
-        "review_id": claim["review_key"], "decision": {"release": {"statement_hash": claim["statement_hash"]}},
-    })
-    require(saved["kind"] == "release" and saved["doc_id"] == case.document_id
-            and saved["statement_hash"] == claim["statement_hash"] and saved["decided_by_user_id"],
-            "Approval did not record an owner and the reviewed claim")
-    return saved
+    require(not decisions["decisions"], "Freshly extracted claims already have an owner decision")
+    receipts = {}
+    for note in NOTES:
+        doc_id = case.document_ids[note.filename]
+        claim = next(r for r in claims if r["doc_id"] == doc_id)
+        verify_quote(claim, note, case, sources)
+        statement = json.loads(claim["statement"]) if isinstance(claim["statement"], str) else claim["statement"]
+        for key, expected in (("subject", SUBJECT), ("object", observatory(note))):
+            require(all(statement[key].get(k) == v for k, v in expected.items()),
+                    "Held claim names different participants")
+        before, = read(client, case, [relationship(note)])
+        require(before.get("error", {}).get("code") == "unknown_entity" or
+                (before.get("ok", {}).get("kind") == "pattern" and not before["ok"]["rows"]),
+                "Graph already contains the held relationship or failed to evaluate the read")
+        saved = action(client, "settle_review", f"ontology:{case.workspace_id}/{case.ontology_id}", {
+            "review_id": claim["review_key"], "decision": {"release": {"statement_hash": claim["statement_hash"]}},
+        })
+        require(saved["kind"] == "release" and saved["doc_id"] == doc_id
+                and saved["statement_hash"] == claim["statement_hash"] and saved["decided_by_user_id"],
+                "Approval did not record an owner and the reviewed claim")
+        receipts[saved["id"]] = (doc_id, claim["statement_hash"])
+    return receipts
 
 
-def wait_written(client, case, saved):
+def wait_written(client, case, receipts):
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         rows = tool(client, "helix_foundry_list_review_decisions", scope(case))["decisions"]
-        require(len(rows) == 1 and rows[0]["id"] == saved["id"]
-                and rows[0]["statement_hash"] == saved["statement_hash"], "Decision history changed")
-        state = rows[0].get("applied", {}).get("status")
-        if state == "written":
+        require(len(rows) == len(NOTES) and {r["id"]: (r["doc_id"], r["statement_hash"]) for r in rows} == receipts,
+                "Decision history changed")
+        states = {r.get("applied", {}).get("status") for r in rows}
+        if states == {"written"}:
             return
-        require(state in (None, "pending", "carried"), f"Approval replay ended with status {state}")
+        require(states <= {None, "pending", "carried", "written"}, f"Approval replay ended with statuses {states}")
         time.sleep(0.5)
-    raise TimeoutError("The graph worker did not report the approved relationship as written")
+    raise TimeoutError("The graph worker did not report both approved relationships as written")
 
 
-def verify_graph(client, case, source):
-    fact = {"link": LINK, "subject": SUBJECT, "object": OBJECT}
-    matches, evidence = read(client, case, [relationship(), {"evidence": {"fact": fact}}])
-    pattern = matches.get("ok", {})
-    require(pattern.get("kind") == "pattern" and len(pattern["rows"]) == 1
-            and pattern["rows"][0]["holder"] == "link:" + LINK
-            and pattern["rows"][0]["basis"] in ("stated", "both"),
-            "Graph did not return exactly one stated sponsorship between the named entities")
-    result = evidence.get("ok", {})
-    require(result.get("kind") == "evidence", "Agent did not return evidence for the relationship")
-    quotes = [item for item in result["items"] if item.get("kind") == "quote"]
-    require(len(quotes) == 1, "Graph fact does not have its single document citation")
-    verify_quote(quotes[0], source, case)
+def verify_graph(client, case, sources):
+    for note in NOTES:
+        fact = {"link": LINK, "subject": SUBJECT, "object": observatory(note)}
+        matches, evidence = read(client, case, [relationship(note), {"evidence": {"fact": fact}}])
+        pattern = matches.get("ok", {})
+        require(pattern.get("kind") == "pattern" and len(pattern["rows"]) == 1
+                and pattern["rows"][0]["holder"] == "link:" + LINK
+                and pattern["rows"][0]["basis"] in ("stated", "both"),
+                f"Graph did not return exactly one stated sponsorship for {note.observatory}")
+        result = evidence.get("ok", {})
+        require(result.get("kind") == "evidence", "Agent did not return evidence for the relationship")
+        quotes = [item for item in result["items"] if item.get("kind") == "quote"]
+        require(len(quotes) == 1, "Graph fact does not have its single document citation")
+        verify_quote(quotes[0], note, case, sources)
 
 
 def saved_version(api, case, version_id):
@@ -203,7 +216,7 @@ def get_question(client, case, question_id):
 def ask_arguments(case, client_token):
     return {
         **scope(case), "load_id": case.load_id, "client_token": client_token,
-        "question": "Which lab sponsors Birch Observatory?",
+        "question": "Which observatories does Alder Lab sponsor?",
     }
 
 
@@ -242,7 +255,24 @@ def wait_for_question(client, task_id):
     raise TimeoutError("The Ask task did not finish")
 
 
-def check_ask_tasks(client, case, source, model):
+def verify_cited_answer(result, case, sources):
+    citations = result["citations"]
+    blocks = result["answer"]["blocks"]
+    require(len(citations) == len(blocks) == len(NOTES)
+            and len({c["marker"] for c in citations}) == len(NOTES)
+            and len({c["evidence_id"] for c in citations if c["evidence_id"]}) == len(NOTES),
+            "Expected separate citations for both sponsorships")
+    for note in NOTES:
+        doc_id = case.document_ids[note.filename]
+        matches = [c for c in citations if c["target"]["quote"]["doc_id"] == doc_id]
+        require(len(matches) == 1, f"Answer must cite {note.filename} once")
+        citation, = matches
+        require({"para": f"Alder Lab sponsors {note.observatory} [{citation['marker']}]."} in blocks,
+                f"The answer attributed {note.observatory} to the wrong document")
+        verify_quote_target(citation["target"]["quote"], note, case, sources)
+
+
+def check_ask_tasks(client, case, sources, model):
     with model.pause_ask():
         task_id = start_ask_task(client, case, "qualify-sponsorship")
         live = poll_ask(client, task_id)
@@ -250,13 +280,7 @@ def check_ask_tasks(client, case, source, model):
     question = wait_for_question(client, task_id)
     require(question["status"] == "answered" and question["load_id"] == case.load_id,
             "Ask did not answer against the approved load")
-    result = question["result"]
-    citation, = result["citations"]
-    block, = result["answer"]["blocks"]
-    expected = f"Alder Lab sponsors Birch Observatory [{citation['marker']}]."
-    require(bool(citation["evidence_id"]) and block == {"para": expected},
-            "Ask did not link the sponsorship answer to the retrieved evidence")
-    verify_quote_target(citation["target"]["quote"], source, case)
+    verify_cited_answer(question["result"], case, sources)
 
     with model.pause_ask():
         cancelled_id = start_ask_task(client, case, "cancel-sponsorship")
@@ -330,12 +354,12 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
                 check_supervised_agent(tracked, expected_agent or agent)
             case = ontology_ingestion.prepare(client, port, token, model.origin, model.model)
             api = ontology_ingestion.OwnerAPI(port, token)
-            source = original_text(api, case)
-            decision = approve(client, case, source)
-            wait_written(client, case, decision)
-            verify_graph(client, case, source)
+            sources = original_sources(api, case)
+            receipts = approve(client, case, sources)
+            wait_written(client, case, receipts)
+            verify_graph(client, case, sources)
             parent, child = revise_extraction(client, api, case)
-            task_id, question, cancelled_id = check_ask_tasks(client, case, source, model)
+            task_id, question, cancelled_id = check_ask_tasks(client, case, sources, model)
         if use_vm:
             require_ports_free((50051,))
         with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, tracked):
@@ -343,19 +367,19 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
                 check_vm_agent()
             else:
                 check_supervised_agent(tracked, expected_agent or agent)
-            wait_written(client, case, decision)
+            wait_written(client, case, receipts)
             api = ontology_ingestion.OwnerAPI(port, token)
             verify_history(client, case, case.version_id, child["id"])
             require(saved_version(api, case, case.version_id) == parent and saved_version(api, case, child["id"]) == child,
                     "Saved parent or child version changed after the workspace restarted")
-            source = original_text(api, case)
-            verify_graph(client, case, source)
+            sources = original_sources(api, case)
+            verify_graph(client, case, sources)
             recovered = completed_question(poll_ask(client, task_id))
             require(recovered["id"] == question["id"] and recovered["status"] == "answered"
                     and recovered["result"] == question["result"]
                     and get_question(client, case, question["id"])["result"] == question["result"],
                     "The stored answer or its citation changed after restart")
-            verify_quote_target(recovered["result"]["citations"][0]["target"]["quote"], source, case)
+            verify_cited_answer(recovered["result"], case, sources)
             retry = tool(client, "helix_foundry_ask", ask_arguments(case, "qualify-sponsorship"))
             require(retry["id"] == question["id"] and retry["result"] == question["result"],
                     "Retrying the same Ask request from a client without Tasks changed its answer")
@@ -364,10 +388,10 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
         if use_vm:
             require_ports_free((50051,))
         model.verify_role_calls()
-        print("Verified document generation, extraction, owner approval, a written sponsorship and its "
-              "original UTF-8 citation after a full workspace restart.")
+        print("Verified document generation, extraction, owner approvals and two written sponsorships with their "
+              "original UTF-8 citations after a full workspace restart.")
         print("Verified revision refusal, preview and saved edit. The original schema and graph remain current.")
-        print("Verified MCP Ask task polling, cancellation and recovery of the original cited answer after restart.")
+        print("Verified MCP Ask task polling, cancellation and recovery of both source passages in the same answer after restart.")
 
 
 if __name__ == "__main__":
