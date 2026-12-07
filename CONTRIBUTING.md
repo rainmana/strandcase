@@ -35,7 +35,7 @@ Please follow these general guidelines when contributing:
 When updating documentation:
 
 - Use clear and professional English.
-- Keep the README accurate and up to date.
+- Update the README’s [project status checklist](README.md#project-status) in the same pull request when a milestone ships, its supported platforms change, or a release requirement changes. Link to the user guide or verification evidence.
 - Use proper Markdown formatting.
 - Update screenshots when applicable.
 

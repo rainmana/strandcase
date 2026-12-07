@@ -1,6 +1,26 @@
-# Strandcase
+<!-- markdownlint-disable MD033 -->
+<h1 align="center">
+  <img src="docs/assets/strandcase-mark.png" width="112" height="112" alt="Strandcase logo, a woven S with an amber endpoint"><br>
+  Strandcase
+</h1>
 
-Strandcase is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). The goal is one local installation for people investigating relationships between sources, people, systems, and documents. HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
+<p align="center"><strong>Map relationships across notes and PDFs. Follow a citation back to the passage it came from.</strong></p>
+
+<p align="center">
+  <a href="https://github.com/rainmana/strandcase/actions/workflows/build.yml"><img alt="Native installer build status" src="https://github.com/rainmana/strandcase/actions/workflows/build.yml/badge.svg?branch=main"></a>
+  <a href="LICENSE"><img alt="Strandcase code license: Apache 2.0" src="https://img.shields.io/badge/Strandcase_code-Apache_2.0-12655d"></a>
+  <a href="https://github.com/rainmana/strandcase/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/rainmana/strandcase?style=flat&amp;color=f2b746"></a>
+</p>
+
+<p align="center">
+  <a href="#install-on-apple-silicon"><img alt="Install on macOS for Apple Silicon" src="https://img.shields.io/badge/macOS-Apple_Silicon-12655d?style=for-the-badge"></a>
+  <a href="#install-on-windows-x64"><img alt="Install on Windows x64" src="https://img.shields.io/badge/Windows-x64-12655d?style=for-the-badge"></a>
+  <a href="#install-the-ubuntu-workspace"><img alt="Install on Ubuntu amd64" src="https://img.shields.io/badge/Ubuntu-amd64-12655d?style=for-the-badge"></a>
+</p>
+<p align="center"><a href="docs/MCP.md">Connect an MCP client</a> · <a href="#project-status">Project checklist</a> · <a href="#star-history">Star history</a></p>
+<!-- markdownlint-enable MD033 -->
+
+Strandcase is a local-first workspace for investigating connections between people, systems, and documents. It runs on your computer with a Tauri desktop app, an optional browser interface and no Docker requirement. It is an independent paired fork of [Helix Foundry](https://github.com/HelixDB/helix-foundry) and [HelixDB](https://github.com/HelixDB/helix-db). HelixDB created both upstream projects. This project has no affiliation with or endorsement from HelixDB.
 
 **Engineering preview.** The Ubuntu amd64, Apple Silicon and Windows x64 packages include HelixDB, Foundry’s API and owner MCP service, its local website and Node runtime, a filesystem-backed S3 gateway, and a local agent for titles and document-based ontology drafts. MySQL comes from APT on Ubuntu, Homebrew on Mac, and a separate Oracle MySQL Community Server 8.4 installation on Windows. Ubuntu 24.04 amd64 users can also install HelixDB’s full ontology agent for extraction and cited Ask. [Feature parity](docs/PARITY.md) · [License inventory](docs/LICENSING.md)
 
@@ -194,3 +214,35 @@ Both upstream histories are parents of the combined import. The source lives in 
 | HelixDB | [76904050cc5d8ef925e182e518bc01c30208628f](https://github.com/HelixDB/helix-db/commit/76904050cc5d8ef925e182e518bc01c30208628f) |
 
 Original license and attribution files remain alongside their sources. Strandcase contributions use Apache-2.0. See the [license](LICENSE), [Foundry attribution](NOTICE), [modification record](CHANGES.md), and [third-party review](docs/LICENSING.md).
+
+## Star history
+
+<!-- markdownlint-disable MD033 -->
+<a href="https://www.star-history.com/?repos=rainmana%2Fstrandcase&amp;type=date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=rainmana%2Fstrandcase&amp;type=date&amp;theme=dark">
+    <img src="https://api.star-history.com/chart?repos=rainmana%2Fstrandcase&amp;type=date" alt="Strandcase GitHub stars over time" width="660">
+  </picture>
+</a>
+<!-- markdownlint-enable MD033 -->
+
+[View stargazers on GitHub](https://github.com/rainmana/strandcase/stargazers)
+
+## Project status
+
+### Available in the engineering preview
+
+- [x] Run Foundry on a local HelixDB workspace in a Tauri window or a browser, and connect an MCP client to Foundry’s original owner service. [Workspace and MCP](docs/MCP.md)
+- [x] Draft an ontology from notes and text-based PDFs with local Ollama. With the model offline, toggle whether a rule can create entities, save a child version, compare it with its parent and reopen the original PDF citations. [Portable drafts and revisions](docs/AGENT.md#revise-a-saved-extraction-rule-offline)
+- [x] Use Jev-compatible endpoints for evidence decisions and OpenAI-compatible endpoints for text generation. [Model support](docs/MODELS.md)
+- [x] Install the optional full Helix agent on Ubuntu 24.04 amd64 for extraction and cited Ask. [Ubuntu agent](docs/AGENT.md#use-the-full-ontology-agent-on-ubuntu)
+- [x] Remove Foundry’s Databuddy tracker and HelixDB’s product-metrics dependency. [Removal and network checks](docs/PARITY.md)
+- [x] Build and test native installers in GitHub Actions for Ubuntu amd64, Apple Silicon and Windows x64. An approved manual run can retain just the Mac installer and report its SHA-256 checksum. [Personal Mac build](#build-the-apple-silicon-disk-image) · [Installer downloads](#download-a-tested-installer)
+
+### Work still open
+
+- [ ] Verify full-agent extraction, approval and cited Ask on a physical Apple Silicon Mac. [Hardware acceptance test](docs/AGENT.md#qualify-the-full-agent-on-apple-silicon)
+- [ ] Verify graph queries, multi-source extraction, and the remaining MCP contracts against the pinned upstreams. [Parity criteria](docs/PARITY.md) · [MCP inventory](docs/MCP.md)
+- [ ] Remove the separate MySQL setup while preserving existing workspaces and their data. [Native workspace plan](docs/PARITY.md#implementation-order)
+- [ ] Complete network checks across the final packages, including startup, import, queries and shutdown. [Telemetry and egress coverage](docs/PARITY.md)
+- [ ] Resolve third-party redistribution obligations, sign release installers and notarize the Mac app for public download. [Redistribution review](docs/LICENSING.md#external-redistribution-review)
