@@ -27,7 +27,6 @@ jobs:
           - os: macos-15
             cache_prefix: macos15
             rust_target: aarch64-apple-darwin
-            bundle: app
             package_path: desktop/target/release/bundle/dmg/*.dmg
           - os: windows-2025
             cache_prefix: windows2025
@@ -84,6 +83,7 @@ jobs:
           "$env:ProgramFiles\NASM" | Out-File -Append -Encoding utf8 -FilePath $env:GITHUB_PATH
 
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        if: runner.os != 'macOS'
         with:
           package_json_file: upstream/foundry/package.json
 
@@ -91,7 +91,7 @@ jobs:
         with:
           # Build Foundry with the same Node 24 release shipped in the native packages.
           node-version: '24.22.3'
-          cache: pnpm
+          cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
           cache-dependency-path: upstream/foundry/pnpm-lock.yaml
 
       - name: Verify the Windows Node runtime signature
@@ -105,17 +105,20 @@ jobs:
         run: ./scripts/ci/prepare_windows_mysql.ps1
 
       - name: Build bundled UI assets
+        if: runner.os != 'macOS'
         run: |
           pnpm --dir upstream/foundry install --frozen-lockfile --ignore-scripts
           node desktop/build-ui.mjs
 
-      - name: Verify the patched Foundry framework keeps telemetry off
-        run: pnpm --dir upstream/foundry exec vitest run tests/unit/framework-privacy.test.ts
-
       - name: Identify the native build inputs
         if: runner.os != 'Linux'
         id: native-source
-        run: echo "trees=$(git ls-tree HEAD desktop native upstream/helix-db | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "trees=$(git ls-tree HEAD desktop native upstream/helix-db | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+          # The personal Mac build creates desktop/dist after cache restore.
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            echo "ui=$(git rev-parse HEAD:upstream/foundry)" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Restore compiled native dependencies
         if: runner.os != 'Linux'
@@ -126,7 +129,7 @@ jobs:
             desktop/target/release/.fingerprint
             desktop/target/release/build
             desktop/target/release/deps
-          key: ${{ matrix.cache_prefix }}-${{ runner.arch }}-rust-${{ steps.native-source.outputs.trees }}-${{ hashFiles('desktop/dist/**') }}
+          key: ${{ matrix.cache_prefix }}-${{ runner.arch }}-rust-${{ steps.native-source.outputs.trees }}-${{ steps.native-source.outputs.ui || hashFiles('desktop/dist/**') }}
           restore-keys: ${{ matrix.cache_prefix }}-${{ runner.arch }}-rust-
 
       - name: Rebuild local crates when reusing dependencies from another revision
@@ -142,7 +145,22 @@ jobs:
           subprocess.run(["cargo", "clean", "--release", *manifest,
                           *(arg for package in packages for arg in ("--package", package))], check=True)
 
+      - name: Set up Foundry's pinned Go toolchain
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: upstream/foundry/backend/go.mod
+          cache: false
+
+      - name: Build the Apple Silicon preview from source
+        if: runner.os == 'macOS'
+        run: ./scripts/build-macos-preview.sh
+
+      - name: Verify the patched Foundry framework keeps telemetry off
+        working-directory: upstream/foundry
+        run: ./node_modules/.bin/vitest run tests/unit/framework-privacy.test.ts
+
       - name: Compile the desktop and CLI executable
+        if: runner.os != 'macOS'
         run: cargo build --locked --release --manifest-path desktop/Cargo.toml
 
       - name: Save compiled native dependencies
@@ -164,6 +182,7 @@ jobs:
           cargo test --locked --release --manifest-path desktop/Cargo.toml --bin strandcase
 
       - name: Collect dependency licenses and notices
+        if: runner.os != 'macOS'
         run: python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt --covered-sources desktop/target/covered-sources > license-inventory.json
 
       - name: Save dependency license report
@@ -174,12 +193,6 @@ jobs:
             license-inventory.json
             THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
-
-      - name: Set up Foundry's pinned Go toolchain
-        uses: actions/setup-go@v6
-        with:
-          go-version-file: upstream/foundry/backend/go.mod
-          cache: false
 
       - name: Prepare the Windows Foundry and Node runtime and redistribution materials
         if: runner.os == 'Windows'
@@ -192,6 +205,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Package the native executable
+        if: runner.os != 'macOS'
         working-directory: desktop
         env:
           BUNDLE_FORMAT: ${{ matrix.bundle }}
@@ -204,7 +218,7 @@ jobs:
           npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
             --ci --no-binary-patching --bundles "$BUNDLE_FORMAT" --config "$config"
 
-      - name: Free compiled Rust intermediates before building the workspace
+      - name: Free compiled Rust intermediates after packaging
         if: runner.os != 'Windows'
         run: rm -rf desktop/target/release/{deps,build,incremental}
 
@@ -260,15 +274,6 @@ jobs:
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf -- "$db"' EXIT
           HELIX_TEST_ROOT_DSN="root@unix($db/mysql.sock)/" go test -mod=readonly ./store -run '^TestStrandcasePortableRevisionSourceScope$'
-
-      - name: Build the Apple Silicon workspace app and disk image
-        if: runner.os == 'macOS'
-        run: |
-          app=desktop/target/release/bundle/macos/Strandcase.app
-          python scripts/packaging/prepare_macos_runtime.py --app "$app" \
-            --work-dir "$RUNNER_TEMP/strandcase-build" --cache-dir "$RUNNER_TEMP/strandcase-inputs"
-          python scripts/packaging/build_macos_dmg.py "$app" desktop/target/release/bundle/dmg
-          shasum -a 256 desktop/target/release/bundle/dmg/*.dmg
 
       - name: Run the installed Mac agent recipe without Go and verify both app signatures
         if: runner.os == 'macOS'
