@@ -38,6 +38,7 @@ const types =
   '[types.Lab]\ndescription = "A lab."\n[types.Observatory]\ndescription = "An observatory."';
 const route =
   '[extractions.documents]\ndocuments = ["set"]\nlinks = ["sponsors"]\n[extractions.documents.types.Lab]\ncreate = true\n[extractions.documents.types.Observatory]\ncreate = true';
+const mappingsHeader = 'version = "draft"\nontology = "draft"\n\n';
 const version: OntologyVersion = {
   id: "v1",
   version: 1,
@@ -49,8 +50,10 @@ const version: OntologyVersion = {
     format: "agent_bundle",
     status: "done",
     ontology_toml: 'version = "draft"\n' + types + "\n" + link,
-    mappings_toml: 'version = "draft"\nontology = "draft"\n' + route,
+    mappings_toml: mappingsHeader + route,
     draft: {
+      mappings_toml: mappingsHeader + route,
+      ontology_toml: 'version = "draft"\n' + types + "\n" + link,
       draft: {
         items: {
           "extraction.documents": { status: "proposed", toml: route },
@@ -91,6 +94,7 @@ function revision(parent: OntologyVersion): OntologyVersion {
 }
 
 function page({
+  qc = new QueryClient(),
   model = "local",
   v = version,
   files = [upload],
@@ -100,6 +104,7 @@ function page({
   grantee = false,
   role = "owner",
 }: {
+  qc?: QueryClient;
   model?: string;
   v?: OntologyVersion;
   files?: FoundryDocument[];
@@ -109,7 +114,6 @@ function page({
   grantee?: boolean;
   role?: "owner" | "admin" | "member";
 } = {}) {
-  const qc = new QueryClient();
   qc.setQueryData(ontologyQueries.version("ws", "o", v.id).queryKey, {
     version: v,
   });
@@ -169,6 +173,84 @@ function page({
   );
 }
 describe("reopening a portable document draft", () => {
+  it("compares each saved revision with its own parent and links to its cited sources", () => {
+    const parentKey = ontologyQueries.version("ws", "o", version.id).queryKey;
+    const child = revision(version);
+    const changedRoute = route.replace("create = true", "create = false");
+    const draft = version.definition!.draft as {
+      draft: { items: Record<string, unknown> };
+    };
+    child.version = 4; // Other children can be saved from this parent.
+    child.definition = {
+      ...child.definition,
+      mappings_toml: mappingsHeader + changedRoute,
+      draft: {
+        ...draft,
+        mappings_toml: mappingsHeader + changedRoute,
+        draft: {
+          ...draft.draft,
+          items: {
+            ...draft.draft.items,
+            "extraction.documents": {
+              status: "user_edited",
+              basis: "process",
+              toml: changedRoute,
+            },
+          },
+        },
+      },
+    };
+    for (const model of ["local", ""]) {
+      const qc = new QueryClient();
+      const open = (tab: string) => page({ qc, v: child, tab, model });
+      expect(open("sources")).toContain('id="tab-tab-changes"');
+      expect(qc.getQueryState(parentKey)).toBeUndefined();
+      expect(open("changes")).toContain("Loading the parent version");
+      qc.setQueryData(parentKey, { version });
+      const html = open("changes");
+      expect(html).toContain('aria-label="Entity creation changes"');
+      expect(html).toContain(
+        'scope="row">Lab</th><td>Can create new entities</td><td>Match existing entities only</td>',
+      );
+      expect(html).not.toContain('scope="row">Observatory');
+      expect(html).toContain('href="/ontology/o/versions/v1"');
+      expect(html).toContain(
+        'href="/ontology/o/versions/v1_child?tab=sources"',
+      );
+    }
+  });
+  it("keeps an inaccessible or incompatible parent out of the comparison", () => {
+    const qc = new QueryClient();
+    const v = revision(version);
+    const tab = "changes";
+    const queryKey = ontologyQueries.version("ws", "o", version.id).queryKey;
+    expect(page({ v: version, tab })).not.toContain('id="tab-tab-changes"');
+    for (const html of [
+      page({ qc, v, tab, grantee: true }),
+      page({ qc, v: { ...v, evidenceWithheld: true }, tab }),
+      page({ qc, v: { ...v, ontologyId: "other" }, tab }),
+    ])
+      expect(html).not.toContain('id="tab-tab-changes"');
+    expect(qc.getQueryState(queryKey)).toBeUndefined();
+    const open = () => page({ qc, v, tab });
+    for (const parent of [
+      null,
+      { ...version, evidenceWithheld: true },
+      { ...version, workspaceId: "other" },
+    ]) {
+      qc.setQueryData(queryKey, { version: parent });
+      const html = open();
+      expect(html).toContain("unavailable for comparison");
+      expect(html).not.toContain('href="/ontology/o/versions/v1"');
+    }
+    // A denied refetch can leave data from an earlier successful read in the cache.
+    qc.setQueryData(queryKey, { version });
+    qc.getQueryCache()
+      .find({ queryKey })!
+      .setState({ status: "error", error: new Error("access denied") });
+    expect(open()).toContain("unavailable for comparison");
+    expect(open()).not.toContain("access denied");
+  });
   it("renders the stored schema, selected route and linked evidence as text", () => {
     const bundle = readAgentBundle(version.definition);
     expect(
