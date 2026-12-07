@@ -54,7 +54,8 @@ export PATH="$(dirname "$rustc_path"):$go_root/bin:$PATH"
 export GOTOOLCHAIN=local
 [[ "$(go env GOVERSION)" == "$go_pin" && "$(go env GOHOSTARCH)" == arm64 ]] ||
   fail "Select native $go_pin on PATH."
-rustc -vV | grep -qx 'host: aarch64-apple-darwin' || fail "Select a native arm64 rustup installation."
+rust_host=$(rustc --print host-tuple)
+[[ "$rust_host" == aarch64-apple-darwin ]] || fail "Rust targets $rust_host. Select a native arm64 rustup installation."
 export MACOSX_DEPLOYMENT_TARGET
 MACOSX_DEPLOYMENT_TARGET=$(node -p 'require("./desktop/tauri.conf.json").bundle.macOS.minimumSystemVersion')
 export NEXT_TELEMETRY_DISABLED=1
