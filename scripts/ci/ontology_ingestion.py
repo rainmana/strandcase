@@ -6,11 +6,27 @@ import json
 import time
 from urllib.parse import urlsplit
 
-from scripts.ci import smoke_foundry_workspace as workspace
+from scripts.ci import review_evidence, smoke_foundry_workspace as workspace
 
-GOAL = ("Track which Lab sponsors which Observatory in the uploaded exhibit note. "
-        "Read the named labs and observatories from the document, and record the sponsors "
+GOAL = ("Track which Lab sponsors which Observatory in the uploaded exhibit notes. "
+        "Read the named labs and observatories from both documents, and record each sponsors "
         "relationship with its original quotation and the year when given.")
+
+
+@dataclass(frozen=True)
+class ExhibitNote:
+    filename: str
+    observatory: str
+    quote: str
+    text: str
+
+
+CEDAR_QUOTE = "Alder Lab sponsors Cedar Observatory in 2027."
+NOTES = (
+    ExhibitNote("source.txt", "Birch Observatory", review_evidence.QUOTE, review_evidence.TEXT),
+    ExhibitNote("funding-register.txt", "Cedar Observatory", CEDAR_QUOTE,
+                "Grant register – archivist’s entry.\n" + CEDAR_QUOTE + "\nEnd of entry.\n"),
+)
 
 
 @dataclass(frozen=True)
@@ -18,7 +34,7 @@ class WorkspaceCase:
     workspace_id: str
     ontology_id: str
     document_set_id: str
-    document_id: str
+    document_ids: dict[str, str]
     version_id: str
     load_id: str
 
@@ -72,19 +88,31 @@ def configure_model(api, ws, origin, model, timeout=180):
     raise TimeoutError("Timed out waiting for the workspace model probe")
 
 
-def upload(client, api, ws):
+def upload_notes(client, api, ws, notes):
     ontology = workspace.action(client, "create_ontology", "workspace:" + ws, {
         "name": "Observatory sponsorship", "database": {"name": "Observatory records", "slug": "observatory-records",
                                                         "project_name": "Exhibit investigation"},
     })["id"]
     target = f"ontology:{ws}/{ontology}"
     docset = workspace.action(client, "create_document_set", target, {"name": "Exhibit notes"})["id"]
-    doc, _ = workspace.upload_document(client, target, docset)
-    path = f"/v1/workspaces/{ws}/foundry/documents/{doc}"
-    api.call("POST", path + ":complete", {})
-    if api.call("GET", path + ":content").get("text") != workspace.CONTENT.decode("utf-8"):
-        raise RuntimeError("The completed upload differs from the exhibit note")
-    return ontology, docset, doc
+    document_ids = {}
+    for note in notes:
+        doc, _ = workspace.upload_document(client, target, docset, note.text.encode("utf-8"), name=note.filename)
+        path = f"/v1/workspaces/{ws}/foundry/documents/{doc}"
+        completed = api.call("POST", path + ":complete", {})["document"]
+        if (completed["id"] != doc or completed["setId"] != docset or completed["name"] != note.filename
+                or completed["status"] != "uploaded" or api.call("GET", path + ":content").get("text") != note.text):
+            raise RuntimeError(f"The completed upload differs from {note.filename}")
+        document_ids[note.filename] = doc
+    if len(set(document_ids.values())) != len(notes):
+        raise RuntimeError("Each exhibit note must have a distinct document ID")
+    return ontology, docset, document_ids
+
+
+def upload(client, api, ws):
+    # The portable draft adds its own PDF alongside the original exhibit note.
+    ontology, docset, document_ids = upload_notes(client, api, ws, NOTES[:1])
+    return ontology, docset, document_ids[NOTES[0].filename]
 
 
 def generate_version(api, base, goal, docset, *, load, timeout):
@@ -117,7 +145,7 @@ def generate_version(api, base, goal, docset, *, load, timeout):
     raise RuntimeError(f"Ontology generation did not finish within {timeout}s")
 
 
-def generate_and_load(api, ws, ontology, docset, doc, timeout=420):
+def generate_and_load(api, ws, ontology, docset, document_ids, timeout=420):
     base = f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}"
     deadline = time.monotonic() + timeout
     _, version_id = generate_version(api, base, GOAL, docset, load=True, timeout=timeout)
@@ -128,13 +156,14 @@ def generate_and_load(api, ws, ontology, docset, doc, timeout=420):
             if load["status"] != "ready" or not load.get("current"):
                 raise RuntimeError(f"Native document load {load['id']} ended {load['status']}")
             result = api.call("GET", f"{base}/loads/{load['id']}")["load"]
-            if not any(s.get("setId") == docset and s.get("routed") and s.get("read") == 1
+            if not any(s.get("setId") == docset and s.get("routed") and s.get("read") == len(document_ids)
                        for s in result.get("documentSets", [])):
-                raise RuntimeError("The generated version did not route and extract the uploaded note")
-            review_doc = api.call("GET", f"{base}/documents/{doc}")["document"]
-            if (review_doc.get("extraction") or {}).get("status") != "extracted":
-                raise RuntimeError("The uploaded document has no successful extraction in the current load")
-            return WorkspaceCase(ws, ontology, docset, doc, version_id, load["id"])
+                raise RuntimeError("The generated version did not route and read every exhibit note")
+            for filename, doc in document_ids.items():
+                review_doc = api.call("GET", f"{base}/documents/{doc}")["document"]
+                if review_doc["id"] != doc or (review_doc.get("extraction") or {}).get("status") != "extracted":
+                    raise RuntimeError(f"{filename} has no successful extraction in the current load")
+            return WorkspaceCase(ws, ontology, docset, document_ids, version_id, load["id"])
         time.sleep(0.5)
     raise TimeoutError(f"Generated version {version_id} did not finish loading")
 
@@ -143,5 +172,5 @@ def prepare(client, backend_port, owner_token, model_url, model_name):
     ws = workspace.tool(client, "helix_list_workspaces", {})["workspaces"][0]["id"]
     api = OwnerAPI(backend_port, owner_token)
     configure_model(api, ws, model_url, model_name)
-    ontology, docset, doc = upload(client, api, ws)
-    return generate_and_load(api, ws, ontology, docset, doc)
+    ontology, docset, document_ids = upload_notes(client, api, ws, NOTES)
+    return generate_and_load(api, ws, ontology, docset, document_ids)
