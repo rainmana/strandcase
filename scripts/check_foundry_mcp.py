@@ -98,9 +98,11 @@ class FoundryClient:
         headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
                    "Authorization": "Bearer " + self.token}
         if modern:
-            # The 2026-07-28 protocol discovers the server statelessly, independent of initialize.
+            # The 2026-07-28 protocol sends client capabilities with each stateless request.
             version = "2026-07-28"
             headers.update({"MCP-Protocol-Version": version, "Mcp-Method": method})
+            if method == "tools/call":
+                headers["Mcp-Name"] = params["name"]
             params["_meta"] = {
                 "io.modelcontextprotocol/protocolVersion": version,
                 "io.modelcontextprotocol/clientInfo": CLIENT,

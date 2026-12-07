@@ -236,6 +236,7 @@ Original license and attribution files remain alongside their sources. Strandcas
 - [x] Draft an ontology from notes and text-based PDFs with local Ollama. With the model offline, toggle whether a rule can create entities, save a child version, compare it with its parent and reopen the original PDF citations. [Portable drafts and revisions](docs/AGENT.md#revise-a-saved-extraction-rule-offline)
 - [x] Use Jev-compatible endpoints for evidence decisions and OpenAI-compatible endpoints for text generation. [Model support](docs/MODELS.md)
 - [x] Install the optional full Helix agent on Ubuntu 24.04 amd64 for extraction and cited Ask. [Ubuntu agent](docs/AGENT.md#use-the-full-ontology-agent-on-ubuntu)
+- [x] Poll a graph-backed Ask question from an MCP client on Ubuntu, cancel a pending question, and recover the saved answer and its original source passage after restarting Strandcase. [Ask tasks](docs/MCP.md#follow-an-ask-question-as-an-mcp-task)
 - [x] Remove Foundry’s Databuddy tracker and HelixDB’s product-metrics dependency. [Removal and network checks](docs/PARITY.md)
 - [x] Build and test native installers in GitHub Actions for Ubuntu amd64, Apple Silicon and Windows x64. An approved manual run can retain just the Mac installer and report its SHA-256 checksum. [Personal Mac build](#build-the-apple-silicon-disk-image) · [Installer downloads](#download-a-tested-installer)
 
