@@ -1,4 +1,4 @@
-"""Build a document-only ontology through the native workspace owner's public APIs."""
+"""Build an ontology from documents and optionally a synced table through the owner's public APIs."""
 
 from dataclasses import dataclass
 from http.client import HTTPConnection
@@ -7,6 +7,7 @@ import time
 from urllib.parse import urlsplit
 
 from scripts.ci import review_evidence, smoke_foundry_workspace as workspace
+from scripts.ci.registry_connector import Registry, sync_registry
 
 GOAL = ("Track which Lab sponsors which Observatory in the uploaded exhibit notes. "
         "Read the named labs and observatories from both documents, and record each sponsors "
@@ -37,6 +38,7 @@ class WorkspaceCase:
     document_ids: dict[str, str]
     version_id: str
     load_id: str
+    registry: Registry | None = None
 
 
 class OwnerAPI:
@@ -115,9 +117,10 @@ def upload(client, api, ws):
     return ontology, docset, document_ids[NOTES[0].filename]
 
 
-def generate_version(api, base, goal, docset, *, load, timeout):
+def generate_version(api, base, goal, docset, *, load, timeout, registry=None):
+    connectors = {"connectorIds": [registry.connector_id]} if registry else {"noConnectors": True}
     generation = api.call("POST", base + ":generate", {
-        "goal": goal, "noConnectors": True, "documentSetIds": [docset], "loadWhenReady": load,
+        "goal": goal, **connectors, "documentSetIds": [docset], "loadWhenReady": load,
     })["generation"]["id"]
     path = f"{base}/generations/{generation}"
     deadline = time.monotonic() + timeout
@@ -145,10 +148,13 @@ def generate_version(api, base, goal, docset, *, load, timeout):
     raise RuntimeError(f"Ontology generation did not finish within {timeout}s")
 
 
-def generate_and_load(api, ws, ontology, docset, document_ids, timeout=420):
+def generate_and_load(api, ws, ontology, docset, document_ids, timeout=420, *, registry=None):
     base = f"/v1/workspaces/{ws}/foundry/ontologies/{ontology}"
     deadline = time.monotonic() + timeout
-    _, version_id = generate_version(api, base, GOAL, docset, load=True, timeout=timeout)
+    goal = GOAL
+    if registry:
+        goal += " Map each registry lab by name and retain its ID and city from the synced table."
+    _, version_id = generate_version(api, base, goal, docset, load=True, timeout=timeout, registry=registry)
     while time.monotonic() < deadline:
         loads = api.call("GET", base + "/loads").get("loads", [])
         load = next((r for r in loads if r["versionId"] == version_id), None)
@@ -163,14 +169,19 @@ def generate_and_load(api, ws, ontology, docset, document_ids, timeout=420):
                 review_doc = api.call("GET", f"{base}/documents/{doc}")["document"]
                 if review_doc["id"] != doc or (review_doc.get("extraction") or {}).get("status") != "extracted":
                     raise RuntimeError(f"{filename} has no successful extraction in the current load")
-            return WorkspaceCase(ws, ontology, docset, document_ids, version_id, load["id"])
+            return WorkspaceCase(ws, ontology, docset, document_ids, version_id, load["id"], registry)
         time.sleep(0.5)
     raise TimeoutError(f"Generated version {version_id} did not finish loading")
 
 
-def prepare(client, backend_port, owner_token, model_url, model_name):
+def prepare(client, backend_port, owner_token, model_url, model_name, registry_source=None):
     ws = workspace.tool(client, "helix_list_workspaces", {})["workspaces"][0]["id"]
     api = OwnerAPI(backend_port, owner_token)
     configure_model(api, ws, model_url, model_name)
     ontology, docset, document_ids = upload_notes(client, api, ws, NOTES)
-    return generate_and_load(api, ws, ontology, docset, document_ids)
+    registry = None
+    if registry_source is not None:
+        with registry_source as config:
+            registry = sync_registry(client, api, ws, config)
+        # From here on the agent can only use the snapshot copied into this workspace.
+    return generate_and_load(api, ws, ontology, docset, document_ids, registry=registry)

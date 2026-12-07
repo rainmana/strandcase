@@ -363,7 +363,7 @@ jobs:
           env PATH=/usr/sbin:/usr/bin:/bin /usr/bin/python3 scripts/ci/smoke_foundry_workspace.py /usr/bin/strandcase \
             --installed-site --review-evidence --title-client "$RUNNER_TEMP/read-foundry-title"
 
-      - name: Verify discovery and saved ontology revisions with the per-user agent
+      - name: Verify mixed MySQL and document evidence with the per-user agent
         if: runner.os == 'Linux'
         timeout-minutes: 15
         run: |
@@ -374,7 +374,7 @@ jobs:
           agent="$XDG_DATA_HOME/strandcase/agents/ontology-agent/0.1.5-linux-amd64"
           python scripts/check_telemetry.py "$agent/ontology-agent" "$agent/extract" "$agent/ingest-mapped"
           env PATH=/usr/sbin:/usr/bin:/bin strace -f -qq -e trace=connect -o "$RUNNER_TEMP/ontology-connect.trace" \
-            /usr/bin/python3 scripts/ci/smoke_ontology_agent.py /usr/bin/strandcase --expect-installed "$agent/ontology-agent"
+            /usr/bin/python3 scripts/ci/smoke_ontology_agent.py /usr/bin/strandcase --expect-installed "$agent/ontology-agent" --with-registry
           python scripts/ci/check_loopback_trace.py "$RUNNER_TEMP/ontology-connect.trace"
 
       - name: Open and close the installed Foundry workspace through Tauri
