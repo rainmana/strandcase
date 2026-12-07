@@ -448,7 +448,7 @@ jobs:
       - name: Retain the tested native package
         id: installer
         if: >-
-          github.event_name == 'workflow_dispatch' && inputs.retain_installers &&
+          github.event_name == 'workflow_dispatch' && toJSON(inputs.retain_installers) == 'true' &&
           (inputs.installer_scope == 'All platforms' ||
           (inputs.installer_scope == 'Apple Silicon Mac only' && runner.os == 'macOS'))
         uses: actions/upload-artifact@v4
