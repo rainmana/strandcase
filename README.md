@@ -16,7 +16,7 @@ For browser access, run the installed `strandcase.exe workspace --site` and open
 
 ## Install on Apple Silicon
 
-The Tauri preview runs on M-series MacBooks. The app declares macOS 13.5 as its minimum, and CI tests installation and Finder launch on macOS 15. The current personal install is a disk image you build from source. Its app uses an ad hoc signature. Public distribution awaits license review, Developer ID signing and Apple notarization. [Build the Mac preview](#build-the-apple-silicon-disk-image)
+The Tauri preview runs on M-series MacBooks. The app declares macOS 13.5 as its minimum, and CI tests installation and Finder launch on macOS 15. You can build the disk image on your Mac. Merge builds test the image and retain license reports. A maintainer can make an approved image downloadable through a manual Actions run. The preview app is ad hoc signed. Gatekeeper may block a copy downloaded from GitHub. A Developer ID signature and Apple notarization are still pending. [Build the Mac preview](#build-the-apple-silicon-disk-image) · [Installer downloads](#download-a-tested-installer)
 
 The build directions include the MySQL runtime. If you already have a disk image, run `brew install mysql@8.4` to install the database prerequisite. Open the image, drag **Strandcase** to **Applications**, then open **Strandcase** in Finder. It starts Foundry, owner MCP and a private MySQL instance for your account. Quitting the app stops the workspace.
 
@@ -79,7 +79,7 @@ The executable is `desktop/target/release/strandcase` or `strandcase.exe` on Win
 
 The build matrix assembles a Debian package on Linux, an Apple Silicon disk image on macOS and a per-user NSIS installer on Windows. The Mac app declares macOS 13.5 as its minimum for the bundled Node runtime. The workspace CI target is macOS 15 on Apple Silicon. The Windows build expects the system WebView2 Runtime. Each package includes the upstream attribution, its target dependency inventory, and the license and NOTICE texts collected from the installed Cargo and npm packages. CI installs the full Debian package and its declared dependencies with APT, mounts the Mac disk image and copies its app or installs the Windows package, then runs graph and web smoke tests against the packaged executable. Linux checks the rendered sample. macOS and Windows check for an app window when the runner has an interactive desktop.
 
-Pull requests and pushes to `main` retain the dependency reports. After approving distribution of a particular revision, a maintainer can run **Strandcase build** manually on that revision and select **Retain tested native packages after license approval**. That decision includes the component-level redistribution checks listed in [Licensing](docs/LICENSING.md). The run provides a Debian package, an Apple Silicon disk image and a Windows installer as Actions artifacts. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
+Pull requests and pushes to `main` retain the dependency reports. A manual run can also retain tested packages for the approved platforms. [Installer downloads](#download-a-tested-installer)
 
 For manual Linux and Windows packaging, generate the reports from the repository root. The example below bundles the Linux desktop. The Apple Silicon preview build generates its own reports.
 
@@ -90,6 +90,15 @@ npm exec --yes --package=@tauri-apps/cli@2.12.6 -- tauri bundle \
   --ci --no-binary-patching --bundles deb \
   --config '{"bundle":{"resources":{"../license-inventory.json":"licenses/dependency-inventory.json","../THIRD-PARTY-NOTICES.txt":"licenses/THIRD-PARTY-NOTICES.txt","target/covered-sources/":"licenses/covered-sources/"}}}'
 ```
+
+### Download a tested installer
+
+For a Mac download, a maintainer first reviews redistribution of the standard Apple Silicon package for the selected revision. An installer artifact in this public repository is available to signed-in users with read access. [Mac distribution terms](docs/LICENSING.md#apple-silicon-workspace-distribution) · [Outstanding review](docs/LICENSING.md#external-redistribution-review)
+
+1. Open **Actions → Strandcase build → Run workflow** and select the reviewed branch or tag.
+2. Choose **Apple Silicon Mac only**, check **Retain tested native packages after license approval**, and run the workflow. Choose **All platforms** only when distributing all three installers has been approved.
+3. After the Mac job passes, open **Download the installer ZIP** in the job summary, or select `strandcase-macos-15-ARM64` under **Artifacts** on the run page. Extract the ZIP. To verify the disk image, run `shasum -a 256` on the extracted DMG and compare the digest with the Mac job summary for that commit.
+4. Install MySQL with `brew install mysql@8.4`, open the DMG, drag **Strandcase** into **Applications**, and launch it from Finder. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
 
 ### Build the Windows workspace installer
 

@@ -6,6 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      installer_scope:
+        description: Installers to retain if license approval is checked
+        type: choice
+        default: All platforms
+        options:
+          - All platforms
+          - Apple Silicon Mac only
       retain_installers:
         description: Retain tested native packages after license approval
         type: boolean
@@ -439,9 +446,37 @@ jobs:
         run: ./scripts/ci/smoke_windows_window.ps1 -Binary $env:STRANDCASE_BINARY -S3Check "$env:RUNNER_TEMP/check-foundry-s3.exe"
 
       - name: Retain the tested native package
-        if: github.event_name == 'workflow_dispatch' && inputs.retain_installers
+        id: installer
+        if: >-
+          github.event_name == 'workflow_dispatch' && inputs.retain_installers &&
+          (inputs.installer_scope == 'All platforms' ||
+          (inputs.installer_scope == 'Apple Silicon Mac only' && runner.os == 'macOS'))
         uses: actions/upload-artifact@v4
         with:
           name: strandcase-${{ matrix.os }}-${{ runner.arch }}
           path: ${{ matrix.package_path }}
           if-no-files-found: error
+
+      - name: Show how to obtain the tested Mac disk image
+        if: runner.os == 'macOS'
+        env:
+          INSTALLER_URL: ${{ steps.installer.outputs.artifact-url }}
+        run: |
+          cd desktop/target/release/bundle/dmg
+          shopt -s nullglob
+          images=(*.dmg)
+          [[ ${#images[@]} -eq 1 ]]
+          {
+            echo '### Apple Silicon disk image'
+            echo
+            if [[ -n "$INSTALLER_URL" ]]; then
+              printf '[Download the installer ZIP](%s). Extract it and open the DMG.\n' "$INSTALLER_URL"
+            else
+              printf 'This run did not retain an installer. [Build this revision on your Mac](%s/%s/blob/%s/README.md#build-the-apple-silicon-disk-image).\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            fi
+            echo
+            printf 'DMG SHA-256 for commit `%s`\n\n' "$GITHUB_SHA"
+            echo '```text'
+            shasum -a 256 "${images[0]}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
