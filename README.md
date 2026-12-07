@@ -16,21 +16,19 @@ For browser access, run the installed `strandcase.exe workspace --site` and open
 
 ## Install on Apple Silicon
 
-Install the MySQL 8.4 prerequisite with Homebrew, then open the Strandcase disk image and drag **Strandcase** to **Applications**.
+The Tauri preview runs on M-series MacBooks. The app declares macOS 13.5 as its minimum, and CI tests installation and Finder launch on macOS 15. The current personal install is a disk image you build from source. Its app uses an ad hoc signature. Public distribution awaits license review, Developer ID signing and Apple notarization. [Build the Mac preview](#build-the-apple-silicon-disk-image)
 
-```sh
-brew install mysql@8.4
-```
+The build directions include the MySQL runtime. If you already have a disk image, run `brew install mysql@8.4` to install the database prerequisite. Open the image, drag **Strandcase** to **Applications**, then open **Strandcase** in Finder. It starts Foundry, owner MCP and a private MySQL instance for your account. Quitting the app stops the workspace.
 
-Open **Strandcase** in Finder. It starts Foundry and a private MySQL instance. Quit the app to stop the workspace. The engineering-preview application uses an ad hoc signature. A public distribution will need Developer ID signing and Apple notarization.
+You can upload documents and reopen existing PDF citations without a model. Generating a portable draft uses a local Ollama model. For full extraction and graph-backed Ask, the optional ARM64 Linux agent runs through Apple’s Virtualization framework and still awaits qualification on a physical Mac. [Portable drafts](docs/AGENT.md#draft-an-ontology-from-documents-on-windows-macos-or-linux) · [Optional Mac agent](docs/AGENT.md#run-the-linux-agent-on-apple-silicon)
 
-To use the browser and MCP instead of opening the desktop window, run the following command.
+For a browser and MCP session, quit the desktop app and run the following command.
 
 ```sh
 /Applications/Strandcase.app/Contents/MacOS/strandcase workspace --site
 ```
 
-Open `http://localhost:3000` for Foundry. MCP clients connect to `http://localhost:8081/mcp` with the owner token. Your workspace lives in `~/Library/Application Support/Strandcase/workspace`. A plain-text file can be uploaded and reopened in a fresh document set before choosing a model. [Owner credentials and backup](docs/MCP.md#start-a-persistent-workspace-on-apple-silicon)
+Open `http://localhost:3000` for Foundry. MCP clients connect to `http://localhost:8081/mcp` with the owner token. Your workspace lives in `~/Library/Application Support/Strandcase/workspace`. [Owner credentials and backup](docs/MCP.md#start-a-persistent-workspace-on-apple-silicon)
 
 ## Install the Ubuntu workspace
 
@@ -47,8 +45,6 @@ For extraction and cited Ask on **Ubuntu 24.04 amd64**, close Strandcase and run
 ```sh
 strandcase-install-ontology-agent
 ```
-
-On **Apple Silicon**, the app can host the ARM64 Linux agent using Apple’s Virtualization framework. The standard Mac package includes an opt-in installer for the guest. You can also assemble a personal disk image that carries it. This path uses local Ollama and is awaiting physical Mac qualification. [Install the Mac agent](docs/AGENT.md#run-the-linux-agent-on-apple-silicon)
 
 To check an installed Ollama model before using it, run `strandcase-title-agent -model 'MODEL:TAG' -probe-title`. For evidence classification with Jev or text generation with Venice and other OpenAI-compatible providers, use the installed model CLI on any of the three platforms. [Model commands and token limits](docs/MODELS.md) · [Local titles and the six-case evaluation](docs/AGENT.md)
 
@@ -85,7 +81,7 @@ The build matrix assembles a Debian package on Linux, an Apple Silicon disk imag
 
 Pull requests and pushes to `main` retain the dependency reports. After approving distribution of a particular revision, a maintainer can run **Strandcase build** manually on that revision and select **Retain tested native packages after license approval**. That decision includes the component-level redistribution checks listed in [Licensing](docs/LICENSING.md). The run provides a Debian package, an Apple Silicon disk image and a Windows installer as Actions artifacts. [Build runs](https://github.com/rainmana/strandcase/actions/workflows/build.yml)
 
-To package a locally compiled release, generate the reports from the repository root, then run the same bundler used by CI. Use `app` for a base Mac bundle. The Windows installer needs the workspace resources prepared below.
+For manual Linux and Windows packaging, generate the reports from the repository root. The example below bundles the Linux desktop. The Apple Silicon preview build generates its own reports.
 
 ```sh
 python scripts/inventory.py --notices THIRD-PARTY-NOTICES.txt --covered-sources desktop/target/covered-sources > license-inventory.json
@@ -110,20 +106,33 @@ Pop-Location
 
 ### Build the Apple Silicon disk image
 
-On an Apple Silicon Mac, build the release executable and base Tauri bundle as above using `--bundles app`. From the repository root, run the following with Python 3.11+, Go 1.26.3, Node 24, pnpm 10.17.0 and the Xcode command line tools.
+Open Terminal on your Apple Silicon Mac (`uname -m` should print `arm64`). On a fresh Mac, run `xcode-select --install` and finish installing the Command Line Tools. Install Homebrew and follow its shell setup instructions so `brew` is available in Terminal. [Homebrew](https://brew.sh/)
+
+Install the build tools and the MySQL runtime, and put the Homebrew tools on this shell’s path. The builder uses Python 3.11 or later, Node 24, and the repository’s pinned Rust, Go and pnpm versions.
+
+```sh
+brew install cmake go node@24 python@3.13 rustup mysql@8.4
+export PATH="$(brew --prefix node@24)/bin:$(brew --prefix rustup)/bin:$(brew --prefix python@3.13)/libexec/bin:$PATH"
+```
+
+From the directory where you want to keep the source, run the following. For an existing checkout, run the build command from its root.
+
+```sh
+git clone https://github.com/rainmana/strandcase.git
+cd strandcase
+./scripts/build-macos-preview.sh
+```
+
+The first build downloads tools and dependencies. It produces a disk image containing the Tauri app, Foundry, the local services, and third-party notices and applicable source archives. Open the image and drag **Strandcase** to **Applications**. CI mounts the same image and checks the installed app’s signature, files and workspace behavior. [Build workflow](.github/workflows/build.yml)
+
+```sh
+open desktop/target/release/bundle/dmg/Strandcase-0.1.0-dev-macOS-arm64.dmg
+```
+
+For a personal DMG with the Linux agent already inside, run the following on a Mac after building the preview. The packager verifies the assets, re-signs the personal app ad hoc with the virtualization entitlement, and leaves the standard distribution guest-free. Use a local copy of the app you want to package. The resulting DMG still requires the Mac workspace’s MySQL 8.4 prerequisite. [Guest licensing](docs/LICENSING.md#apple-silicon-agent-guest)
 
 ```sh
 app=desktop/target/release/bundle/macos/Strandcase.app
-python3 scripts/packaging/prepare_macos_runtime.py --app "$app" \
-  --work-dir desktop/target/workspace-build --cache-dir desktop/target/workspace-inputs
-python3 scripts/packaging/build_macos_dmg.py "$app" desktop/target/release/bundle/dmg
-```
-
-The app contains third-party notices and applicable source archives in `Contents/Resources/licenses`. The build checks the signatures and exact file hashes inside the assembled app. CI repeats those checks on the app installed from the disk image. [Build workflow](.github/workflows/build.yml)
-
-For a personal DMG with the Linux agent already inside, run the following on a Mac with a prepared workspace app. The packager verifies the assets, re-signs the personal app ad hoc with the virtualization entitlement, and leaves the standard distribution guest-free. Use a local copy of the app you want to package. The resulting DMG still requires the Mac workspace’s MySQL 8.4 prerequisite. [Guest licensing](docs/LICENSING.md#apple-silicon-agent-guest)
-
-```sh
 python3 scripts/packaging/build_apple_vm_guest.py --output desktop/target/apple-guest
 python3 scripts/packaging/prepare_macos_runtime.py --app "$app" --vm-assets desktop/target/apple-guest
 python3 scripts/packaging/build_macos_dmg.py "$app" desktop/target/personal-dmg
