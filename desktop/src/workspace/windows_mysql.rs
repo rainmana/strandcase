@@ -1,5 +1,5 @@
 //! Oracle MySQL 8.4 for a private Windows workspace. MySQL is installed separately.
-use super::{Services, command, file_arg};
+use super::{MYSQL_TIME_ZONE, Services, command, file_arg};
 use crate::Result;
 use std::env;
 use std::fs::{self, File};
@@ -147,6 +147,7 @@ pub(super) fn start(
 
     let mut db = server(&state.mysql);
     db.args([
+        MYSQL_TIME_ZONE,
         "--bind-address=127.0.0.1",
         "--skip-name-resolve",
         "--named-pipe=OFF",

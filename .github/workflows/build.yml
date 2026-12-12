@@ -363,13 +363,16 @@ jobs:
           env PATH=/usr/sbin:/usr/bin:/bin /usr/bin/python3 scripts/ci/smoke_foundry_workspace.py /usr/bin/strandcase \
             --installed-site --review-evidence --title-client "$RUNNER_TEMP/read-foundry-title"
 
-      - name: Verify mixed MySQL and document evidence with the per-user agent
+      - name: Verify saved Ask answers across a MySQL resync with the per-user agent
         if: runner.os == 'Linux'
         timeout-minutes: 15
         run: |
           XDG_DATA_HOME=$(mktemp -d /tmp/strandcase-addon-user.XXXXXXXX)
           export XDG_DATA_HOME
-          trap 'rm -rf -- "$XDG_DATA_HOME"' EXIT
+          previous_zone=$(timedatectl show --property=Timezone --value)
+          trap 'sudo timedatectl set-timezone "$previous_zone"; rm -rf -- "$XDG_DATA_HOME"' EXIT
+          # The workspace launches mysqld with a clean environment, so it sees the host time zone.
+          sudo timedatectl set-timezone America/Denver
           python scripts/ci/check_ontology_addon.py user
           agent="$XDG_DATA_HOME/strandcase/agents/ontology-agent/0.1.5-linux-amd64"
           python scripts/check_telemetry.py "$agent/ontology-agent" "$agent/extract" "$agent/ingest-mapped"

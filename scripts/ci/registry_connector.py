@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Capture a local MySQL registry through the owner API and verify its stored snapshot."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import time
 
@@ -48,7 +48,7 @@ def verify_registry(client, api, workspace_id, registry):
     table = _table(connector.get("tables", []))
     require(table["name"] == registry.table and table["syncId"] == registry.sync_id
             and int(table["rowCount"]) == 2 and table.get("syncedAt"),
-            "Foundry did not retain the two-row registry snapshot from the original sync")
+            "The connector does not show the expected two-row registry snapshot")
     sync = _read_sync(client, workspace_id, registry)
     require(sync["status"] == "succeeded" and sync["rows_synced"] == 2 and sync.get("finished_at"),
             "Registry sync history did not confirm both rows")
@@ -69,7 +69,23 @@ def sync_registry(client, api, workspace_id, config):
             sync = api.call("GET", f"{path}/{connector_id}")["connector"].get("lastSync")
             if not sync:
                 raise
-    registry = Registry(connector_id, sync["id"], table["name"])
+    return _wait_for_sync(client, api, workspace_id, Registry(connector_id, sync["id"], table["name"]))
+
+
+def resync_registry(client, api, workspace_id, previous):
+    """Sync the same connector again and verify its one changed row."""
+    sync = action(client, "sync_connector", f"connector:{workspace_id}/{previous.connector_id}", {})
+    require(sync["id"] != previous.sync_id, "The second sync returned the original sync ID")
+    registry = _wait_for_sync(client, api, workspace_id, replace(previous, sync_id=sync["id"]))
+    detail = api.call("GET", f"/v1/workspaces/{workspace_id}/foundry/connector-syncs/{sync['id']}")["sync"]
+    changes = detail.get("tables", [])
+    require(len(changes) == 1 and changes[0]["table"] == registry.table and changes[0]["kind"] == "changes"
+            and int(changes[0].get("updates", 0)) == 1 and int(changes[0].get("inserts", 0)) == 0
+            and int(changes[0].get("deletes", 0)) == 0, "The registry resync did not report exactly one updated row")
+    return registry
+
+
+def _wait_for_sync(client, api, workspace_id, registry):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         sync = _read_sync(client, workspace_id, registry)
