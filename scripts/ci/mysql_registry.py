@@ -60,19 +60,32 @@ def registry_database(mysql_dir=None):
                             "password": password, "disableTls": True, "tables": ["labs"]}}
 
         @contextmanager
-        def serve_registry(*, relocate=False):
+        def serve_registry(*, change=None):
+            spruce = b"LAB-002\tSpruce Lab\tWestport\n"
+            if change is None:
+                sql = None
+                rows = b"LAB-001\tAlder Lab\tNorthport\n" + spruce
+            elif change == "relocate":
+                sql = ("UPDATE registry.labs SET city = 'Southport' "
+                       "WHERE lab_id = 'LAB-001' AND city = 'Northport';\n")
+                rows = b"LAB-001\tAlder Lab\tSouthport\n" + spruce
+            elif change == "replace":
+                sql = ("START TRANSACTION;\n"
+                       "DELETE FROM registry.labs WHERE lab_id = 'LAB-001' AND city = 'Southport';\n"
+                       "INSERT INTO registry.labs VALUES ('LAB-003', 'Maple Lab', 'Eastport');\n"
+                       "COMMIT;\n")
+                rows = spruce + b"LAB-003\tMaple Lab\tEastport\n"
+            else:
+                raise ValueError(f"Unknown registry change: {change}")
             credentials.write_text(f"[client]\nuser=registry_reader\npassword={password}\n", encoding="ascii")
             credentials.chmod(0o600)
             startup = command.copy()
-            if relocate:
+            if sql:
                 # MySQL applies this private startup file before accepting clients.
-                # The connector keeps its original SELECT-only account on both visits.
-                edit = root / "relocate.sql"
-                edit.write_text("UPDATE registry.labs SET city = 'Southport' "
-                                "WHERE lab_id = 'LAB-001' AND city = 'Northport';\n", encoding="ascii")
+                # The connector keeps its original SELECT-only account on every visit.
+                edit = root / "change.sql"
+                edit.write_text(sql, encoding="ascii")
                 startup.append(f"--init-file={edit}")
-            city = "Southport" if relocate else "Northport"
-            rows = f"LAB-001\tAlder Lab\t{city}\nLAB-002\tSpruce Lab\tWestport\n".encode("ascii")
             with _running_registry(startup, check, rows, quiet):
                 credentials.unlink()
                 unix_socket.chmod(0o600)

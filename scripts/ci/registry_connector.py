@@ -72,16 +72,22 @@ def sync_registry(client, api, workspace_id, config):
     return _wait_for_sync(client, api, workspace_id, Registry(connector_id, sync["id"], table["name"]))
 
 
-def resync_registry(client, api, workspace_id, previous):
-    """Sync the same connector again and verify its one changed row."""
+def resync_registry(client, api, workspace_id, previous, *, change):
+    """Sync the same connector again and check the exact row changes."""
+    expected = {
+        "relocate": {"updates": 1, "inserts": 0, "deletes": 0},
+        "replace": {"updates": 0, "inserts": 1, "deletes": 1},
+    }[change]
     sync = action(client, "sync_connector", f"connector:{workspace_id}/{previous.connector_id}", {})
-    require(sync["id"] != previous.sync_id, "The second sync returned the original sync ID")
+    require(sync["id"] != previous.sync_id, "The registry resync returned the previous sync ID")
     registry = _wait_for_sync(client, api, workspace_id, replace(previous, sync_id=sync["id"]))
     detail = api.call("GET", f"/v1/workspaces/{workspace_id}/foundry/connector-syncs/{sync['id']}")["sync"]
     changes = detail.get("tables", [])
-    require(len(changes) == 1 and changes[0]["table"] == registry.table and changes[0]["kind"] == "changes"
-            and int(changes[0].get("updates", 0)) == 1 and int(changes[0].get("inserts", 0)) == 0
-            and int(changes[0].get("deletes", 0)) == 0, "The registry resync did not report exactly one updated row")
+    require(detail["id"] == registry.sync_id and detail["connectorId"] == registry.connector_id
+            and len(changes) == 1 and changes[0]["table"] == registry.table and changes[0]["kind"] == "changes",
+            "The registry resync did not report changes for the expected table")
+    counts = {key: int(changes[0].get(key, 0)) for key in expected}
+    require(counts == expected, f"Expected registry changes {expected}, got {counts}")
     return registry
 
 
