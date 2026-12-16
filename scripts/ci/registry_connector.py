@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Capture a local MySQL registry through the owner API and verify its stored snapshot."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import time
 
@@ -48,7 +48,7 @@ def verify_registry(client, api, workspace_id, registry):
     table = _table(connector.get("tables", []))
     require(table["name"] == registry.table and table["syncId"] == registry.sync_id
             and int(table["rowCount"]) == 2 and table.get("syncedAt"),
-            "Foundry did not retain the two-row registry snapshot from the original sync")
+            "The connector does not show the expected two-row registry snapshot")
     sync = _read_sync(client, workspace_id, registry)
     require(sync["status"] == "succeeded" and sync["rows_synced"] == 2 and sync.get("finished_at"),
             "Registry sync history did not confirm both rows")
@@ -69,7 +69,29 @@ def sync_registry(client, api, workspace_id, config):
             sync = api.call("GET", f"{path}/{connector_id}")["connector"].get("lastSync")
             if not sync:
                 raise
-    registry = Registry(connector_id, sync["id"], table["name"])
+    return _wait_for_sync(client, api, workspace_id, Registry(connector_id, sync["id"], table["name"]))
+
+
+def resync_registry(client, api, workspace_id, previous, *, change):
+    """Sync the same connector again and check the exact row changes."""
+    expected = {
+        "relocate": {"updates": 1, "inserts": 0, "deletes": 0},
+        "replace": {"updates": 0, "inserts": 1, "deletes": 1},
+    }[change]
+    sync = action(client, "sync_connector", f"connector:{workspace_id}/{previous.connector_id}", {})
+    require(sync["id"] != previous.sync_id, "The registry resync returned the previous sync ID")
+    registry = _wait_for_sync(client, api, workspace_id, replace(previous, sync_id=sync["id"]))
+    detail = api.call("GET", f"/v1/workspaces/{workspace_id}/foundry/connector-syncs/{sync['id']}")["sync"]
+    changes = detail.get("tables", [])
+    require(detail["id"] == registry.sync_id and detail["connectorId"] == registry.connector_id
+            and len(changes) == 1 and changes[0]["table"] == registry.table and changes[0]["kind"] == "changes",
+            "The registry resync did not report changes for the expected table")
+    counts = {key: int(changes[0].get(key, 0)) for key in expected}
+    require(counts == expected, f"Expected registry changes {expected}, got {counts}")
+    return registry
+
+
+def _wait_for_sync(client, api, workspace_id, registry):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         sync = _read_sync(client, workspace_id, registry)

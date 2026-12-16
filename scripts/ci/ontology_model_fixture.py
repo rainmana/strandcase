@@ -162,14 +162,15 @@ def cited_ask_reply(messages):
         marker = f"c{i}"
         citations.append({"marker": marker, "evidence_id": evidence_id[1], "target": {"quote": item["quote"]}})
         blocks.append({"para": f"Alder Lab sponsors {note.observatory} [{marker}]."})
-    if any(m["role"] == "user" and "registry" in m["content"].lower() for m in messages):
+    cities = [p for p in details.get("props", []) if p["prop"] == "city"]
+    if cities and any(m["role"] == "user" and "registry" in m["content"].lower() for m in messages):
         matches = [(data, content) for data, content in evidence if data["of"].get("entity") == lab["entity"]]
         if not matches:
             return "evidence", {"target": {"entity": lab["entity"]}, "prop": "city"}
         (data, content), = matches
         row, = [entry["row"] for entry in data["evidence"] if "row" in entry]
         evidence_id = re.match(r"(e\d+) ", content)
-        city, = [p for p in details["props"] if p["prop"] == "city"]
+        city, = cities
         if not evidence_id or {"row": row} not in city["evidence"]:
             raise ValueError("the lab's city or its row evidence is missing")
         marker = f"c{len(citations) + 1}"

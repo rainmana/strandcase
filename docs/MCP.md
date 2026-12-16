@@ -98,7 +98,27 @@ On Ubuntu 24.04 amd64, install the full ontology agent, configure a model, and l
 
 To ask across a database and your notes, sync the MySQL connector and upload the notes to a document set. Select both sources when generating the ontology. Map the table and the notes to the same entity, load the version and approve the extracted relationships you want to include.
 
-The Linux acceptance test asks “Which observatories does Alder Lab sponsor, and which city does its registry list?” The Birch and Cedar sponsorships each cite the exact UTF-8 passage in a different note. The city, Northport, cites the synced table’s source ID, mapping `labs` and row key `LAB-001`. In the web interface the citation displays the key and opens the source table. After a workspace restart, the original task returns the same answer and all three citation targets. A second question cancelled while pending stays cancelled. [Acceptance test](../scripts/ci/smoke_ontology_agent.py) · [Pinned upstream task contract](../upstream/foundry/backend/integration/tasks_test.go)
+Earlier builds could leave a refresh waiting hours past its due time on a computer west of UTC. After updating, restart the workspace. On Linux, macOS and Windows, the launcher starts its private MySQL server in UTC so Foundry and the scheduler use the same clock. Previously stored timestamps keep their recorded values.
+
+To compare an answer before and after a source change, keep its load ID. A refresh can change the current load in place.
+
+1. Use the confirmed owner operation `create_load` for the same ontology version. Wait for this new load to become current **before** resyncing the connector.
+2. Resync the connector and wait for the current load to list the new sync ID. If the next automatic refresh is still some time away, you can call `create_load` again after the sync succeeds.
+3. Submit the same question with the new load ID and a fresh client token.
+
+The web citation displays the row key and opens the connector’s current table. To check the earlier value, pass the earlier load ID to `helix_foundry_read_graph`. The `foundry.graph.retain_loads` setting limits how many loads stay available for graph reads. [Load retention](../upstream/foundry/backend/config/config.go)
+
+### Compare an answer after a source row disappears
+
+The Linux acceptance test asks “Which observatories does Alder Lab sponsor, and which city does its registry list?” across three loads of the same ontology version. A deterministic local model fixture uses the evidence returned by the full agent.
+
+| Registry change | Alder Lab in the graph | Saved Ask citations |
+| --- | --- | --- |
+| Initial sync | Northport, `LAB-001` | Registry row and two sponsorship notes |
+| City updated | Southport, `LAB-001` | Updated row and the same two notes |
+| Alder row deleted and Maple row inserted | No registry ID or city | The two sponsorship notes only |
+
+For the last sync, the test preserves the Southport load and explicitly loads the new snapshot. Maple Lab’s city, Eastport, cites `LAB-003`. The notes still establish that Alder Lab sponsors Birch and Cedar observatories. After restart with the registry offline, the test checks each saved answer against its own load and sync and verifies the exact UTF-8 bytes of both quotations. [Acceptance test](../scripts/ci/smoke_ontology_agent.py) · [Pinned upstream task contract](../upstream/foundry/backend/integration/tasks_test.go)
 
 ## Check a running local installation
 
