@@ -494,6 +494,9 @@ fn file_arg(prefix: &str, path: &Path) -> OsString {
     arg
 }
 
+// Foundry records job deadlines in UTC and compares them with the database's NOW().
+const MYSQL_TIME_ZONE: &str = "--default-time-zone=+00:00";
+
 #[cfg(unix)]
 fn start_unix_mysql(
     services: &mut Services<'_>,
@@ -531,7 +534,7 @@ fn start_unix_mysql(
         state.publish_mysql(&stage)?;
     }
     let mut db = server(&state.mysql);
-    db.args(["--skip-networking", "--mysqlx=off"])
+    db.args([MYSQL_TIME_ZONE, "--skip-networking", "--mysqlx=off"])
         .arg(file_arg("--socket=", &socket))
         .arg(file_arg("--pid-file=", &state.runtime.join("mysql.pid")));
     if state.mysql_needs_bootstrap()? {

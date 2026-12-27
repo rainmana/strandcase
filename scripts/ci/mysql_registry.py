@@ -13,7 +13,8 @@ import time
 
 
 @contextmanager
-def registry_server(mysql_dir=None):
+def registry_database(mysql_dir=None):
+    """Yield a server factory. Its data, credentials and port survive each shutdown."""
     env = {key: os.environ[key] for key in ("PATH", "LD_LIBRARY_PATH") if key in os.environ}
     mysqld, mysql = "mysqld", "mysql"
     with TemporaryDirectory(prefix="strandcase-registry-") as temp:
@@ -50,33 +51,65 @@ def registry_server(mysql_dir=None):
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
         credentials = root / "reader.cnf"
-        credentials.write_text(f"[client]\nuser=registry_reader\npassword={password}\n", encoding="ascii")
-        credentials.chmod(0o600)
         command = [mysqld, *server_options, "--bind-address=127.0.0.1", f"--port={port}",
                    f"--socket={unix_socket}", f"--pid-file={root / 'mysql.pid'}"]
-        server = subprocess.Popen(command, **quiet)
-        try:
-            check = [mysql, f"--defaults-file={credentials}", "--protocol=TCP", "--host=127.0.0.1",
-                     f"--port={port}", "--connect-timeout=2", "--ssl-mode=DISABLED", "--get-server-public-key",
-                     "--execute=SELECT lab_id FROM registry.labs"]
-            deadline = time.monotonic() + 60
-            while time.monotonic() < deadline:
-                if server.poll() is not None:
-                    raise RuntimeError(f"The registry MySQL process exited during startup ({server.returncode})")
-                if subprocess.run(check, timeout=5, **quiet).returncode == 0:
-                    break
-                time.sleep(0.25)
-            else:
-                raise RuntimeError("The registry reader could not query the labs table within 60 seconds")
-            credentials.unlink()
-            unix_socket.chmod(0o600)
-            yield {"mysql": {"host": "127.0.0.1", "port": port, "database": "registry", "user": "registry_reader",
-                             "password": password, "disableTls": True, "tables": ["labs"]}}
-        finally:
-            if server.poll() is None:
-                server.terminate()
-                try:
-                    server.wait(timeout=20)
-                except subprocess.TimeoutExpired:
-                    server.kill()
-                    server.wait(timeout=10)
+        check = [mysql, f"--defaults-file={credentials}", "--protocol=TCP", "--host=127.0.0.1",
+                 f"--port={port}", "--connect-timeout=2", "--ssl-mode=DISABLED", "--get-server-public-key",
+                 "--batch", "--skip-column-names", "--execute=SELECT lab_id, name, city FROM registry.labs ORDER BY lab_id"]
+        config = {"mysql": {"host": "127.0.0.1", "port": port, "database": "registry", "user": "registry_reader",
+                            "password": password, "disableTls": True, "tables": ["labs"]}}
+
+        @contextmanager
+        def serve_registry(*, relocate=False):
+            credentials.write_text(f"[client]\nuser=registry_reader\npassword={password}\n", encoding="ascii")
+            credentials.chmod(0o600)
+            startup = command.copy()
+            if relocate:
+                # MySQL applies this private startup file before accepting clients.
+                # The connector keeps its original SELECT-only account on both visits.
+                edit = root / "relocate.sql"
+                edit.write_text("UPDATE registry.labs SET city = 'Southport' "
+                                "WHERE lab_id = 'LAB-001' AND city = 'Northport';\n", encoding="ascii")
+                startup.append(f"--init-file={edit}")
+            city = "Southport" if relocate else "Northport"
+            rows = f"LAB-001\tAlder Lab\t{city}\nLAB-002\tSpruce Lab\tWestport\n".encode("ascii")
+            with _running_registry(startup, check, rows, quiet):
+                credentials.unlink()
+                unix_socket.chmod(0o600)
+                yield config
+
+        yield serve_registry
+
+
+@contextmanager
+def _running_registry(command, check, expected_rows, quiet):
+    server = subprocess.Popen(command, **quiet)
+    try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline:
+            if server.poll() is not None:
+                raise RuntimeError(f"The registry MySQL process exited during startup ({server.returncode})")
+            result = subprocess.run(check, timeout=5, **(quiet | {"stdout": subprocess.PIPE}))
+            if result.returncode == 0:
+                if result.stdout != expected_rows:
+                    raise RuntimeError("The registry reader returned unexpected lab records")
+                break
+            time.sleep(0.25)
+        else:
+            raise RuntimeError("The registry reader could not query the labs table within 60 seconds")
+        yield
+    finally:
+        if server.poll() is None:
+            server.terminate()
+            try:
+                server.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=10)
+
+
+@contextmanager
+def registry_server(mysql_dir=None):
+    """Serve the initial snapshot for a single sync."""
+    with registry_database(mysql_dir) as serve_registry, serve_registry() as config:
+        yield config

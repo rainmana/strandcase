@@ -2,6 +2,7 @@
 """Exercise ontology revision, owner approval and cited graph replay with the installed full agent."""
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -19,9 +20,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.ci import ontology_ingestion
 from scripts.ci.ontology_ingestion import NOTES
 from scripts.ci.ontology_model_fixture import OntologyModelFixture
-from scripts.ci.mysql_registry import registry_server
-from scripts.ci.registry_connector import verify_registry
-from scripts.ci.smoke_foundry_workspace import action, require, require_ports_free, running, tool
+from scripts.ci.mysql_registry import registry_database
+from scripts.ci.registry_connector import resync_registry, verify_registry
+from scripts.ci.registry_load import refreshed_registry_load, reload_registry, verify_load_snapshot
+from scripts.ci.smoke_foundry_workspace import action, phase, require, require_ports_free, running, tool
 
 
 SUBJECT = {"type": "Lab", "name": "Alder Lab"}
@@ -116,7 +118,7 @@ def wait_written(client, case, receipts):
     raise TimeoutError("The graph worker did not report both approved relationships as written")
 
 
-def verify_graph(client, case, sources):
+def verify_graph(client, case, sources, *, city="Northport"):
     for note in NOTES:
         fact = {"link": LINK, "subject": SUBJECT, "object": observatory(note)}
         matches, evidence = read(client, case, [relationship(note), {"evidence": {"fact": fact}}])
@@ -135,9 +137,15 @@ def verify_graph(client, case, sources):
         registry = case.registry
         expected_table = {"source_id": registry.source_id, "connector_id": registry.connector_id, "table": registry.table}
         require(version.get("tables") == [expected_table], "The saved version lost its selected connector table")
-        city, = read(client, case, [{"evidence": {"entity": SUBJECT, "prop": "city"}}])
-        require(city.get("ok", {}).get("kind") == "evidence", "Could not read evidence for Alder Lab's city")
-        items = city["ok"]["items"]
+        query = {"start": {"type": "Lab"},
+                 "return": {"rows": {"columns": [{"at": 0, "prop": "registry_id"}, {"at": 0, "prop": "city"}]}}}
+        values, evidence = read(client, case, [{"query": query}, {"evidence": {"entity": SUBJECT, "prop": "city"}}])
+        result = values.get("ok", {}).get("result", {})
+        require(result.get("kind") == "rows" and result["total"] == 2
+                and {tuple(row["cells"]) for row in result["rows"]} == {("LAB-001", city), ("LAB-002", "Westport")},
+                f"Graph load {case.load_id} did not match the expected registry cities")
+        require(evidence.get("ok", {}).get("kind") == "evidence", "Could not read evidence for Alder Lab's city")
+        items = evidence["ok"]["items"]
         require(len(items) == 1 and items[0]["kind"] == "row", "The city must be backed by one registry row")
         verify_registry_row(items[0], registry)
 
@@ -274,7 +282,7 @@ def wait_for_question(client, task_id):
     raise TimeoutError("The Ask task did not finish")
 
 
-def verify_cited_answer(result, case, sources):
+def verify_cited_answer(result, case, sources, *, city="Northport"):
     citations = result["citations"]
     blocks = result["answer"]["blocks"]
     count = len(NOTES) + (1 if case.registry else 0)
@@ -295,19 +303,37 @@ def verify_cited_answer(result, case, sources):
         require(len(row_citations) == 1, "The city statement must cite one registry row")
         citation, = row_citations
         verify_registry_row(citation["target"]["row"], case.registry)
-        require({"para": f"The registry lists Alder Lab in Northport [{citation['marker']}]."} in blocks,
-                "The city statement lost its registry row citation")
+        require({"para": f"The registry lists Alder Lab in {city} [{citation['marker']}]."} in blocks,
+                f"The answer for load {case.load_id} did not cite its expected city, {city}")
+
+
+def ask_on_load(client, case, sources, model, client_token, *, city="Northport"):
+    with model.pause_ask():
+        task_id = start_ask_task(client, case, client_token)
+        require(poll_ask(client, task_id)["status"] == "working", "Expected a pending Ask task")
+    question = wait_for_question(client, task_id)
+    require(question["status"] == "answered" and question["load_id"] == case.load_id,
+            "Ask did not answer against the requested graph load")
+    verify_cited_answer(question["result"], case, sources, city=city)
+    return task_id, question
+
+
+def verify_saved_ask(client, api, case, sources, task_id, question, *, city="Northport"):
+    question_id = question["id"]
+    saved = api.call("GET", f"/v1/workspaces/{case.workspace_id}/foundry/ontologies/{case.ontology_id}"
+                     f"/questions/{question_id}")["question"]
+    require((saved["id"], saved["loadId"], saved["versionId"]) == (question_id, case.load_id, case.version_id),
+            "The saved question lost its original graph load or ontology version")
+    recovered = completed_question(poll_ask(client, task_id))
+    direct = get_question(client, case, question_id)
+    for answer in (recovered, direct):
+        require(answer["id"] == question_id and answer["status"] == "answered" and answer["load_id"] == case.load_id
+                and answer["result"] == question["result"], "The stored question, answer or citations changed")
+    verify_cited_answer(recovered["result"], case, sources, city=city)
 
 
 def check_ask_tasks(client, case, sources, model):
-    with model.pause_ask():
-        task_id = start_ask_task(client, case, "qualify-sponsorship")
-        live = poll_ask(client, task_id)
-        require(live["status"] == "working", "Expected a pending Ask task")
-    question = wait_for_question(client, task_id)
-    require(question["status"] == "answered" and question["load_id"] == case.load_id,
-            "Ask did not answer against the approved load")
-    verify_cited_answer(question["result"], case, sources)
+    task_id, question = ask_on_load(client, case, sources, model, "qualify-sponsorship")
 
     with model.pause_ask():
         cancelled_id = start_ask_task(client, case, "cancel-sponsorship")
@@ -353,7 +379,7 @@ def check_vm_agent():
             "The workspace did not reach the pinned full Linux ontology agent through the VM")
 
 
-def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, macos_vm=None, registry_source=None):
+def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, macos_vm=None, serve_registry=None):
     use_vm = macos_vm is not None
     if use_vm:
         macos_vm_preflight(binary)
@@ -379,7 +405,8 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
                 check_vm_agent()
             else:
                 check_supervised_agent(tracked, expected_agent or agent)
-            case = ontology_ingestion.prepare(client, port, token, model.origin, model.model, registry_source)
+            case = ontology_ingestion.prepare(client, port, token, model.origin, model.model,
+                                              serve_registry() if serve_registry else None)
             api = ontology_ingestion.OwnerAPI(port, token)
             sources = original_sources(api, case)
             receipts = approve(client, case, sources)
@@ -403,26 +430,48 @@ def smoke(binary, agent=None, extra_workspace_args=(), *, expected_agent=None, m
                     "Saved parent or child version changed after the workspace restarted")
             sources = original_sources(api, case)
             verify_graph(client, case, sources)
-            recovered = completed_question(poll_ask(client, task_id))
-            require(recovered["id"] == question["id"] and recovered["status"] == "answered"
-                    and recovered["result"] == question["result"]
-                    and get_question(client, case, question["id"])["result"] == question["result"],
-                    "The stored answer or its citation changed after restart")
-            verify_cited_answer(recovered["result"], case, sources)
+            verify_saved_ask(client, api, case, sources, task_id, question)
             retry = tool(client, "helix_foundry_ask", ask_arguments(case, "qualify-sponsorship"))
             require(retry["id"] == question["id"] and retry["result"] == question["result"],
                     "Retrying the same Ask request from a client without Tasks changed its answer")
             require(completed_question(poll_ask(client, cancelled_id))["status"] == "cancelled",
                     "A cancelled question resumed after restart")
+            if serve_registry:
+                # Preserve the first question's load before the connector refreshes the current graph.
+                phase("Retaining the first load and making a second load current")
+                staged = reload_registry(client, api, case)
+                phase("Changing Alder Lab's city and syncing the same MySQL connector")
+                with serve_registry(relocate=True):
+                    updated_registry = resync_registry(client, api, case.workspace_id, case.registry)
+                phase("Waiting for the current graph to reflect the second sync")
+                updated = refreshed_registry_load(client, api, staged, updated_registry)
+                require(updated.load_id != case.load_id, "The resync replaced the question's original load")
+                wait_written(client, updated, receipts)
+                verify_graph(client, updated, sources, city="Southport")
+                updated_task, updated_question = ask_on_load(client, updated, sources, model, "qualify-resynced-sponsorship",
+                                                             city="Southport")
+                require(task_id != updated_task and question["id"] != updated_question["id"],
+                        "The second Ask reused the original question")
+        if serve_registry:
+            with running(command, env, directory, signal.SIGTERM, port, with_site=False) as (client, token, _):
+                api = ontology_ingestion.OwnerAPI(port, token)
+                verify_registry(client, api, case.workspace_id, updated_registry)
+                sources = original_sources(api, case)
+                for snapshot, city, task, answer in ((case, "Northport", task_id, question),
+                                                     (updated, "Southport", updated_task, updated_question)):
+                    verify_load_snapshot(api, snapshot)
+                    verify_graph(client, snapshot, sources, city=city)
+                    verify_saved_ask(client, api, snapshot, sources, task, answer, city=city)
         if use_vm:
             require_ports_free((50051,))
         model.verify_role_calls()
         print("Verified document generation, extraction, owner approvals and two written sponsorships with their "
               "original UTF-8 citations after a full workspace restart.")
-        print("Verified revision refusal, preview and saved edit. The original schema and graph remain current.")
+        print("Verified that previewing and saving a revision preserved the current schema and graph.")
         print("Verified MCP Ask task polling, cancellation and recovery of both source passages in the same answer after restart.")
         if case.registry:
-            print("Verified the same answer also cites the synced lab registry row after its source database stopped.")
+            print("Verified Northport and Southport against their respective graph loads and MySQL syncs. "
+                  "Both saved answers retained their row and document citations after restart.")
 
 
 if __name__ == "__main__":
@@ -433,7 +482,9 @@ if __name__ == "__main__":
     mode.add_argument("--expect-installed", type=Path, help="Check automatic discovery of this installed executable")
     mode.add_argument("--macos-vm", nargs="?", const="", metavar="DIR",
                       help="Qualify a Mac's installed VM assets, or pass the explicit guest directory")
-    parser.add_argument("--with-registry", action="store_true", help="Sync a disposable local MySQL table alongside the two notes")
+    parser.add_argument("--with-registry", action="store_true",
+                        help="Compare two MySQL syncs of the same row alongside the two notes")
     args = parser.parse_args()
-    smoke(args.strandcase.resolve(strict=True), args.agent, expected_agent=args.expect_installed, macos_vm=args.macos_vm,
-          registry_source=registry_server() if args.with_registry else None)
+    with (registry_database() if args.with_registry else nullcontext()) as serve_registry:
+        smoke(args.strandcase.resolve(strict=True), args.agent, expected_agent=args.expect_installed,
+              macos_vm=args.macos_vm, serve_registry=serve_registry)
