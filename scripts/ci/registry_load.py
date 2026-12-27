@@ -34,13 +34,16 @@ def verify_load_snapshot(api, case):
             and sets[0].get("read") == len(case.document_ids), "Load did not read the original document set")
 
 
-def reload_registry(client, api, case):
-    """Give automatic refresh a new current load, leaving the first Ask's load retained."""
+def reload_registry(client, api, case, *, registry=None):
+    """Load the same version from the latest sync, retaining earlier loads for comparison."""
     verify_load_snapshot(api, case)
+    if registry is not None:
+        require(registry.source_id == case.registry.source_id and registry.sync_id != case.registry.sync_id,
+                "Expected a new sync of the same table for the manual load")
     target = f"ontology:{case.workspace_id}/{case.ontology_id}"
     created = action(client, "create_load", target, {"version_id": case.version_id})
-    require(created["id"] != case.load_id, "Loading the same version reused the first load")
-    staged = replace(case, load_id=created["id"])
+    require(created["id"] != case.load_id, "Loading the same version reused the previous load")
+    staged = replace(case, load_id=created["id"], registry=registry or case.registry)
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         load = _load(api, staged)
