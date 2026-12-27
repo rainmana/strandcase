@@ -87,6 +87,12 @@ for target in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-pc-windows-ms
 done
 ```
 
+### Embedded Turso developer build
+
+The [opt-in backend](TURSO.md) adds three modules to the Linux amd64 executable’s Go dependency list. The pinned [Go driver v0.8.4](https://pkg.go.dev/turso.tech/database/tursogo@v0.8.4) and [platform libraries v0.8.4](https://github.com/tursodatabase/turso-go-platform-libs/tree/v0.8.4) carry MIT licenses. [purego v0.9.1](https://github.com/ebitengine/purego/tree/v0.9.1) carries Apache-2.0. Its [Go-derived files](https://github.com/ebitengine/purego/blob/v0.9.1/internal/fakecgo/go_linux_amd64.go) include BSD-style notices. Preserve both MIT copyright and permission notices, Apache-2.0 and the Go notices. [Collected texts](licenses/turso-go-observed.txt) · [Pinned checksums](../upstream/foundry/backend/go.sum)
+
+The driver extracts a precompiled native library to a local cache and checks its SHA-256 hash. The Go module licenses alone cannot establish all terms for the compiled Rust and native dependencies. Before shipping this backend, verify the native build inputs, compile or inventory each platform library, collect its notices and extend the installer checks. The standard service excludes these modules. Replacing the MySQL metadata server still leaves the separately licensed Go driver for external MySQL connectors.
+
 ### Ontology agent
 
 In November 2026 a HelixDB maintainer said they intend to publish the agent’s Rust source. The issue gives no release date or source location. Strandcase implements its portable drafting role from the published protocol. [Upstream source request and response](https://github.com/HelixDB/helix-foundry/issues/381#issuecomment-7084780241)

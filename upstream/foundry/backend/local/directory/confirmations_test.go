@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to run the same confirmation contract against both stores.
+
 package directory_test
 
 import (
@@ -17,13 +19,24 @@ import (
 
 func TestConfirmationsBoundDurableAndSingleUse(t *testing.T) {
 	st := needDB(t)
-	ctx := asOwner(t, st)
-	c := directory.Confirmations{Store: st}
+	checkConfirmations(t, asOwner(t, st), directory.Confirmations{Store: st}, func() directory.Confirmations {
+		return directory.Confirmations{Store: directory.NewStore(testDB)}
+	}, func(id string) {
+		_, err := testDB.Exec(`UPDATE foundry_local_mcp_confirmations SET expires_at=? WHERE id=?`, time.Now().Add(-time.Second), id)
+		require.NoError(t, err)
+	})
+}
+
+func checkConfirmations(t *testing.T, ctx context.Context, c directory.Confirmations, reopen func() directory.Confirmations, expire func(string)) {
+	t.Helper()
 	b := integration.ConfirmationBinding{Operation: "foundry:create_load", Target: "ontology:ws/ontology", Audience: "http://localhost:8081/mcp", PayloadHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	_, err := c.Prepare(ctx, integration.ConfirmationBinding{})
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
 	p, err := c.Prepare(ctx, b)
 	require.NoError(t, err)
 	require.WithinDuration(t, time.Now().Add(5*time.Minute), p.ExpiresAt, time.Second)
 	b.ID, b.Token = p.ID, p.Token
+	require.Equal(t, codes.Unauthenticated, status.Code(c.Consume(context.Background(), b)))
 	for _, change := range []func(*integration.ConfirmationBinding){func(x *integration.ConfirmationBinding) { x.Token = "wrong" }, func(x *integration.ConfirmationBinding) { x.Target = "ontology:ws/other" }, func(x *integration.ConfirmationBinding) { x.Audience = "elsewhere" }, func(x *integration.ConfirmationBinding) { x.PayloadHash = "other" }, func(x *integration.ConfirmationBinding) { x.Operation = "foundry:other" }} {
 		other := b
 		change(&other)
@@ -37,11 +50,13 @@ func TestConfirmationsBoundDurableAndSingleUse(t *testing.T) {
 	require.Equal(t, codes.FailedPrecondition, status.Code(mismatch))
 	require.Contains(t, status.Convert(mismatch).Message(), "prepare it again")
 	// A new store/adapter models restarting the server; persistence must still enforce replay protection.
-	c = directory.Confirmations{Store: directory.NewStore(testDB)}
+	c = reopen()
 	var successes atomic.Int32
 	var wg sync.WaitGroup
+	ready := make(chan struct{})
 	for range 10 {
 		wg.Go(func() {
+			<-ready
 			err := c.Consume(ctx, b)
 			if err == nil {
 				successes.Add(1)
@@ -50,15 +65,19 @@ func TestConfirmationsBoundDurableAndSingleUse(t *testing.T) {
 			}
 		})
 	}
+	close(ready)
 	wg.Wait()
 	require.EqualValues(t, 1, successes.Load())
+	c = reopen()
+	require.Equal(t, codes.FailedPrecondition, status.Code(c.Consume(otherOwner, b)))
 	require.Equal(t, codes.AlreadyExists, status.Code(c.Consume(ctx, b)))
 	p, err = c.Prepare(ctx, b)
 	require.NoError(t, err)
 	b.ID, b.Token = p.ID, p.Token
-	_, err = testDB.Exec(`UPDATE foundry_local_mcp_confirmations SET expires_at=? WHERE id=?`, time.Now().Add(-time.Second), p.ID)
-	require.NoError(t, err)
-	require.Equal(t, codes.FailedPrecondition, status.Code(c.Consume(ctx, b)))
+	expire(p.ID)
+	err = c.Consume(ctx, b)
+	require.Equal(t, codes.FailedPrecondition, status.Code(err))
+	require.Contains(t, status.Convert(err).Message(), "expired")
 	_, err = c.Prepare(context.Background(), b)
 	require.Equal(t, codes.Unauthenticated, status.Code(err))
 }

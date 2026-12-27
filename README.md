@@ -239,6 +239,7 @@ Original license and attribution files remain alongside their sources. Strandcas
 - [x] Use Jev-compatible endpoints for evidence decisions and OpenAI-compatible endpoints for text generation. [Model support](docs/MODELS.md)
 - [x] Install the optional full Helix agent on Ubuntu 24.04 amd64 for extraction and cited Ask. [Ubuntu agent](docs/AGENT.md#use-the-full-ontology-agent-on-ubuntu)
 - [x] Compare saved Ask answers across MySQL updates, insertions and deletions on Linux. When a lab’s row disappears, its two cited sponsorships survive. Earlier locations remain verifiable on retained graph loads after restart. MCP clients can poll or cancel pending questions. [Ask tasks](docs/MCP.md#follow-an-ask-question-as-an-mcp-task)
+- [x] Store owner MCP confirmations in embedded Turso in an opt-in developer build. Test concurrent use, restart and replay protection. [Try the storage port](docs/TURSO.md)
 - [x] Remove Foundry’s Databuddy tracker and HelixDB’s product-metrics dependency. [Removal and network checks](docs/PARITY.md)
 - [x] Build and test native installers in GitHub Actions for Ubuntu amd64, Apple Silicon and Windows x64. An approved manual run can retain just the Mac installer and report its SHA-256 checksum. [Personal Mac build](#build-the-apple-silicon-disk-image) · [Installer downloads](#download-a-tested-installer)
 
@@ -246,6 +247,6 @@ Original license and attribution files remain alongside their sources. Strandcas
 
 - [ ] Verify full-agent extraction, approval and cited Ask on a physical Apple Silicon Mac. [Hardware acceptance test](docs/AGENT.md#qualify-the-full-agent-on-apple-silicon)
 - [ ] Verify other connectors, extraction across multiple document sets, and the remaining graph and MCP contracts. [Parity criteria](docs/PARITY.md) · [MCP inventory](docs/MCP.md)
-- [ ] Remove the separate MySQL setup while preserving existing workspaces and their data. [Native workspace plan](docs/PARITY.md#implementation-order)
+- [ ] Move the remaining metadata and live workers to Turso, migrate existing workspaces and remove the separate MySQL setup. [Storage milestones](docs/TURSO.md#remaining-work-before-switching-installers)
 - [ ] Complete network checks across the final packages, including startup, import, queries and shutdown. [Telemetry and egress coverage](docs/PARITY.md)
 - [ ] Resolve third-party redistribution obligations, sign release installers and notarize the Mac app for public download. [Redistribution review](docs/LICENSING.md#external-redistribution-review)
