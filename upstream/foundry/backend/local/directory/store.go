@@ -1,3 +1,5 @@
+// Modified by Strandcase contributors to select the local MCP confirmation store.
+
 // Package directory is a standalone Foundry install's directory: its one
 // owner, the workspaces they make, and the projects and databases (tenants)
 // ontologies load into, on tables of its own (package migrations). Service
@@ -94,10 +96,13 @@ func (t Tenant) Deleted() bool { return t.DeletedAt != nil || t.Status == Status
 
 // Store is the directory's tables. Its lookups return store.ErrNotFound for
 // a row that is absent.
-type Store struct{ db *sql.DB }
+type Store struct {
+	db            *sql.DB
+	confirmations confirmationStore
+}
 
 // NewStore is the directory on db, migrated (package migrations).
-func NewStore(db *sql.DB) *Store { return &Store{db: db} }
+func NewStore(db *sql.DB) *Store { return &Store{db: db, confirmations: mysqlConfirmations{db}} }
 
 // SeedOwner writes the owner's row unless it is there already: every start
 // runs it.

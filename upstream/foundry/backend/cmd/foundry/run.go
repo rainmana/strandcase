@@ -1,4 +1,4 @@
-// Modified by Strandcase contributors to support owner-authenticated evidence checks and scoped local VM callbacks.
+// Modified by Strandcase contributors to support owner-authenticated evidence checks, scoped VM callbacks and optional Turso confirmations.
 package main
 
 import (
@@ -140,7 +140,17 @@ func run(parent context.Context, cfg *Config) error {
 	if err := local.Migrate(ctx, db); err != nil {
 		return err
 	}
-	dir := directory.NewStore(db)
+	dir, closeDirectory, err := openDirectory(ctx, cfg, db)
+	if err != nil {
+		return err
+	}
+	if closeDirectory != nil {
+		defer func() {
+			if err := closeDirectory(); err != nil {
+				logger.Error("closing local metadata", "error", err)
+			}
+		}()
+	}
 	if err := dir.SeedOwner(ctx); err != nil {
 		return err
 	}

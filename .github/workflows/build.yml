@@ -229,6 +229,20 @@ jobs:
         if: runner.os != 'Windows'
         run: rm -rf desktop/target/release/{deps,build,incremental}
 
+      - name: Test embedded Turso writers, recovery, connector leases and MCP confirmations
+        working-directory: upstream/foundry/backend
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          # The tagged service is a developer build. Never ship its native library by accident.
+          go list -mod=readonly -deps ./cmd/foundry > "$RUNNER_TEMP/foundry-deps.txt"
+          if grep -E '^(turso\.tech/|github\.com/tursodatabase/)' "$RUNNER_TEMP/foundry-deps.txt"; then
+            exit 1
+          fi
+          go test -mod=readonly -tags strandcase_turso ./local/tursodb
+          go test -mod=readonly -tags strandcase_turso ./local/directory -run Turso
+          go test -mod=readonly -tags strandcase_turso ./cmd/foundry -run Turso
+
       - name: Test the Foundry Assistant adapters and native title integration
         if: runner.os == 'Linux'
         working-directory: upstream/foundry/backend
@@ -271,16 +285,26 @@ jobs:
           sudo apt-get install --no-install-recommends -y ./desktop/target/release/bundle/deb/*.deb
           dpkg-query -W strandcase mysql-server-core-8.0 mysql-client-core-8.0
 
-      - name: Verify the child version retains its parent's document scope
+      - name: Test MySQL confirmations and verify the child version retains its parent's document scope
         if: runner.os == 'Linux'
         working-directory: upstream/foundry/backend
         run: |
           db=$(mktemp -d)
           mysqld --no-defaults --datadir="$db" --secure-file-priv=NULL --initialize-insecure
-          mysqld --no-defaults --datadir="$db" --socket="$db/mysql.sock" --pid-file="$db/server.pid" --secure-file-priv=NULL --skip-networking --mysqlx=off &
+          mysqld --no-defaults --datadir="$db" --socket="$db/mysql.sock" --pid-file="$db/server.pid" --secure-file-priv=NULL --skip-networking --mysqlx=off --default-time-zone=+00:00 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf -- "$db"' EXIT
           HELIX_TEST_ROOT_DSN="root@unix($db/mysql.sock)/" go test -mod=readonly ./store -run '^TestStrandcasePortableRevisionSourceScope$'
+          HELIX_TEST_ROOT_DSN="root@unix($db/mysql.sock)/" go test -mod=readonly ./local/directory -run '^TestConfirmationsBoundDurableAndSingleUse$'
+
+      - name: Verify Turso confirmations through owner MCP across restarts and return to the packaged service
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: |
+          (cd upstream/foundry/backend && CGO_ENABLED=0 go build -mod=readonly -tags strandcase_turso -ldflags="-s -w" -o "$RUNNER_TEMP/foundry-turso" ./cmd/foundry)
+          env PATH=/usr/sbin:/usr/bin:/bin strace -f -qq -e trace=connect -o "$RUNNER_TEMP/turso-connect.trace" \
+            /usr/bin/python3 -u scripts/ci/smoke_turso.py /usr/bin/strandcase "$RUNNER_TEMP/foundry-turso"
+          python scripts/ci/check_loopback_trace.py "$RUNNER_TEMP/turso-connect.trace"
 
       - name: Run the installed Mac agent recipe without Go and verify both app signatures
         if: runner.os == 'macOS'

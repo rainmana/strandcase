@@ -11,6 +11,8 @@ Foundry changes remove application analytics, session replay, signup attribution
 
 The portable agent drafts reviewable ontology versions from local text documents and text-based PDFs using Foundry’s standard PDF reader. Owners can follow a verified quotation to its physical page in the original PDF. The portable agent previews and saves offline changes to whether an extraction rule can create entities. Its child versions retain the parent’s cited passages and document set. The version page shows which entity creation settings changed relative to the saved parent. The version API withholds the portable agent’s source passages from ontology grantees. The desktop and owner API support draft review and read-only workflow history in the local workspace. The PDF viewer incorporates Helix Foundry’s fixes for reopening a document while the previous one closes and for restarting a failed worker. [Upstream worker lifetime fix](https://github.com/HelixDB/helix-foundry/commit/f985771d429d) · [Upstream worker recovery fix](https://github.com/HelixDB/helix-foundry/commit/8baca92da341)
 
+The optional Turso build stores local MCP confirmations under the private workspace lock. It shares the owner and request checks with the MySQL backend. A connector sync queue and its tests cover concurrent claims and recovery while live workers continue to use MySQL. [Storage port](docs/TURSO.md)
+
 In the Apple guest configuration, Foundry routes per-operation graph callbacks and four local Ollama API operations through private workspace sockets. The standard native workspace keeps its original callback transport.
 
 HelixDB changes remove the metrics crate, the CLI exporter and query reporting. The server’s loopback HTTP interface checks request authorities and browser origins. CLI documentation and tests describe these changes.
@@ -23,6 +25,7 @@ Strandcase modified the following files. This notice also identifies the modific
 | --- | --- |
 | [Foundry package manifest](upstream/foundry/package.json) | Removed the product tracking SDK and registered the pinned Next.js patch. |
 | [Foundry dependency lock](upstream/foundry/pnpm-lock.yaml) | Removed the tracking SDK. Pinned Next.js 16.4.6 with the Strandcase telemetry and macOS process-title changes and updated the Vite dependency used by Vitest to 8.3.8 for upstream security fixes. |
+| [Foundry Go modules](upstream/foundry/backend/go.mod) and [checksums](upstream/foundry/backend/go.sum) | Pinned the optional embedded Turso driver, platform libraries and purego. |
 | [Foundry MCP Apps view](upstream/foundry/backend/integration/apps/answer.html) | Regenerated the embedded HTML, script and style from the modified frontend. Its byte-for-byte reproduction is covered by the MCP Apps test. |
 | [HelixDB workspace lock](upstream/helix-db/Cargo.lock) | Recorded the modified workspace dependency graph. |
 | [HelixDB database fuzz lock](upstream/helix-db/crates/db/fuzz/Cargo.lock) | Updated the fuzz workspace’s locked database dependencies. |
@@ -35,7 +38,7 @@ The paths below are relative to each imported tree. They describe the changes si
 ### Helix Foundry
 
 <details>
-<summary>Modified · 185 files</summary>
+<summary>Modified · 190 files</summary>
 
 ```text
 AGENTS.md
@@ -63,12 +66,17 @@ backend/cmd/foundry/secrets.go
 backend/cmd/foundry/secrets_test.go
 backend/config/config.go
 backend/config/config_test.go
+backend/go.mod
+backend/go.sum
 backend/graphproxy/graphproxy.go
 backend/graphproxy/readonly.go
 backend/integration/apps/answer.html
 backend/integration/foundry.go
 backend/integration/foundry_automations_test.go
 backend/integration/service.go
+backend/local/directory/confirmations.go
+backend/local/directory/confirmations_test.go
+backend/local/directory/store.go
 backend/local/integration.go
 backend/local/integration_test.go
 backend/ontologyagent/generator.go
@@ -228,7 +236,7 @@ tests/unit/workspaces.test.ts
 </details>
 
 <details>
-<summary>Added · 43 files</summary>
+<summary>Added · 56 files</summary>
 
 ```text
 backend/agent/llm/output_limit.go
@@ -238,6 +246,9 @@ backend/api/strandcase_draft.go
 backend/api/strandcase_draft_test.go
 backend/api/strandcase_review_evidence.go
 backend/api/strandcase_review_evidence_test.go
+backend/cmd/foundry/directory_mysql.go
+backend/cmd/foundry/directory_turso.go
+backend/cmd/foundry/directory_turso_test.go
 backend/cmd/strandcase-agent/main.go
 backend/cmd/strandcase-agent/titleagent/agent.go
 backend/cmd/strandcase-agent/titleagent/agent_test.go
@@ -254,10 +265,20 @@ backend/graphproxy/strandcase_socket_other.go
 backend/graphproxy/strandcase_socket_unix.go
 backend/graphproxy/strandcase_vm.go
 backend/graphproxy/strandcase_vm_test.go
+backend/local/directory/strandcase_turso.go
+backend/local/directory/strandcase_turso_test.go
 backend/local/strandcase_review_evidence.go
 backend/local/strandcase_review_evidence_test.go
 backend/local/strandcasejev/runner.go
 backend/local/strandcasejev/runner_test.go
+backend/local/tursodb/confirmations.sql
+backend/local/tursodb/db.go
+backend/local/tursodb/db_test.go
+backend/local/tursodb/links_unix.go
+backend/local/tursodb/links_windows.go
+backend/local/tursodb/syncs.go
+backend/local/tursodb/syncs.sql
+backend/local/tursodb/syncs_test.go
 backend/ontologyagent/strandcase_pdf_draft_test.go
 backend/pkg/id/id_test.go
 backend/services/foundry-read/strandcase_title_test.go

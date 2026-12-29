@@ -1,0 +1,210 @@
+Strandcase | Native libraries in the optional Turso developer build
+github.com/tursodatabase/turso-go-platform-libs@v0.8.4
+
+This is a lower bound based on versioned paths in the embedded libraries.
+Each crate license expression below comes from its Cargo.toml, verified
+against the crates.io index checksum. A path cannot identify every linked
+dependency, bundled data file, file-level license or required notice.
+This inventory is for review and does not clear the files for distribution.
+
+L linux_amd64 libturso_sync_sdk_kit.so 1989adeaf5d53d27c510d0328479f2e182223021b08843f7bfb6403cecce751f 58 observed
+D darwin_arm64 libturso_sync_sdk_kit.dylib 863b212c44a6898d5f4c0627f0efc8515e4f9a107b77e5e0124d1670def06dc5 56 observed
+W windows_amd64 turso_sync_sdk_kit.dll 7dcfefd0f4571612eb5625a36f58d4bf04d7b88b00cca8128424ff8ed8eefaf8 53 observed
+
+Reproduction
+
+1. Check the platform module against the Foundry backend go.sum, then
+   compare the above SHA-256 digests to the files under libs/<platform>.
+2. Change backslashes to slashes in the bytes and collect unique matches
+   of the first group in this ASCII expression across the three files.
+   /([a-zA-Z0-9_-]+-[0-9]+\.[0-9]+\.[0-9]+(?:[+.-][0-9a-zA-Z_.-]+)?)/src/
+3. For each name and version, verify the archive available from
+   https://static.crates.io/crates/{name}/{name}-{version}.crate against
+   the crates.io index and compare the manifest license to the table.
+
+Platform initials | Crate | Version | Declared license | Archive SHA-256
+LD | addr2line | 0.24.2 | Apache-2.0 OR MIT | dfbe277e56a376000877090da837660b4427aad530e3028d44e0bffe4f89a1c1
+LDW | aead | 0.5.2 | MIT OR Apache-2.0 | d122413f284cf2d62fb1b7db97e02edb8cda96d769b16e443a4f6195e35662b0
+LDW | aegis | 0.9.8 | MIT | 78412fa53e6da95324e8902c3641b3ff32ab45258582ea997eb9169c68ffa219
+LDW | aes | 0.8.4 | MIT OR Apache-2.0 | b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0
+LDW | aho-corasick | 1.1.3 | Unlicense OR MIT | 8e60d3430d3a69478ad0993f19238d2df97c507009a52b3c10addcd7f6bcb916
+LDW | arc-swap | 1.7.1 | MIT OR Apache-2.0 | 69f7f8c3906b62b754cd5326047894316021dcfe5a194c8ea52bdd94934a3457
+LDW | base64 | 0.22.1 | MIT OR Apache-2.0 | 72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6
+LDW | bigdecimal | 0.4.10 | MIT/Apache-2.0 | 4d6867f1565b3aad85681f1015055b087fcfd840d6aeee6eee7f2da317603695
+LDW | bumpalo | 3.17.0 | MIT OR Apache-2.0 | 1628fb46dfa0b37568d12e5edd512553eccf6a22a78e8bde00bb4aed84d5bdbf
+LDW | bytes | 1.11.1 | MIT | 1e748733b7cbc798e1434b6ac524f0c1ff2ab456fe201501e6497c8417a4fc33
+LDW | chrono | 0.4.42 | MIT OR Apache-2.0 | 145052bdd345b87320e369255277e3fb5152762ad123a901ef5c262dd38fe8d2
+LW | cipher | 0.4.4 | MIT OR Apache-2.0 | 773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad
+LDW | crc32c | 0.6.8 | Apache-2.0/MIT | 3a47af21622d091a8f0fb295b88bc886ac74efcc613efc19f5d0b21de5c89e47
+LDW | crossbeam-epoch | 0.9.18 | MIT OR Apache-2.0 | 5b82ac4a3c2ca9c3460964f020e1402edd5753411d7737aa39c3714ad1b5420e
+LDW | fastbloom | 0.14.1 | MIT OR Apache-2.0 | 4e7f34442dbe69c60fe8eaf58a8cafff81a1f278816d8ab4db255b3bef4ac3c4
+LDW | genawaiter | 0.99.1 | MIT | c86bd0361bcbde39b13475e6e36cb24c329964aa2611be285289d1e4b751c1a0
+LDW | generic-array | 0.14.7 | MIT | 85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a
+LD | gimli | 0.31.1 | MIT OR Apache-2.0 | 07e28edb80900c19c28f1072f2e8aeca7fa06b23cd4169cefe1af5aa3260783f
+LDW | hashbrown | 0.15.3 | MIT OR Apache-2.0 | 84b26c544d002229e640969970a2e74021aadf6e2f96372b9c58eff97de08eb3
+LDW | hex | 0.4.3 | MIT OR Apache-2.0 | 7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70
+L | iana-time-zone | 0.1.62 | MIT OR Apache-2.0 | b2fd658b06e56721792c5df4475705b6cda790e9298d19d2f8af083457bcd127
+LDW | icu_collator | 2.2.0 | Unicode-3.0 | b521b92a2666061ddda902769d8a4cf730b5c9529a845cc1b69770b12a6c9a71
+LDW | icu_collections | 2.2.0 | Unicode-3.0 | 2984d1cd16c883d7935b9e07e44071dca8d917fd52ecc02c04d5fa0b5a3f191c
+LDW | icu_locale_core | 2.2.0 | Unicode-3.0 | 92219b62b3e2b4d88ac5119f8904c10f8f61bf7e95b640d25ba3075e6cac2c29
+LDW | icu_normalizer | 2.2.0 | Unicode-3.0 | c56e5ee99d6e3d33bd91c5d85458b6005a22140021cc324cea84dd0e72cff3b4
+LDW | icu_provider | 2.2.0 | Unicode-3.0 | 139c4cf31c8b5f33d7e199446eff9c1e02decfc2f0eec2c8d71f65befa45b421
+LDW | lazy_static | 1.5.0 | MIT OR Apache-2.0 | bbd2bcb4c963f2ddae06a2efc7e9f3591312473c50c6685e1f298068316e66fe
+LDW | litemap | 0.8.2 | Unicode-3.0 | 92daf443525c4cce67b150400bc2316076100ce0b3686209eb8cf3c31612e6f0
+LDW | matchers | 0.2.0 | MIT | d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9
+LDW | memchr | 2.7.6 | Unlicense OR MIT | f52b00d39961fc5b2736ea853c9cc86238e165017a493d1d5c8eac6bdc4cc273
+L | miniz_oxide | 0.8.8 | MIT OR Zlib OR Apache-2.0 | 3be647b768db090acb35d5ec5db2b0e1f1de11133ca123b9eacf5137868f892a
+LDW | num-bigint | 0.4.6 | MIT OR Apache-2.0 | a5e44f723f1133c9deac646763579fdb3ac745e418f2a7af9cd0c431da1f20b9
+LDW | num-integer | 0.1.46 | MIT OR Apache-2.0 | 7969661fd2958a5cb096e56c8e1ad0444ac2bbcd0061bd28660485a44879858f
+D | object | 0.36.7 | Apache-2.0 OR MIT | 62948e14d923ea95ea2c7c86c71013138b66525b86bdc08d2dcc262bdb497b87
+LDW | once_cell | 1.21.3 | MIT OR Apache-2.0 | 42f5e15c9953c5e4ccceeb2e7382a716482c34515315f7b03532b8b4e8393d2d
+LDW | parking_lot | 0.12.4 | MIT OR Apache-2.0 | 70d58bf43669b5795d1576d0641cfb6fbb2057bf629506267a92807158584a13
+LDW | parking_lot_core | 0.9.11 | MIT OR Apache-2.0 | bc838d2a56b5b1a6c25f55575dfc605fabb63bb2365f6c2353ef9159aa69e4a5
+LDW | prost | 0.14.1 | Apache-2.0 | 7231bd9b3d3d33c86b58adbac74b5ec0ad9f496b19d22801d773636feaa95f3d
+LD | rand | 0.9.4 | MIT OR Apache-2.0 | 44c5af06bb1b7d3216d91932aed5265164bf384dc89cd6ba05cf59a35f5f76ea
+LDW | rand_chacha | 0.9.0 | MIT OR Apache-2.0 | d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb
+LDW | rand_core | 0.6.4 | MIT OR Apache-2.0 | ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c
+LDW | regex | 1.12.2 | MIT OR Apache-2.0 | 843bc0191f75f3e22651ae5f1e72939ab2f72a4bc30fa80a066bd66edefc24d4
+LDW | regex-automata | 0.4.13 | MIT OR Apache-2.0 | 5276caf25ac86c8d810222b3dbb938e512c55c6831a10f3e6ed1c93b84041f1c
+LDW | regex-syntax | 0.8.5 | MIT OR Apache-2.0 | 2b15c43186be67a4fd63bee50d0303afffcef381492ebe2c5d87f324e1b8815c
+LDW | roaring | 0.11.2 | MIT OR Apache-2.0 | f08d6a905edb32d74a5d5737a0c9d7e950c312f3c46cb0ca0a2ca09ea11878a0
+LDW | rustc-demangle | 0.1.24 | MIT/Apache-2.0 | 719b953e2095829ee67db738b3bfa9fa368c94900df327b3f07fe6e794d2fe1f
+LDW | serde | 1.0.228 | MIT OR Apache-2.0 | 9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e
+LDW | serde_core | 1.0.228 | MIT OR Apache-2.0 | 41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad
+LDW | serde_json | 1.0.140 | MIT OR Apache-2.0 | 20068b6e96dc6c9bd23e01df8827e6c7e1f2fddd43c21810382803c136b99373
+LDW | sha1_smol | 1.0.1 | BSD-3-Clause | bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d
+LDW | sharded-slab | 0.1.7 | MIT | f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6
+LDW | smallvec | 1.15.1 | MIT OR Apache-2.0 | 67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03
+LDW | thread_local | 1.1.8 | MIT OR Apache-2.0 | 8b9ef9bad013ada3808854ceac7b46812a6465ba368859a37e2100283d2d719c
+LDW | tracing-core | 0.1.33 | MIT | e672c95779cf947c5311f83787af4fa8fffd12fb27e4993211a84bdfd9610f9c
+LDW | tracing-log | 0.2.0 | MIT | ee855f1f400bd0e5c02d150ae5de3840039a3f54b025156404e34c23c03f47c3
+LDW | tracing-subscriber | 0.3.20 | MIT | 2054a14f5307d601f88daf0553e1cbf472acc4f2c51afab632431cdcd72124d5
+LDW | uuid | 1.17.0 | Apache-2.0 OR MIT | 3cf4199d1e5d15ddd86a694e4d0dffa9c323ce759fea589f00fef9d81cc1931d
+LDW | zerotrie | 0.2.4 | Unicode-3.0 | 0f9152d31db0792fa83f70fb2f83148effb5c1f5b8c7686c3459e361d9bc20bf
+LDW | zerovec | 0.11.6 | Unicode-3.0 | 90f911cbc359ab6af17377d242225f4d75119aec87ea711a880987b18cd7b239
+
+License texts for the observed crates without an MIT or Apache-2.0 option
+
+icu_collator-2.2.0/LICENSE
+icu_collections-2.2.0/LICENSE
+icu_locale_core-2.2.0/LICENSE
+icu_normalizer-2.2.0/LICENSE
+icu_provider-2.2.0/LICENSE
+litemap-0.8.2/LICENSE
+zerotrie-0.2.4/LICENSE
+zerovec-0.11.6/LICENSE
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 2020-2024 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+SPDX-License-Identifier: Unicode-3.0
+
+—
+
+Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
+ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
+
+sha1_smol-1.0.1/AUTHORS
+
+- Armin Ronacher
+- Koka El Kiwi
+
+sha1_smol-1.0.1/LICENSE
+
+BSD 3-Clause License
+
+Copyright (c) 2018, the respective contributors, as shown by the AUTHORS file.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+-----
+
+src/simd.rs is licensed under the MIT license:
+
+Copyright (c) 2006-2009 Graydon Hoare
+Copyright (c) 2009-2013 Mozilla Foundation
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
