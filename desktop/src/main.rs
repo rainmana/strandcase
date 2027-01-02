@@ -11,7 +11,7 @@ mod workspace;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-const HELP: &str = "Strandcase\n\n  strandcase                         Open the installed desktop app\n  strandcase viewer                  Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase model decide|chat|info  Query a chosen model endpoint (see model --help)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)\n  strandcase workspace [--site]      Start a persistent Foundry API and MCP server (see workspace --help)\n  strandcase desktop                 Start the local workspace and open its Foundry window";
+const HELP: &str = "Strandcase\n\n  strandcase                         Open the installed desktop app\n  strandcase viewer                  Open the Foundry schema viewer\n  strandcase foundry [--port PORT]   Open a running local Foundry site (default 3000)\n  strandcase web [--port PORT]       Serve the viewer on 127.0.0.1 (default 8787)\n  strandcase model decide|chat|info  Query a chosen model endpoint (see model --help)\n  strandcase evidence put|get        Store or verify cited evidence offline (see evidence --help)\n  strandcase serve --data-dir DIR    Start the HelixDB engine (see serve --help)\n  strandcase workspace [--site]      Start a persistent Foundry API and MCP server (see workspace --help)\n  strandcase desktop                 Start the local workspace and open its Foundry window";
 
 fn asset(mime: &'static str, contents: &'static [u8]) -> impl IntoResponse {
     (
@@ -168,9 +168,9 @@ fn run() -> Result<()> {
             #[cfg(not(feature = "desktop"))]
             return Err("this build has no desktop shell; use 'strandcase web'".into());
         }
-        Some("serve") => {
+        Some("serve" | "evidence") => {
             #[cfg(feature = "database")]
-            return strandcase_native::serve_from_env();
+            return strandcase_native::run_from_env();
             #[cfg(not(feature = "database"))]
             return Err("this build was compiled without the database feature".into());
         }

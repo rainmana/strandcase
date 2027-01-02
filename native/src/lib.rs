@@ -1,4 +1,6 @@
-//! Run the embedded HelixDB HTTP and gRPC server on the local machine.
+//! Local graph storage, offline evidence and HelixDB transports.
+
+pub mod evidence;
 
 use std::fs::{self, File};
 use std::io;
@@ -24,6 +26,9 @@ struct Cli {
 enum Command {
     /// Start the disk-backed HelixDB HTTP and gRPC APIs on IPv4 loopback.
     Serve(Serve),
+    /// Store or verify a resolved batch of row and quotation evidence offline.
+    #[command(subcommand)]
+    Evidence(evidence::Command),
 }
 
 #[derive(Args)]
@@ -45,10 +50,13 @@ struct Serve {
     shutdown_on_stdin_close: bool,
 }
 
-/// Dispatch `strandcase serve` using process arguments. Call on the main
+/// Dispatch `strandcase serve` or `strandcase evidence` using process arguments. Call on the main
 /// thread before starting another async runtime or a desktop event loop.
-pub fn serve_from_env() -> ServerResult<()> {
-    let Command::Serve(args) = Cli::parse().command;
+pub fn run_from_env() -> ServerResult<()> {
+    let args = match Cli::parse().command {
+        Command::Serve(args) => args,
+        Command::Evidence(command) => return evidence::run(command),
+    };
     if args.http_port == args.grpc_port {
         return Err("HTTP and gRPC must use distinct ports".into());
     }
