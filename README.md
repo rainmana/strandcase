@@ -77,6 +77,7 @@ To review a held relationship against its source quotation, start `strandcase de
 | `strandcase viewer` | Tauri desktop schema viewer. Select **Open ontology** to read a local export. The initial view uses Foundry’s Acme billing fixture. |
 | `strandcase workspace --data-dir ./case-workspace` | Local owner workspace on all three platforms. Starts the graph, SQL, object store and Foundry MCP. Add `--site` for the full site at `http://localhost:3000`. [Prerequisites and MCP access](docs/MCP.md#start-a-persistent-workspace-on-linux) |
 | `strandcase model decide\|chat\|info` | Classify evidence, send a text prompt or read the selected model’s advertised limits. [Usage and provider setup](docs/MODELS.md) |
+| `strandcase evidence put\|get --data-dir ./evidence` | Save a resolved graph load and verify its original CSV rows and document quotations offline. [Example and limits](docs/EVIDENCE.md) |
 | `strandcase foundry --port 3000` | A Tauri window on the full Foundry site at `http://localhost:3000`. Start the local site and backend first. |
 | `strandcase web --port 8787` | The same viewer at `http://127.0.0.1:8787`. Files stay in the browser. Port `0` chooses a free port and prints the address. |
 | `strandcase serve --data-dir ./case-data` | A persistent HelixDB instance. HTTP defaults to `127.0.0.1:6969` and gRPC to `127.0.0.1:6970`. Use `serve --help` for options. |
@@ -204,7 +205,7 @@ python scripts/ci/smoke_model_endpoints.py desktop/target/release/strandcase
 python scripts/inventory.py > license-inventory.json
 ```
 
-Use the executable’s `.exe` suffix on Windows. The graph test writes a node pair and edge, shuts down the engine, reopens the same directory and queries the edge. The web test checks the embedded resources and loopback binding. With Playwright Chromium installed, `node desktop/test-ui.mjs PATH_TO_BINARY` opens both upstream export formats, checks recovery from a bad file and records off-origin requests. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable. [MCP probe for a separately running Foundry owner endpoint](docs/MCP.md)
+Use the executable’s `.exe` suffix on Windows. The graph test writes a node pair and edge, shuts down the engine, reopens the same directory and queries the edge. It also checks the [native evidence store](docs/EVIDENCE.md) across restarts and rejects altered citations. The web test checks the embedded resources and loopback binding. With Playwright Chromium installed, `node desktop/test-ui.mjs PATH_TO_BINARY` opens both upstream export formats, checks recovery from a bad file and records off-origin requests. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable. [MCP probe for a separately running Foundry owner endpoint](docs/MCP.md)
 
 ## Provenance
 
@@ -236,6 +237,7 @@ Original license and attribution files remain alongside their sources. Strandcas
 
 - [x] Run Foundry on a local HelixDB workspace in a Tauri window or a browser, and connect an MCP client to Foundry’s original owner service. [Workspace and MCP](docs/MCP.md)
 - [x] Draft an ontology from notes and text-based PDFs with local Ollama. With the model offline, toggle whether a rule can create entities, save a child version, compare it with its parent and reopen the original PDF citations. [Portable drafts and revisions](docs/AGENT.md#revise-a-saved-extraction-rule-offline)
+- [x] Preserve original UTF-8 sources and exact row and quote ranges in a standalone Rust graph store. Verify the saved evidence offline and test a mixed load with the upstream Read RPC. [Native evidence](docs/EVIDENCE.md)
 - [x] Use Jev-compatible endpoints for evidence decisions and OpenAI-compatible endpoints for text generation. [Model support](docs/MODELS.md)
 - [x] Install the optional full Helix agent on Ubuntu 24.04 amd64 for extraction and cited Ask. [Ubuntu agent](docs/AGENT.md#use-the-full-ontology-agent-on-ubuntu)
 - [x] Compare saved Ask answers across MySQL updates, insertions and deletions on Linux. When a lab’s row disappears, its two cited sponsorships survive. Earlier locations remain verifiable on retained graph loads after restart. MCP clients can poll or cancel pending questions. [Ask tasks](docs/MCP.md#follow-an-ask-question-as-an-mcp-task)
@@ -246,6 +248,7 @@ Original license and attribution files remain alongside their sources. Strandcas
 ### Work still open
 
 - [ ] Verify full-agent extraction, approval and cited Ask on a physical Apple Silicon Mac. [Hardware acceptance test](docs/AGENT.md#qualify-the-full-agent-on-apple-silicon)
+- [ ] Connect native evidence storage to structured ingestion, extraction and the workspace. [Current scope](docs/EVIDENCE.md#current-scope)
 - [ ] Verify other connectors, extraction across multiple document sets, and the remaining graph and MCP contracts. [Parity criteria](docs/PARITY.md) · [MCP inventory](docs/MCP.md)
 - [ ] Move the remaining metadata and live workers to Turso, migrate existing workspaces and remove the separate MySQL setup. [Storage milestones](docs/TURSO.md#remaining-work-before-switching-installers)
 - [ ] Complete network checks across the final packages, including startup, import, queries and shutdown. [Telemetry and egress coverage](docs/PARITY.md)

@@ -1,0 +1,25 @@
+{
+  "load": "trial",
+  "ontology_version": "demo",
+  "sources": [
+    {"id": "lab_table", "text": "id,name,city\r\na,Fir Lab,West\r\n"},
+    {"id": "fixture.md", "text": "Résumé: Fir Lab supports Oak School.\n"}
+  ],
+  "entities": [
+    {"id": "fir", "kind": "Lab", "name": "Fir Lab"},
+    {"id": "oak", "kind": "School", "name": "Oak School"}
+  ],
+  "rows": [
+    {
+      "entity": "fir", "property": "city", "value": "West",
+      "mapping": "labs", "mapping_version": "demo", "row_key": "a", "confidence": 1.0,
+      "citation": {"source": "lab_table", "start": 14, "end": 30, "quote": "a,Fir Lab,West\r\n"}
+    }
+  ],
+  "facts": [
+    {
+      "subject": "fir", "link": "supports", "object": "oak", "confidence": 0.98,
+      "citation": {"source": "fixture.md", "start": 10, "end": 38, "quote": "Fir Lab supports Oak School."}
+    }
+  ]
+}

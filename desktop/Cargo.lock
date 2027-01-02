@@ -5416,7 +5416,11 @@ name = "strandcase-native"
 version = "0.1.0-dev"
 dependencies = [
  "clap",
+ "db",
+ "serde",
+ "serde_json",
  "server",
+ "sha2",
  "tokio",
 ]
 

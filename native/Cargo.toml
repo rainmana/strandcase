@@ -11,5 +11,9 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }
+db = { path = "../upstream/helix-db/crates/db" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
 server = { path = "../upstream/helix-db/crates/server" }
+sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
